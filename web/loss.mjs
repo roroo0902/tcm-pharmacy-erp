@@ -117,12 +117,12 @@ export function mountLoss({esc,fmt,ask,message}){
    <label>經手人<select id="loss-actor" data-staff data-staff-compact required disabled><option value="">正在讀取員工名冊…</option></select></label>
   </div>
   <div class="loss-tools"><input id="loss-search" type="search" aria-label="搜尋耗損品項" placeholder="搜尋藥品名稱或編號"><button class="secondary" type="button" id="loss-refresh">重新讀取工作表</button></div>
-  <p id="loss-state" role="status"></p>
+  <div id="loss-state"><span id="loss-state-text" role="status"></span><a id="loss-original" target="_blank" rel="noopener" hidden>查看原表 ↗</a></div>
   <div class="tablewrap loss-items"><table id="loss-table" aria-label="每日耗損品項"><thead><tr>
    <th scope="col"><button type="button" class="sort-heading" data-sort="code">藥品名稱／編號 ↕</button></th>
    <th scope="col"><button type="button" class="sort-heading" data-sort="bottles">未拆封庫存 ↕</button></th>
    <th scope="col"><button type="button" class="sort-heading" data-sort="posted" aria-label="依當日已入帳耗損排序">已入帳累計 ↕</button></th>
-   <th scope="col">當日累計耗損</th><th scope="col">單價（元／瓶）</th><th scope="col">本次差額</th><th scope="col">登錄後瓶數</th><th scope="col">原表</th>
+   <th scope="col">當日累計耗損</th><th scope="col">單價（元／瓶）</th><th scope="col">本次差額</th><th scope="col">登錄後瓶數</th>
   </tr></thead><tbody></tbody></table></div>
   <p class="loss-price-note" id="loss-price-help">單價供本次核對，原表價格仍以工作表為準。</p>
   <div class="panelhead loss-pagination" role="group" aria-label="耗損清單分頁"><label>每頁 <select id="loss-page-size" aria-label="每頁顯示筆數"><option value="10">10 筆</option><option value="20">20 筆</option><option value="30">30 筆</option></select></label><span id="loss-page-info" role="status" aria-live="polite"></span><div><button type="button" class="secondary" id="loss-prev">上一頁</button> <button type="button" class="secondary" id="loss-next">下一頁</button></div></div><div class="actions"><span id="loss-summary"></span><button id="loss-clear" type="button" class="secondary">清除本次輸入</button><button type="button" id="loss-submit-complete" class="secondary">預覽並完成正常品項登錄</button></div>${lossCompletionMarkup}<p id="loss-storage-warning" role="status" hidden></p><div id="loss-pending"></div><div id="loss-remove-status" role="status"></div><p class="muted">以 Google 雲端紀錄為準，送出後仍須在 Google 預覽並確認。相同累計不重扣；確認前若有人更新庫存，系統會要求重新預覽。</p><p class="muted">新增品項請先至「藥品建帳」完成 Google 同步，再重新讀取。耗損存入獨立每日明細，不新增或覆寫原表日期欄。</p></section>`;
@@ -133,7 +133,8 @@ export function mountLoss({esc,fmt,ask,message}){
   try{return await runDirect('readDailyLossGrid',{date});}
   catch(e){if(!e.message.includes('不支援的操作'))throw e;return runDirect('readLossCatalog',{date});}
  }));
- const status=t=>{$('#loss-state').textContent=t;};
+ const status=t=>{$('#loss-state-text').textContent=t;};
+ const original=$('#loss-original');
  function summary(){const count=dayDraft.quantities.size;$('#loss-clear').disabled=!count&&!dayDraft.prices.size&&!dayDraft.reason.trim()&&!dayDraft.reasonKind;$('#loss-summary').textContent=`已填 ${count} 項（含其他分頁）`;
  document.querySelectorAll('[data-delta]').forEach(cell=>{const r=rowById.get(cell.dataset.delta),result=lossCalculation(dayDraft.quantities.get(r.id),r),after=$('[data-after="'+r.id+'"]');cell.textContent=result.delta;after.textContent=result.after;after.classList.toggle('loss-insufficient',result.insufficient);});}
 
@@ -154,8 +155,7 @@ export function mountLoss({esc,fmt,ask,message}){
   <td class="loss-entry-cell" data-label="當日累計耗損"><input aria-describedby="loss-qty-help" class="loss-qty" data-id="${esc(r.id)}" aria-label="${esc(r.code)} ${esc(r.drug)} 當日累計" type="number" min="0" step="1" max="1000000" inputmode="numeric" value="${esc(dayDraft.quantities.get(r.id)??'')}" placeholder="不修改"></td>
   <td class="loss-price-cell" data-label="單價（元／瓶）"><input class="loss-price" data-id="${esc(r.id)}" aria-label="${esc(r.code)} ${esc(r.drug)} 單價（元／瓶）" aria-describedby="loss-price-help loss-price-msg-${esc(r.id)}" type="text" inputmode="decimal" maxlength="18" value="${esc(lossPriceFor(r))}" placeholder="未填"><small class="loss-price-error" id="loss-price-msg-${esc(r.id)}" hidden></small></td>
   <td data-label="本次差額" data-delta="${esc(r.id)}"></td><td data-label="登錄後瓶數" data-after="${esc(r.id)}"></td>
-  <td class="loss-source" data-label="原表"><a href="${sheetUrl(r)}" target="_blank" rel="noopener">查看 ↗</a></td>
- </tr>`).join('')||'<tr><td colspan="8">沒有符合的品項</td></tr>';
+ </tr>`).join('')||'<tr><td colspan="7">沒有符合的品項</td></tr>';
  document.querySelectorAll('[data-sort]').forEach(b=>{b.parentElement.setAttribute('aria-sort',b.dataset.sort===sort?(direction==='asc'?'ascending':'descending'):'none');b.lastChild.nodeValue=b.lastChild.nodeValue.replace(/[↕↑↓]$/,b.dataset.sort===sort?(direction==='asc'?'↑':'↓'):'↕');});document.querySelectorAll('.loss-qty').forEach(i=>i.oninput=()=>{
   const id=i.dataset.id;
   if(i.value===''){dayDraft.quantities.delete(id);if(!dayDraft.prices.has(id))dayDraft.rows.delete(id);}
@@ -177,6 +177,8 @@ export function mountLoss({esc,fmt,ask,message}){
  let catalogScreen;
  const closeCatalogScreen=()=>{catalogScreen?.close();catalogScreen=undefined;};
  function showCatalog(){
+  original.hidden=!selected;
+  if(selected){original.href=sheetUrl(selected);original.title='查看'+selected.name+'原表（在新分頁開啟）';}
   const list=cache.get(selected?.gid)||[];
   status(`${selected?.name||'尚無分類'} · ${list.length} 項 · ${date} 已核對 · ${list.filter(r=>r.posted===null).length} 項待處理 · 已填累計保留。確認入帳前不扣庫存。`);
   if(completionBySheet)completion.show(completionBySheet[selected?.name]);
@@ -185,6 +187,7 @@ export function mountLoss({esc,fmt,ask,message}){
  async function load({showDialog=true}={}){
   if(disposed)return;
   const ticket=++generation,requestedDate=date;
+  original.hidden=true;
   loading=true;loadFailed=false;refreshStatus.start();completion.show();
   $('#loss-submit-complete').disabled=true;
   const catalogMessage='正在讀取'+requestedDate+' 的品項與當日累計…';status(catalogMessage);

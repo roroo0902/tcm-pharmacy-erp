@@ -7,6 +7,7 @@ import {priceCents} from '../web/receipt-pricing.mjs';
 import {readLossForm,writeLossForm} from '../web/loss-form-drafts.mjs';
 import {lossDraft,lossCorrectionReason} from '../web/loss-cloud.mjs';
 import {lossSheets,lossSlips} from '../web/loss-pending-list.mjs';
+import {sheetUrl} from '../web/sheets-data.mjs';
 import {lossPage} from '../web/loss-pagination.mjs';
 import {lossReasons} from '../web/loss-reasons.mjs';
 import {supplierSelection} from '../web/supplier-catalog.mjs';
@@ -48,7 +49,7 @@ async function mountForm({direct=true,withPrices=false}={}){
   document,localStorage:storage,window:{sessionStorage,addEventListener:noop,removeEventListener:noop},
   navigator:{locks:{request:(_key,fn)=>fn()}},
   priceCents,readLossForm,writeLossForm,lossDraft,lossCorrectionReason,lossSheets,lossSlips,lossPage,lossReasons,supplierSelection,protectDraft,
-  today:()=>today,lossLayout:'',lossCompletionMarkup:'',LOSS_SHEET:'#',sheetUrl:()=>'#',
+  today:()=>today,lossLayout:'',lossCompletionMarkup:'',LOSS_SHEET:'#',sheetUrl,
   alignOrderWord:()=>noop,watchSupplierCatalog:()=>noop,quantitySteppers:noop,sortSheetRows:list=>list,
   mountLossCompletion:()=>({show:noop,dispose:noop}),createLossResultCheck:()=>noop,showLossCheckResult:noop,
   beginProcessing:()=>({close:noop}),isProcessing:()=>false,createRefreshStatus:()=>({start:noop,finish:noop}),
@@ -91,7 +92,7 @@ async function mountForm({direct=true,withPrices=false}={}){
  await submit();
  assert.equal(previews.length,1,messages.join('\n'));
  const edit=async()=>{assert.ok($('#loss-edit').onclick);$('#loss-edit').onclick();assert.ok(confirmEdit);await confirmEdit();};
- return {$,slips,previews,posted,fill,visible,submit,setPrice,sessionStorage,messages,edit};
+ return {$,slips,previews,posted,choose,fill,visible,submit,setPrice,sessionStorage,messages,edit};
 }
 
 test('return restores the original day, actor and quantities across brands including explicit zero',async()=>{
@@ -259,4 +260,19 @@ test('editing cannot replace another tab’s updated pending price even when the
  assert.equal(f.previews.length,1);
  assert.match(f.messages.at(-1),/原草稿已變更/);
  assert.deepEqual(f.slips.get(local.id),changed);
+});
+
+test('the single source link follows the active loss sheet even when search returns no rows',async()=>{
+ const f=await mountForm();
+ const link=f.$('#loss-original');
+ for(const source of rows){
+  f.choose(source.brand);
+  assert.equal(link.hidden,false);
+  assert.equal(link.href,sheetUrl(source));
+  assert.ok(link.title.includes(source.name));
+  f.$('#loss-search').value='無符合資料';
+  f.$('#loss-search').oninput();
+  assert.match(f.$('#loss-table tbody').innerHTML,/colspan="7"/);
+  assert.equal(link.href,sheetUrl(source));
+ }
 });

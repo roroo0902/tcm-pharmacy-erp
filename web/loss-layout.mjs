@@ -27,7 +27,9 @@ export const lossLayout = `<style>
  .loss-tools #loss-refresh { order:2 }
  .loss-tools .refresh-status { margin-inline-start:auto;text-align:end }
 }
-.loss-workbench #loss-state { margin:10px 0 12px }
+.loss-workbench #loss-state { display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;margin:10px 0 12px }
+#loss-state-text { flex:1 1 18rem;min-width:0 }
+#loss-original { margin-inline-start:auto;white-space:nowrap }
 .loss-price-note { margin:7px 0 12px;font-size:.875rem;color:#526579 }
 #content .loss-items { max-width:100%;overflow:auto }
 #content #loss-table { width:100%;white-space:normal;font-variant-numeric:tabular-nums }
@@ -46,7 +48,6 @@ export const lossLayout = `<style>
 #content #loss-table .loss-price[aria-invalid="true"] { border-color:#a43f31 }
 .loss-price-error:not([hidden]) { display:block;max-width:14rem;margin:3px auto;color:#973727;font-size:.8rem;white-space:normal }
 #content #loss-table .loss-entry-cell { min-width:10.5rem }
-#content #loss-table td.loss-source { min-width:3.75rem }
 #content #loss-table .quantity-stepper { display:grid;position:static;grid-template-columns:28px 68px 28px 14px!important;gap:4px!important;width:max-content!important;max-width:100%;margin-inline:auto!important }
 #content #loss-table .quantity-stepper .quantity-adjust { width:28px;min-width:28px;height:34px;min-height:34px;padding:0;border-radius:5px;font-size:18px }
 #content #loss-table .quantity-stepper input { height:34px;min-height:34px;padding:4px;font-size:.92rem;font-weight:500 }
@@ -55,6 +56,7 @@ export const lossLayout = `<style>
 
 @media (max-width:760px) {
  .loss-selectors { grid-template-columns:minmax(0,1fr);gap:10px }
+ #loss-original:not([hidden]) { display:inline-flex;align-items:center;min-height:44px }
  .loss-tools { flex-wrap:wrap }
  .loss-tools input { flex:1 1 12rem }
  .loss-panelhead { align-items:flex-start }
@@ -76,8 +78,6 @@ export const lossLayout = `<style>
  #content #loss-table .quantity-stepper .quantity-adjust { width:44px;min-width:44px }
  #content #loss-table td.loss-price-cell { grid-column:1/-1 }
  #content #loss-table .loss-price { width:10rem }
- #content #loss-table td.loss-source { grid-column:1/-1;display:flex;flex-direction:row;align-items:center;gap:12px;min-height:44px }
- #content #loss-table td.loss-source a { display:inline-flex;align-items:center;min-height:44px }
  #content #loss-table td[colspan] { grid-column:1/-1 }
  .loss-pagination { flex-wrap:wrap }
 }

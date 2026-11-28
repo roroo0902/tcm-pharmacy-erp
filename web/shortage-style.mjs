@@ -91,4 +91,35 @@ dialog:has(#sub-edit) label, dialog:has(#shortage-edit) label, dialog:has(#alloc
   .sh-metric-copy { font-size: .875rem }
   .sh-batch button { width: 100% }
 }
+
+#sh-list {container: shortage-list / inline-size}
+.sh-medicine-table {width:100%; table-layout:fixed; border-collapse:collapse; white-space:normal; color:#203b55}
+.sh-medicine-table .sh-qty-col {width:18%}
+.sh-medicine-table .sh-status-col {width:clamp(9rem,20%,17rem)}
+.sh-medicine-table .sh-action-col {width:10.5rem}
+.sh-medicine-table :is(th,td) {padding:11px 16px; text-align:left; vertical-align:middle; overflow-wrap:anywhere}
+.sh-medicine-table th {color:#344f64; background:#f7f3e9; font-size:.875rem; font-weight:600; border-bottom:1px solid #d6c8ab}
+.sh-medicine-table td {font-size:1rem; border-bottom:1px solid #e1d9c7}
+.sh-medicine-table tbody tr:nth-child(even) {background:#fcfaf2}
+.sh-medicine-table .sh-qty {text-align:right; font-variant-numeric:tabular-nums}
+.sh-medicine-table .sh-drug-name {display:block; margin:0; font:700 1rem/1.45 system-ui,sans-serif; color:#203b55}
+.sh-medicine-table small {display:block; font-size:.875rem; line-height:1.5; color:#4d6373}
+.sh-select-drug {display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:8px}
+.sh-select-drug input[type=checkbox] {margin:3px 0 0; width:18px; height:18px; min-height:0}
+.sh-followup strong {display:block}
+.sh-pending-tag {display:inline-block; padding:2px 8px; border:1px solid #d8b36b; border-radius:5px; background:#fff0cb; color:#6d470c; font-weight:600; font-size:.875rem}
+.sh-medicine-table .sh-row-actions :is(button,.sh-more summary) {box-sizing:border-box; width:100%; min-height:44px; margin:0; padding:8px; font:600 .875rem/1.4 system-ui,sans-serif}
+.sh-row-actions > * + *, .sh-row-actions .sh-more[open] button {margin-top:6px}
+.sh-mobile-label {display:none}
+@container shortage-list (max-width:44rem) {
+ .sh-medicine-table, .sh-medicine-table tbody {display:block}
+ .sh-medicine-table colgroup, .sh-medicine-table thead {display:none}
+ .sh-medicine-table tbody {padding:8px; background:#f5f2e8}
+ .sh-medicine-table tbody tr {display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; gap:8px 12px; padding:12px; border:1px solid #d6c8ab; border-radius:6px; background:#fffdf5}
+ .sh-medicine-table tbody tr + tr {margin-top:8px}
+ .sh-medicine-table tbody td {display:block; min-width:0; padding:0; border:0}
+ .sh-medicine-table .sh-qty {text-align:left}
+ .sh-medicine-table .sh-drug, .sh-medicine-table .sh-row-actions {grid-column:1/-1}
+ .sh-mobile-label {display:inline}
+}
 </style>`;

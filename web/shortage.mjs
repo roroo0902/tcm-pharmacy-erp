@@ -122,8 +122,13 @@ export function mountShortage({esc,ask}){
    const row=catalog.get(key(it));
    return (!brand||row?.brand===brand)&&(!category||row?.category===category)&&`${it.name} ${it.code} ${note}`.toLowerCase().includes(query.trim().toLowerCase());
   }
-  function section(id,title,html){
-   return html?`<details class="shortage-section" data-section="${id}" ${closedSections.has(id)?'':'open'}><summary>${title}</summary>${html}</details>`:'';
+  function section(id,title,statusHeading,html){
+   return html?`<details class="shortage-section" data-section="${id}" ${closedSections.has(id)?'':'open'}><summary>${title}</summary>
+    <table class="sh-medicine-table" aria-label="${title}">
+     <colgroup><col><col class="sh-qty-col"><col class="sh-status-col"><col class="sh-action-col"></colgroup>
+     <thead><tr><th scope="col">藥品</th><th scope="col" class="sh-qty">未拆封庫存</th><th scope="col">${statusHeading}</th><th scope="col">操作</th></tr></thead>
+     <tbody>${html}</tbody>
+    </table></details>`:'';
   }
   function recordRow(entry){
    const {record:r,row,p,open}=entry,id=esc(r.id);
@@ -131,12 +136,17 @@ export function mountShortage({esc,ask}){
    const order=canOrder(entry),receive=open&&p.outstanding>0;
    const primary=(order?button('order','加入訂貨草稿'):'')+(receive?button('receive','登錄實際到貨'):'');
    const update=button('edit','更新追蹤');
-   return `<article class="shortage-row"><div class="sh-item"><label class="check-label"><input type="checkbox" data-selected="${id}" ${selectedIds.has(r.id)?'checked':''} ${order?'':'disabled'} aria-label="選取 ${esc(r.name)}"><b>${esc(r.name)}</b></label><small>${esc(r.sheet+' · '+r.code)}</small>${r.note?`<small>${esc(r.note)}</small>`:''}</div>
-    <div class="sh-stock">未拆封 ${row?.bottles==null?'待核對':esc(row.bottles)+' 瓶'}<small>${esc(labels[r.status])} · ${esc(labels[r.supply])}</small></div>
-    <div class="sh-progress"><small>需補 ${r.need}　已訂 ${p.ordered}　已到 ${p.received}</small>
-    ${p.toOrder>0?`<strong>尚需訂 ${p.toOrder} 瓶</strong>`:''}${p.outstanding>0?`<strong>待到 ${p.outstanding} 瓶</strong>`:''}
-    ${r.eta?`<small>預計到貨 ${esc(r.eta)}</small>`:''}${p.invalidAllocations?'<small>關聯交易待核對，請查看歷程。</small>':''}</div>
-    <div class="sh-actions">${primary||update}<details class="sh-more"><summary>更多操作</summary><div>${primary?update:''}${button('link-order','連結已有訂貨單')}${button('link-receipt','連結已有進貨單')}${button('alternatives','查看替代候選')}${button('history','查看歷程')}</div></details></div></article>`;
+   return `<tr><td class="sh-drug"><div class="sh-select-drug">
+     <input type="checkbox" id="sh-select-${id}" data-selected="${id}" ${selectedIds.has(r.id)?'checked':''} ${order?'':'disabled'} aria-label="選取 ${esc(r.name)}">
+     <div><label for="sh-select-${id}" class="sh-drug-name">${esc(r.name)}</label><small>${esc(r.sheet+' · '+r.code)}</small>${r.note?`<small>${esc(r.note)}</small>`:''}</div>
+    </div></td>
+    <td class="sh-qty"><span class="sh-mobile-label">未拆封 </span><b>${row?.bottles==null?'待核對':esc(row.bottles)+' 瓶'}</b></td>
+    <td class="sh-followup"><small>${esc(labels[r.status])} · ${esc(labels[r.supply])}</small>
+     <small>需補 ${r.need}　已訂 ${p.ordered}　已到 ${p.received}</small>
+     ${p.toOrder>0?`<strong>尚需訂 ${p.toOrder} 瓶</strong>`:''}${p.outstanding>0?`<strong>待到 ${p.outstanding} 瓶</strong>`:''}
+     ${r.eta?`<small>預計到貨 ${esc(r.eta)}</small>`:''}${p.invalidAllocations?'<small>關聯交易待核對，請查看歷程。</small>':''}
+    </td>
+    <td class="sh-row-actions">${primary||update}<details class="sh-more"><summary>更多操作</summary><div>${primary?update:''}${button('link-order','連結已有訂貨單')}${button('link-receipt','連結已有進貨單')}${button('alternatives','查看替代候選')}${button('history','查看歷程')}</div></details></td></tr>`;
   }
   function list(){
    const el=find('#sh-list');
@@ -151,8 +161,13 @@ export function mountShortage({esc,ask}){
    }else{
     const visible=records.filter(x=>matches(x.record,x.record.note)&&(filter==='all'||(filter==='closed'?!x.open:filter?includesMetric(x,filter):x.open))).sort((a,b)=>Number(b.record.priority==='urgent')-Number(a.record.priority==='urgent'));
     const checks=(!filter||filter==='pending'||filter==='all')?implicit.filter(row=>matches({sheet:row.name,name:row.drug,code:row.code})):[];
-    const checkRows=checks.map(r=>`<article class="shortage-row"><div class="sh-item"><b>${esc(r.drug)}</b><small>${esc(r.name+' · '+r.code)}</small></div><div class="sh-stock">未拆封 0 瓶</div><div class="sh-progress">開封量待核對</div><div class="sh-actions"><button data-implicit="${esc(r.name+'|'+r.code)}">核對開封量</button></div></article>`).join('');
-    el.innerHTML=section('check','待核對開封量',checkRows)+section('tracked','補貨追蹤',visible.map(recordRow).join(''))||'<p>沒有符合條件的紀錄。</p>';
+    const checkRows=checks.map(r=>`<tr>
+     <td class="sh-drug"><b class="sh-drug-name">${esc(r.drug)}</b><small>${esc(r.name+' · '+r.code)}</small></td>
+     <td class="sh-qty"><span class="sh-mobile-label">未拆封 </span><b>0 瓶</b></td>
+     <td><span class="sh-pending-tag"><span class="sh-mobile-label">開封量</span>待核對</span></td>
+     <td class="sh-row-actions"><button type="button" data-implicit="${esc(r.name+'|'+r.code)}">核對開封量</button></td>
+    </tr>`).join('');
+    el.innerHTML=section('check','待核對開封量','開封量',checkRows)+section('tracked','補貨追蹤','補貨進度',visible.map(recordRow).join(''))||'<p>沒有符合條件的紀錄。</p>';
     for(const d of all('[data-section]'))d.ontoggle=()=>{if(d.open)closedSections.delete(d.dataset.section);else closedSections.add(d.dataset.section);};
     all('[data-implicit]').forEach(b=>b.onclick=()=>edit(null,item(b.dataset.implicit)));
     all('[data-edit]').forEach(b=>b.onclick=()=>edit(state.records.find(r=>r.id===b.dataset.edit)));

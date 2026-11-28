@@ -58,17 +58,35 @@ export function openRememberedEntry(){
 }
 export function mountGoogleEntry(){
  const notice=document.querySelector('.notice');if(!notice)return;
+ const box=document.createElement('details');
+ box.className='google-entry google-entry-switch';
+ const summary=document.createElement('summary');
+ summary.textContent='切換藥庫入口';
+ const options=document.createElement('div');
+ options.className='google-entry-options';
+ box.append(summary,options);
+ notice.before(box);
+ // Older Google-hosted shells also load this module with their original inline stylesheet.
+ const style=document.createElement('style');
+ style.textContent=`
+  details.google-entry-switch{padding:0}
+  .google-entry-switch > summary{display:list-item;list-style-position:inside;padding:9px 16px;min-height:40px;box-sizing:border-box;font:600 1rem/1.4 system-ui,sans-serif;color:#294968;cursor:pointer}
+  .google-entry-switch > summary:focus-visible{outline:2px solid #315e81;outline-offset:2px;border-radius:6px}
+  .google-entry-options{border-top:1px solid #e4d6b8;padding:14px clamp(12px,2vw,24px)}
+  @media(max-width:760px){.google-entry-switch > summary{min-height:44px}}
+ `;
+ document.head.append(style);
  if(globalThis.google?.script?.run){
   const status=document.createElement('p');status.className='google-session';
-  status.textContent='已沿用此瀏覽器的 Google 登入狀態，可直接核對與同步。';notice.append(status);
+  status.textContent='已沿用此瀏覽器的 Google 登入狀態，可直接核對與同步。';options.append(status);
   const settings=document.createElement('a');settings.textContent='切換操作入口';
   settings.href='https://roroo0902.github.io/tcm-pharmacy-erp/?stay=1';settings.target='_top';
-  document.querySelector('footer')?.append(settings);return;
+  options.append(settings);
+  document.querySelector('footer')?.append(settings.cloneNode(true));return;
  }
  let storage;try{storage=localStorage;}catch{}
- const box=document.createElement('section');box.className='google-entry';box.setAttribute('aria-label','Google 藥庫操作入口');
- box.innerHTML='<strong>沿用 Google 登入，直接開啟藥庫</strong><p>固定使用同一個 Safari 或 Chrome，之後沿用該瀏覽器的 Google 登入狀態。首次開啟或 Google 要求驗證時仍需登入。</p><div class="google-entry-actions"><a class="button" id="open-google-pharmacy" target="_self">開啟 Google 藥庫</a><label class="google-entry-remember"><input id="remember-google-entry" type="checkbox" checked>記住這台瀏覽器，下次自動開啟</label><button class="secondary" id="stay-github" type="button">留在 GitHub 操作</button></div><p id="google-entry-status" role="status"></p><details><summary>無法開啟或想取消記住？</summary><p>請用管理藥庫的 Google 帳號開啟。如果同時登入多個帳號而無法開啟，請改用只登入藥庫帳號的瀏覽器設定檔。手機請固定使用 Safari 或 Chrome 開啟。</p><p>可用本頁「留在 GitHub 操作」取消自動開啟；若已跳轉，可由 Google 藥庫頁尾的「切換操作入口」返回。切換前請先完成目前未送出的資料，兩個入口不會自動搬移草稿。</p></details>';
- notice.before(box);
+ box.open=true;
+ options.innerHTML='<strong>沿用 Google 登入，直接開啟藥庫</strong><p>固定使用同一個 Safari 或 Chrome，之後沿用該瀏覽器的 Google 登入狀態。首次開啟或 Google 要求驗證時仍需登入。</p><div class="google-entry-actions"><a class="button" id="open-google-pharmacy" target="_self">開啟 Google 藥庫</a><label class="google-entry-remember"><input id="remember-google-entry" type="checkbox" checked>記住這台瀏覽器，下次自動開啟</label><button class="secondary" id="stay-github" type="button">留在 GitHub 操作</button></div><p id="google-entry-status" role="status"></p><details><summary>無法開啟或想取消記住？</summary><p>請用管理藥庫的 Google 帳號開啟。如果同時登入多個帳號而無法開啟，請改用只登入藥庫帳號的瀏覽器設定檔。手機請固定使用 Safari 或 Chrome 開啟。</p><p>可用本頁「留在 GitHub 操作」取消自動開啟；若已跳轉，可由 Google 藥庫頁尾的「切換操作入口」返回。切換前請先完成目前未送出的資料，兩個入口不會自動搬移草稿。</p></details>';
  const open=box.querySelector('#open-google-pharmacy'),check=box.querySelector('input'),status=box.querySelector('[role="status"]');
  open.href=googleEntryUrl(location.hash);
  open.addEventListener('click',()=>{
@@ -80,4 +98,9 @@ export function mountGoogleEntry(){
  };
  check.onchange=()=>{if(!check.checked){entryPreference(storage,false);status.textContent='已取消記住此瀏覽器。';}};
  window.addEventListener('hashchange',()=>{open.href=googleEntryUrl(location.hash);});
+ return connected=>{
+  const moveFocus=connected&&options.contains(document.activeElement);
+  box.open=!connected;
+  if(moveFocus)summary.focus();
+ };
 }

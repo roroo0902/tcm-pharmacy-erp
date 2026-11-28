@@ -14,7 +14,7 @@ let token='',expires=0,client,signing;
 let refreshConnectionNotice;
 let snapshotRequest,writing=false,reviewSequence=0;
 export const directPollMs=()=>DIRECT.pollMs;
-export function setupDirect(){
+export function setupDirect(onConnectionChange){
  if(!directEnabled())return;
  if(hostedEnabled()){
   document.querySelector('.notice').hidden=true;
@@ -26,11 +26,16 @@ export function setupDirect(){
  const button=document.createElement('button');button.id='google-connect';button.textContent='登入 Google 同步';
  const notice=document.querySelector('.notice');notice.textContent='Google Sheets 為唯一正式庫存；在站內核對後按「確認入帳」直接同步。訂貨不增加庫存。';notice.append(button);
  const foot=document.querySelector('.sidefoot small');if(foot)foot.textContent='正式帳務儲存於 Google Sheets；站內核對後直接同步';
- let expiryTimer;
+ let expiryTimer,lastConnected;
  refreshConnectionNotice=()=>{
   clearTimeout(expiryTimer);
   const remaining=expires-Date.now();
-  notice.hidden=!!token&&remaining>0;
+  const connected=!!token&&remaining>0;
+  notice.hidden=connected;
+  if(connected!==lastConnected){
+   lastConnected=connected;
+   onConnectionChange?.(connected);
+  }
   if(notice.hidden)expiryTimer=setTimeout(refreshConnectionNotice,remaining);
   else button.textContent='登入 Google 同步';
  };

@@ -66,6 +66,7 @@ export function mountGoogleEntry(){
  options.className='google-entry-options';
  box.append(summary,options);
  notice.before(box);
+ window.addEventListener('hashchange',()=>{box.open=false;});
  // Older Google-hosted shells also load this module with their original inline stylesheet.
  const style=document.createElement('style');
  style.textContent=`
@@ -85,7 +86,6 @@ export function mountGoogleEntry(){
   document.querySelector('footer')?.append(settings.cloneNode(true));return;
  }
  let storage;try{storage=localStorage;}catch{}
- box.open=true;
  options.innerHTML='<strong>沿用 Google 登入，直接開啟藥庫</strong><p>固定使用同一個 Safari 或 Chrome，之後沿用該瀏覽器的 Google 登入狀態。首次開啟或 Google 要求驗證時仍需登入。</p><div class="google-entry-actions"><a class="button" id="open-google-pharmacy" target="_self">開啟 Google 藥庫</a><label class="google-entry-remember"><input id="remember-google-entry" type="checkbox" checked>記住這台瀏覽器，下次自動開啟</label><button class="secondary" id="stay-github" type="button">留在 GitHub 操作</button></div><p id="google-entry-status" role="status"></p><details><summary>無法開啟或想取消記住？</summary><p>請用管理藥庫的 Google 帳號開啟。如果同時登入多個帳號而無法開啟，請改用只登入藥庫帳號的瀏覽器設定檔。手機請固定使用 Safari 或 Chrome 開啟。</p><p>可用本頁「留在 GitHub 操作」取消自動開啟；若已跳轉，可由 Google 藥庫頁尾的「切換操作入口」返回。切換前請先完成目前未送出的資料，兩個入口不會自動搬移草稿。</p></details>';
  const open=box.querySelector('#open-google-pharmacy'),check=box.querySelector('input'),status=box.querySelector('[role="status"]');
  open.href=googleEntryUrl(location.hash);

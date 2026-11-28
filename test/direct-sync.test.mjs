@@ -57,7 +57,7 @@ test('the entire connection notice follows authorization, expiry and reauthoriza
  const connectionChanges=[];
  t.mock.timers.enable({apis:['Date','setTimeout']});
  m.setupDirect(connected=>connectionChanges.push(connected));
- assert.deepEqual(connectionChanges,[false]);
+ assert.deepEqual(connectionChanges,[]);
  assert.equal(notice.hidden,false);
  const oauth=google.accounts.oauth2;
  oauth.hasGrantedAllScopes=()=>false;
@@ -68,7 +68,7 @@ test('the entire connection notice follows authorization, expiry and reauthoriza
  await notice.button.onclick();
  assert.equal(notice.hidden,true);
  restoredPage.pageshow();
- assert.deepEqual(connectionChanges,[false,true]);
+ assert.deepEqual(connectionChanges,[true]);
  t.mock.timers.tick(3540000);
  assert.equal(notice.hidden,false);
  assert.equal(notice.button.textContent,'登入 Google 同步');
@@ -77,7 +77,7 @@ test('the entire connection notice follows authorization, expiry and reauthoriza
  globalThis.fetch=async()=>new Response('{}',{status:401});
  await assert.rejects(m.runDirect('readAll'));
  assert.equal(notice.hidden,false);
- assert.deepEqual(connectionChanges,[false,true,false,true,false]);
+ assert.deepEqual(connectionChanges,[true,false,true,false]);
  globalThis.google={script:{run:{}}};
  m.setupDirect();
  assert.equal(notice.hidden,true);

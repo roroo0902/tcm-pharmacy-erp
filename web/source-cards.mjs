@@ -19,17 +19,18 @@ export const sourceCardStyles = `<style>
 #cloud-sources td {vertical-align:middle}
 .source-group {display:grid;gap:4px;justify-items:center}
 .source-group + .source-group {margin-top:8px}
-#cloud-sources .source-card {position:relative;display:inline-grid;place-items:center;min-width:74px;height:74px;padding:10px;color:#122846;background:transparent url('./web/assets/source-parchment.webp') center / 100% 100% no-repeat;text-decoration:none;border:2px solid #211b17;border-radius:6px;box-shadow:0 1px 1px #837454;font:700 1.75rem/1 Georgia,'Times New Roman',serif;font-variant-numeric:lining-nums tabular-nums}
+#cloud-sources .source-card {position:relative;display:inline-grid;place-items:center;isolation:isolate;min-width:104px;min-height:44px;padding:4px 16px;color:#122846;background:#f7e4b6;text-decoration:none;border:2px solid #211b17;border-radius:6px;box-shadow:0 1px 1px #837454;font:700 1.75rem/1 Georgia,'Times New Roman',serif;font-variant-numeric:lining-nums tabular-nums}
+#cloud-sources .source-card::before {content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;border:8px solid transparent;border-image:url('./web/assets/source-parchment.webp') 36 fill / 8px stretch}
 #cloud-sources .source-card:hover {color:#004c80;filter:brightness(1.045)}
 .source-card:focus-visible {outline:3px solid #19679a;outline-offset:2px}
-.source-arrow {position:absolute;top:12%;right:13%;width:7px;height:7px;border-top:1.5px solid currentColor;border-right:1.5px solid currentColor}
+.source-arrow {position:absolute;top:5px;right:6px;width:7px;height:7px;border-top:1.5px solid currentColor;border-right:1.5px solid currentColor}
 .source-arrow::after {content:'';position:absolute;right:0;top:0;width:9px;border-top:1.5px solid currentColor;transform-origin:right top;transform:rotate(-45deg)}
 .source-issue,.source-group small {font:.83rem/1.45 system-ui;overflow-wrap:anywhere}
 #cloud-source-panel details {margin-top:12px}
 #cloud-source-panel summary {width:fit-content;cursor:pointer;color:#365873}
 @media(max-width:540px) {
  #cloud-sources th,#cloud-sources td {min-width:66px;padding:7px 4px}
- #cloud-sources .source-card {min-width:60px;height:60px;font-size:1.4rem}
+ #cloud-sources .source-card {min-width:84px;min-height:44px;padding-inline:13px;font-size:1.4rem}
  #cloud-sources th:first-child {padding-inline-start:8px}
 }
 </style>`;

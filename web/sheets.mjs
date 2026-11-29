@@ -1,3 +1,4 @@
+import {sourceCards,sourceCardStyles} from './source-cards.mjs';
 import {stockFilterStyles,filterHeading,sign,categoryButton,icon,tick} from './stock-filters.mjs';
 import {supplierCache} from './recent-read.mjs';
 import {beginProcessing,isProcessing} from './processing-screen.mjs';
@@ -8,8 +9,9 @@ import {sortSheetRows} from './sheets-sort.mjs';
 import {SHEET_ID,SOURCES,parseSheet,sheetUrl,exportUrl} from './sheets-data.mjs?v=stockread20261119';
 export function mountSheets({esc,fmt}){
  const content=document.querySelector('#content');let sources=[],brand='',category='',alive=true,busy=false,page=0,statusFilter='all',sortKey='code',sortDirection='asc';const sortYear=Number(new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Taipei'}).slice(0,4));const controller=new AbortController(),snapshots=new Map(),errors=new Map();
+ let lastSourceMarkup='';
  let registry=[],lastBrands='',lastCategories='';
- content.innerHTML=`${stockFilterStyles}<style>
+ content.innerHTML=`${stockFilterStyles}${sourceCardStyles}<style>
 #content #cloud-table th:nth-child(-n+2),#content #cloud-table td:nth-child(-n+2){text-align:center;vertical-align:middle}
 #content #cloud-table tbody td:first-child{padding-left:54px;padding-right:54px}
 #content #cloud-table th:nth-child(-n+2) .sort-heading{text-align:center}
@@ -44,7 +46,7 @@ export function mountSheets({esc,fmt}){
 #cloud-original:hover{background:#e7ddc5;color:#233e56}
 @media(max-width:540px){#cloud-details .detail-tools{grid-template-columns:minmax(0,1fr)}#cloud-detail-title{grid-row:1}#cloud-export-status{grid-row:2}}
 #cloud-details{scroll-margin-top:16px}#cloud-detail-title:focus{outline:2px solid #315e81;outline-offset:4px}
-</style><section class="panel"><div class="panelhead"><div class="stock-heading"><h2><img src="./web/assets/inventory-clipboard.webp" width="26" height="35" alt="">藥庫存量總覽</h2><p id="cloud-total"></p><p class="muted">翻開藥庫盤點板，依廠商、類別或藥名查看未拆封庫存。</p></div><button id="cloud-refresh">立即同步 ↻</button></div><div id="cloud-status" role="status" aria-live="polite">正在讀取 Google Sheets…</div><p class="muted">開啟此頁時讀取，停留頁面每 ${directEnabled()?directPollMs()/1000:60} 秒重新讀取。原表更新欄僅有月／日者照原樣顯示；同步時間不代表實際盤點時間。單價取自原表 E 欄；庫存以原表 G 欄「未拆封」瓶數為準。</p><div class="toolbar cloud-filters"><input id="cloud-search" aria-label="搜尋雲端藥品" placeholder="搜尋藥名或編號"></div>${filterHeading('廠商','cloud-brands-label')}<div id="cloud-brands" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="cloud-brands-label"></div>${filterHeading('類別','cloud-categories-label')}<div id="cloud-categories" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="cloud-categories-label"></div></section><div class="cards" id="cloud-cards"></div><section class="panel" id="cloud-details"><div class="detail-tools"><h2 id="cloud-detail-title" tabindex="-1"></h2><button id="cloud-export" class="secondary" disabled>匯出目前篩選結果</button><p id="cloud-export-status" role="status"></p><a id="cloud-original" class="button secondary" href="https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit" target="_blank" rel="noopener">查看原表 ↗</a></div><p class="muted">點選上方統計卡可切換明細，保留搜尋、廠商與類別條件。點選欄位標題可切換升冪／降冪；完整日期依年月日排序；只有月／日者以今年（${sortYear} 年）排序。空白或無效值固定置底。</p><div id="cloud-table"></div><div class="actions"><button class="secondary" id="cloud-prev">上一頁</button><span class="muted" id="cloud-page"></span><button class="secondary" id="cloud-next">下一頁</button></div></section><section class="panel"><h2>來源與同步狀態</h2><div id="cloud-sources"></div><p class="muted">查詢內容直接從 Google 讀取，不寫入公開 GitHub 程式庫或單機帳本。${directEnabled()?'請先登入獲准使用藥庫的 Google 帳號。':'若原表停止公開分享，此查詢會停止，需另設登入授權。'}</p></section>`;
+</style><section class="panel"><div class="panelhead"><div class="stock-heading"><h2><img src="./web/assets/inventory-clipboard.webp" width="26" height="35" alt="">藥庫存量總覽</h2><p id="cloud-total"></p><p class="muted">翻開藥庫盤點板，依廠商、類別或藥名查看未拆封庫存。</p></div><button id="cloud-refresh">立即同步 ↻</button></div><div id="cloud-status" role="status" aria-live="polite">正在讀取 Google Sheets…</div><p class="muted">開啟此頁時讀取，停留頁面每 ${directEnabled()?directPollMs()/1000:60} 秒重新讀取。原表更新欄僅有月／日者照原樣顯示；同步時間不代表實際盤點時間。單價取自原表 E 欄；庫存以原表 G 欄「未拆封」瓶數為準。</p><div class="toolbar cloud-filters"><input id="cloud-search" aria-label="搜尋雲端藥品" placeholder="搜尋藥名或編號"></div>${filterHeading('廠商','cloud-brands-label')}<div id="cloud-brands" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="cloud-brands-label"></div>${filterHeading('類別','cloud-categories-label')}<div id="cloud-categories" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="cloud-categories-label"></div></section><div class="cards" id="cloud-cards"></div><section class="panel" id="cloud-details"><div class="detail-tools"><h2 id="cloud-detail-title" tabindex="-1"></h2><button id="cloud-export" class="secondary" disabled>匯出目前篩選結果</button><p id="cloud-export-status" role="status"></p><a id="cloud-original" class="button secondary" href="https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit" target="_blank" rel="noopener">查看原表 ↗</a></div><p class="muted">點選上方統計卡可切換明細，保留搜尋、廠商與類別條件。點選欄位標題可切換升冪／降冪；完整日期依年月日排序；只有月／日者以今年（${sortYear} 年）排序。空白或無效值固定置底。</p><div id="cloud-table"></div><div class="actions"><button class="secondary" id="cloud-prev">上一頁</button><span class="muted" id="cloud-page"></span><button class="secondary" id="cloud-next">下一頁</button></div></section><section class="panel" id="cloud-source-panel"><h2>來源與同步狀態</h2><div id="cloud-sources"></div><details><summary>資料來源說明</summary><p class="muted">查詢內容直接從 Google 讀取，不寫入公開 GitHub 程式庫或單機帳本。${directEnabled()?'請先登入獲准使用藥庫的 Google 帳號。':'若原表停止公開分享，此查詢會停止，需另設登入授權。'}</p></details></section>`;
  const $=s=>content.querySelector(s),time=t=>new Date(t).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
  function heading(key,label,second){return `<th aria-sort="${(sortKey===key||sortKey===second?.[0])?(sortDirection==='asc'?'ascending':'descending'):'none'}"><button class="sort-heading" data-sort="${key}" aria-label="依${label}排序">${label} ${sortKey===key?(sortDirection==='asc'?'↑':'↓'):'↕'}</button>${second?'<br><button class="sort-heading" data-sort="'+second[0]+'" aria-label="依'+second[1]+'排序">'+second[1]+' '+(sortKey===second[0]?(sortDirection==='asc'?'↑':'↓'):'↕')+'</button>':''}</th>`;}
  const quick=['單方','複方'];
@@ -103,7 +105,18 @@ export function mountSheets({esc,fmt}){
  if(focusedCard)content.querySelector('[data-cloud-filter="'+focusedCard+'"]').focus({preventScroll:true});
  $('#cloud-table').innerHTML=list.length?`<div class="tablewrap"><table><thead><tr>${heading('code','編號',['drug','藥品名稱'])}${heading('brand','廠牌／類別')}${heading('price','單價（元／瓶）')}${heading('bottles','未拆封瓶數')}${heading('updated','原表更新欄')}${heading('stockout','缺藥標記',['shortage','缺藥率'])}${heading('warning','核對事項')}</tr></thead><tbody>${list.slice(page*50,page*50+50).map(r=>`<tr data-category="${esc(r.category)}"><td><b>${esc(r.drug)}</b><div class="muted">${esc(r.code||'未填編號')}</div></td><td>${esc(r.brand)}<div class="muted">${esc(r.category)}</div></td><td class="num">${r.unitPriceCents!==undefined?esc(money(r.unitPriceCents)):r.priceWarning?esc(r.priceRaw)+'（待核對）':'未填'}</td><td class="num"><b>${r.stockRaw===''?'未填':esc(r.stockRaw)}</b>${r.bottles!==null?' 瓶':''}</td><td>${esc(r.updated||'未填')}</td><td>${esc([r.stockout,r.shortage].filter(Boolean).join('／')||'—')}</td><td>${r.warning?`<span class="pill warn">${esc(r.warning)}</span>`:'—'}${errors.has(r.gid)?'<div class="pill out">舊資料・同步失敗</div>':''}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${busy?'正在讀取…':errors.size===sources.length?'目前無法取得來源資料，請稍後重新同步。':'沒有符合的藥品。'}</div>`;
  content.querySelectorAll('[data-sort]').forEach(button=>button.onclick=()=>{const key=button.dataset.sort;sortDirection=key===sortKey&&sortDirection==='asc'?'desc':'asc';sortKey=key;page=0;draw();content.querySelector('[data-sort="'+key+'"]').focus();});
- $('#cloud-sources').innerHTML=sources.map(s=>`<p><a href="${sheetUrl(s)}" target="_blank" rel="noopener">${esc(s.name)} ↗</a>　<span class="muted">${snapshots.has(s.gid)?snapshots.get(s.gid).rows.length+' 筆 · '+time(snapshots.get(s.gid).time):'尚未讀取'}</span>${errors.has(s.gid)?` <span class="pill out">${esc(errors.get(s.gid))}</span>`:''}</p>`).join('');
+ drawSources();
+ }
+ function drawSources(){
+  const markup=sourceCards({sources,snapshots,errors,busy,esc,fmt,time});
+  if(markup===lastSourceMarkup)return;
+  const container=$('#cloud-sources'),focus=document.activeElement?.dataset.sourceGid;
+  const scroll=container.querySelector('.source-scroll')?.scrollLeft || 0;
+  container.innerHTML=markup;
+  lastSourceMarkup=markup;
+  const scroller=container.querySelector('.source-scroll');
+  if(scroller)scroller.scrollLeft=scroll;
+  if(focus)Array.from(container.querySelectorAll('[data-source-gid]')).find(a=>a.dataset.sourceGid===focus)?.focus({preventScroll:true});
  }
  let loadingScreen;
  function showSyncDialog(){
@@ -114,7 +127,7 @@ export function mountSheets({esc,fmt}){
   if(busy) return showSyncDialog();
   return sync({showDialog:true});
  }
- async function sync({showDialog=false}={}){if(busy||!alive)return;busy=true;$('#cloud-export').disabled=true;$('#cloud-export-status').textContent='正在同步，完成後即可匯出。';$('#cloud-refresh').disabled=true;$('#cloud-status').textContent='正在向 Google 讀取最新內容…';try{if(showDialog)showSyncDialog();const snapshot=directEnabled()?await runDirect('readOverviewCatalog'):null;
+ async function sync({showDialog=false}={}){if(busy||!alive)return;busy=true;drawSources();$('#cloud-export').disabled=true;$('#cloud-export-status').textContent='正在同步，完成後即可匯出。';$('#cloud-refresh').disabled=true;$('#cloud-status').textContent='正在向 Google 讀取最新內容…';try{if(showDialog)showSyncDialog();const snapshot=directEnabled()?await runDirect('readOverviewCatalog'):null;
  if(snapshot){sources=snapshot.sources;registry=snapshot.registry??sources;}else {sources=SOURCES;registry=sources;}
  for(const gid of snapshots.keys())if(!sources.some(s=>s.gid===gid))snapshots.delete(gid);
  errors.clear();

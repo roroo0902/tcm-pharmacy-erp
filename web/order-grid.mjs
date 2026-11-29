@@ -80,7 +80,7 @@ export function mountOrderGrid({esc,fmt,ask}){
 <section class="panel order-planning-head">
  <div><h2 class="section-plaque"><img src="./web/assets/order-planning-map.webp" width="38" height="33" alt="">訂貨規劃</h2>
  <p>適用於平時補貨。依每日平均耗損與備貨天數（含運送及假期），扣除未拆封庫存，估算建議訂貨量。</p></div>
- <a class="secondary" role="button" href="#orderPlanning">平時補貨建議 →</a>
+ <a class="secondary" role="button" href="#orderPlanning">試算建議訂貨量 →</a>
 </section>
 <section class="panel">
  <h2 class="section-plaque"><img src="./web/assets/order-entry-quill.webp" width="38" height="33" alt="">登錄本次訂貨</h2>

@@ -42,9 +42,23 @@ export function makeOrder(snapshot,quantities,actor,confirmed,id,createdAt){
  return previewOrder(snapshot,quantities,actor,id,createdAt);
 }
 export function previewOrder(snapshot,quantities,actor,id,createdAt){
- if(!snapshot?.rows?.length)throw Error('請先計算耗損');if(!String(actor??'').trim())throw Error('請填經手人');
- const lines=[];for(const r of snapshot.rows){const raw=quantities[r.id];if(raw===undefined||raw==='')continue;const n=numberOrNull(raw);if(n===null||n<0||!Number.isInteger(n)||n>100000)throw Error(r.name+' 訂量須為非負整瓶數');if(n>0){if(isOperationalOrderQa(r.sheet,r.code))throw Error(r.code+' 為驗收專用，請清除營運訂量');lines.push({...r,quantity:n});}}
- if(!lines.length)throw Error('至少填寫一項大於0的訂貨量');
+ if(!snapshot?.rows?.length)throw Error('請先計算耗損');
+ if(!String(actor??'').trim())throw Object.assign(Error('請填經手人'),{field:'actor'});
+ const lines=[];
+ for(const row of snapshot.rows){
+  const raw=quantities[row.id];
+  if(raw===undefined||raw==='')continue;
+  const n=numberOrNull(raw);
+  if(!Number.isInteger(n)||n<0||n>100000){
+   throw Object.assign(Error(row.name+' 訂量須為非負整瓶數，每項上限為 100,000 瓶。'),{field:'quantity',rowId:row.id});
+  }
+  if(n===0)continue;
+  if(isOperationalOrderQa(row.sheet,row.code)){
+   throw Object.assign(Error(row.code+' 為驗收專用，請清除營運訂量'),{field:'qa',rowId:row.id});
+  }
+  lines.push({...row,quantity:n});
+ }
+ if(!lines.length)throw Object.assign(Error('至少填寫一項大於0的訂貨量'),{field:'empty'});
  return {kind:'tcm-purchase-order',version:2,id,createdAt,actor:String(actor).trim(),status:'已確認草稿・未送出',options:snapshot.options,lines};
 }
 export function validateOrderStore(s){

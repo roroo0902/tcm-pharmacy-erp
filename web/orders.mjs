@@ -6,7 +6,7 @@ import {directEnabled,directReview,directSheet,runDirect} from './direct-sync.mj
 import {cloudDraft} from '../src/cloud-transaction.mjs?v=compact20261030';
 import {ORDER_ENDPOINT} from './order-endpoint.mjs?v=cloud20261029';
 import {SOURCES,SHEET_ID,csvRows,dailyExportUrl} from './sheets-data.mjs?v=qa20261029';
-import {calculateOrderRows,previewOrder,numberOrNull,validateOrderStore,isOperationalOrderQa} from '../src/orders.mjs?v=planning20261127';
+import {calculateOrderRows,previewOrder,numberOrNull,validateOrderStore,isOperationalOrderQa} from '../src/orders.mjs?v=orderAlerts20261129';
 import {sheetPrice,pricingTotal,money} from './receipt-pricing.mjs';
 import {orderLabel} from '../src/order-label.mjs';
 import {today} from './store.mjs';
@@ -58,7 +58,11 @@ export function mountOrders({esc,fmt,ask:askBase}){
 .order-grid td input[data-qty]{display:block;margin-left:auto;width:100%;min-width:88px;max-width:125px;text-align:right;box-sizing:border-box}
 .order-grid th:nth-child(5),.order-grid td:nth-child(5){min-width:125px}
 .exclusion-controls{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}.exclusion-controls input{flex:1 1 180px;min-width:0;width:auto;font-size:16px;min-height:44px}.exclusion-controls button{min-height:44px}#order-ignore-list{display:flex;flex-wrap:wrap;gap:8px}#order-ignore-list button{min-height:44px;padding:8px 12px;font-size:14px}.exclusion-picker{min-width:0}
-</style><dialog id="order-read-dialog" aria-labelledby="order-read-title" aria-describedby="order-read-note">
+</style>
+ <dialog id="order-preview-alert" class="mail-parchment" role="alertdialog" aria-labelledby="order-alert-title" aria-describedby="order-alert-note">
+  <h2 id="order-alert-title"></h2><p id="order-alert-note"></p>
+  <button type="button" id="order-alert-action" autofocus></button>
+ </dialog><dialog id="order-read-dialog" aria-labelledby="order-read-title" aria-describedby="order-read-note">
  <div class="read-content"><img src="./web/assets/pixel-gear.gif" width="40" height="40" alt=""><div style="flex:1;min-width:0">
  <strong id="order-read-title" role="status"></strong><p id="order-read-note"></p><progress id="order-read-progress" aria-label="讀取中"></progress>
  <div id="order-read-actions" hidden><button type="button" id="order-read-close" class="secondary">返回修改</button> <button type="button" id="order-read-retry">重新讀取</button></div></div></div></dialog><section class="panel"><div class="panelhead planning-title"><div><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h2>廠商訂貨工作台</h2><button type="button" class="secondary" id="order-settings-help">ⓘ 設定說明</button></div><dialog id="order-settings-dialog" aria-labelledby="order-settings-title"><h2 id="order-settings-title"><img src="./web/assets/pixel-gear.gif" width="32" height="32" alt="">訂貨設定說明</h2><p>耗損期間預設為今天往前 3 天至今天。</p><p>每次開啟工作台會清空上次手動排除的日期，週日自動排除。</p><p>目標備貨預設 3 天，可手動調整。</p><form method="dialog"><button>知道了</button></form></dialog><p class="muted">Google Sheets 即時讀取 · 瓶數制 · 確認前不入庫</p></div><a href="https://docs.google.com/spreadsheets/d/${ORDER_SHEET}/edit" target="_blank" rel="noopener">開啟原訂貨表 ↗</a></div><div class="order-tabs" role="group" aria-label="廠商與工作表">${SOURCES.map(s=>`<button class="secondary" data-source="${s.name}">${s.brand}｜${s.category}</button>`).join('')}</div><p id="order-state" role="status"></p><div class="grid"><label>耗損期間開始<input id="order-start" type="date" value="${periodStart}" required></label><label>耗損期間結束<input id="order-end" type="date" value="${periodEnd}" required></label><div class="full exclusion-picker"><label for="order-ignore-date">排除日期（週日已自動排除）</label><div class="exclusion-controls"><input id="order-ignore-date" type="date" aria-label="選擇排除日期"><button type="button" class="secondary" id="order-ignore-add">加入日期</button></div><div id="order-ignore-list" aria-label="已排除日期"></div><p id="order-ignore-message" class="muted" role="status"></p><input id="order-ignore" type="hidden"><p class="muted">可重複選擇多個日期；點日期旁的 × 可移除。變更後請重新計算耗損。</p></div><section class="plan-days-box" aria-labelledby="plan-days-title">
@@ -97,9 +101,14 @@ export function mountOrders({esc,fmt,ask:askBase}){
   const days=fields.reduce((sum,field)=>sum+Number(field.value),0);
   $('#plan-days-summary').textContent=valid?`合計備貨 ${days} 天 ｜ 建議訂貨量 ＝ 每日平均耗損 × ${days} 天 − 未拆封庫存`:'請填寫有效的備貨、運送與假期天數。';
  }
- function render(){if(!alive)return;updateDaysSummary();renderExcluded();host.querySelectorAll('[data-source]').forEach(b=>b.classList.toggle('selected',b.dataset.source===source.name));$('#order-heading').textContent=source.name+' 訂貨單';const q=$('#order-search').value.trim().toLowerCase(),rows=sortOrderRows((snapshot?.rows||[]).filter(r=>(r.code+' '+r.name).toLowerCase().includes(q)&&(!$('#order-only-filled').checked||Number(quantities[r.id])>0)),sortKey,sortDirection,{quantities,legacy,referenceDate:snapshot?.options.end}),pages=Math.max(1,Math.ceil(rows.length/pageSize));page=Math.min(page,pages-1);
- $('#order-table').innerHTML=snapshot?`<div class="tablewrap"><table class="order-grid planning-columns"><thead><tr>${ORDER_COLUMNS.map(([key,label])=>`<th aria-sort="${sortKey===key||key==='code'&&sortKey==='name'?(sortDirection==='asc'?'ascending':'descending'):'none'}"><button type="button" class="order-sort" data-order-sort="${key}" aria-label="${label.replaceAll('<br>',' ')}排序"><span>${label.split('<br>')[0]}</span><span aria-hidden="true">${sortKey===key?(sortDirection==='asc'?'↑':'↓'):'↕'}</span></button>${label.includes('<br>')?'<span class="planning-subtitle">'+label.split('<br>')[1]+'</span>':['quantity','suggested','stock'].includes(key)?'<span class="planning-subtitle">瓶</span>':''}${key==='code'?'<button type="button" class="order-sort" data-order-sort="name" aria-label="依藥品名稱排序">藥名 '+(sortKey==='name'?(sortDirection==='asc'?'↑':'↓'):'↕')+'</button>':''}</th>`).join('')}<th>品項資料檢查</th></tr></thead><tbody>${rows.slice(page*pageSize,(page+1)*pageSize).map(r=>`<tr data-category="${esc(r.category)}"><td data-label="藥品／編號"><small>${esc(r.code||'缺編號')}</small><br><b>${esc(r.name)}</b></td><td data-label="未拆封庫存" class="num">${r.stock===null?'未填':fmt(r.stock)}</td><td data-label="期間耗損（已填合計）" class="num">${fmt(r.usage)}</td><td data-label="建議訂貨量（瓶）" class="num">${isOperationalOrderQa(r.sheet,r.code)?'驗收專用・不帶入':r.suggested===null?esc(r.warnings.join('；')||'待核對'):fmt(r.suggested)+(freshSnapshot()?'':'（舊值・僅供參考）')}</td><td data-label="本次訂貨量（瓶）"><input type="number" min="0" step="1" max="100000" data-qty="${esc(r.id)}" aria-label="${esc(r.code+' '+r.name+' 本次訂貨量')}" value="${esc(quantities[r.id]??'')}" placeholder="待確認"${isOperationalOrderQa(r.sheet,r.code)&&!(Number(quantities[r.id])>0)?' disabled':''}></td><td data-label="每日平均耗損（瓶／日）" class="num">${r.average===null?'資料不足':fmt(r.average)}</td><td data-label="原表更新欄">${esc(r.stockDate||'未填')}</td><td data-label="缺藥／缺藥率">${esc([r.status,r.shortage].filter(Boolean).join('／')||'—')}</td><td data-label="品項資料檢查">${r.warnings.length?`<span class="pill warn">${esc(r.warnings.join('；'))}</span>`:'完整'}${r.blankDays&&snapshot.options.blankAsZero?'<div class="muted">空白耗損按 0 瓶計算</div>':''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">選擇廠商、工作表與耗損期間，再讀取來源。</div>';
- host.querySelectorAll('[data-order-sort]').forEach(b=>b.onclick=()=>{const key=b.dataset.orderSort;sortDirection=sortKey===key&&sortDirection==='asc'?'desc':'asc';sortKey=key;page=0;render();});host.querySelectorAll('[data-qty]').forEach(el=>el.oninput=()=>{quantities[el.dataset.qty]=el.value;total();});host.querySelectorAll('[data-qty]').forEach(el=>el.onchange=()=>{if($('#order-only-filled').checked&&!(Number(el.value)>0))render();});$('#order-prev').disabled=page===0;$('#order-next').disabled=page>=pages-1;$('#order-page').textContent=`顯示第 ${rows.length?page*pageSize+1:0}–${Math.min((page+1)*pageSize,rows.length)} 項，共 ${rows.length} 項`;$('#order-load').disabled=busy;$('#order-usage').disabled=$('#order-suggest').disabled=!freshSnapshot();$('#planning-fill-note').textContent=freshSnapshot()?'兩個按鈕都會套用到目前廠商與類別的所有分頁，可帶入的品項會覆蓋已手填的訂貨量。':'請先依目前設定重新讀取並計算。';$('#order-confirm').disabled=!freshSnapshot();total();history();}
+ function visibleRows(){
+  const q=$('#order-search').value.trim().toLowerCase();
+  const rows=(snapshot?.rows||[]).filter(r=>(r.code+' '+r.name).toLowerCase().includes(q)&&(!$('#order-only-filled').checked||Number(quantities[r.id])>0));
+  return sortOrderRows(rows,sortKey,sortDirection,{quantities,legacy,referenceDate:snapshot?.options.end});
+ }
+ function render(){if(!alive)return;updateDaysSummary();renderExcluded();host.querySelectorAll('[data-source]').forEach(b=>b.classList.toggle('selected',b.dataset.source===source.name));$('#order-heading').textContent=source.name+' 訂貨單';const rows=visibleRows(),pages=Math.max(1,Math.ceil(rows.length/pageSize));page=Math.min(page,pages-1);
+ $('#order-table').innerHTML=snapshot?`<div class="tablewrap"><table class="order-grid planning-columns"><thead><tr>${ORDER_COLUMNS.map(([key,label])=>`<th aria-sort="${sortKey===key||key==='code'&&sortKey==='name'?(sortDirection==='asc'?'ascending':'descending'):'none'}"><button type="button" class="order-sort" data-order-sort="${key}" aria-label="${label.replaceAll('<br>',' ')}排序"><span>${label.split('<br>')[0]}</span><span aria-hidden="true">${sortKey===key?(sortDirection==='asc'?'↑':'↓'):'↕'}</span></button>${label.includes('<br>')?'<span class="planning-subtitle">'+label.split('<br>')[1]+'</span>':['quantity','suggested','stock'].includes(key)?'<span class="planning-subtitle">瓶</span>':''}${key==='code'?'<button type="button" class="order-sort" data-order-sort="name" aria-label="依藥品名稱排序">藥名 '+(sortKey==='name'?(sortDirection==='asc'?'↑':'↓'):'↕')+'</button>':''}</th>`).join('')}<th>訂貨試算狀態</th></tr></thead><tbody>${rows.slice(page*pageSize,(page+1)*pageSize).map(r=>`<tr data-category="${esc(r.category)}"><td data-label="藥品／編號"><small>${esc(r.code||'缺編號')}</small><br><b>${esc(r.name)}</b></td><td data-label="未拆封庫存" class="num">${r.stock===null?'未填':fmt(r.stock)}</td><td data-label="期間耗損（已填合計）" class="num">${fmt(r.usage)}</td><td data-label="建議訂貨量（瓶）" class="num">${isOperationalOrderQa(r.sheet,r.code)?'驗收專用・不帶入':r.suggested===null?esc(r.warnings.join('；')||'待核對'):fmt(r.suggested)+(freshSnapshot()?'':'（舊值・僅供參考）')}</td><td data-label="本次訂貨量（瓶）"><input type="number" min="0" step="1" max="100000" data-qty="${esc(r.id)}" aria-label="${esc(r.code+' '+r.name+' 本次訂貨量')}" value="${esc(quantities[r.id]??'')}" placeholder="待確認"${isOperationalOrderQa(r.sheet,r.code)&&!(Number(quantities[r.id])>0)?' disabled':''}></td><td data-label="每日平均耗損（瓶／日）" class="num">${r.average===null?'資料不足':fmt(r.average)}</td><td data-label="原表更新欄">${esc(r.stockDate||'未填')}</td><td data-label="缺藥／缺藥率">${esc([r.status,r.shortage].filter(Boolean).join('／')||'—')}</td><td data-label="訂貨試算狀態">${Number.isFinite(r.suggested)?'可進行試算':'<span class="pill warn">無法進行試算</span>'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">選擇廠商、工作表與耗損期間，再讀取來源。</div>';
+ host.querySelectorAll('[data-order-sort]').forEach(b=>b.onclick=()=>{const key=b.dataset.orderSort;sortDirection=sortKey===key&&sortDirection==='asc'?'desc':'asc';sortKey=key;page=0;render();});host.querySelectorAll('[data-qty]').forEach(el=>el.oninput=()=>{quantities[el.dataset.qty]=el.validity?.badInput?'?':el.value;total();});host.querySelectorAll('[data-qty]').forEach(el=>el.onchange=()=>{if($('#order-only-filled').checked&&!(Number(el.value)>0))render();});$('#order-prev').disabled=page===0;$('#order-next').disabled=page>=pages-1;$('#order-page').textContent=`顯示第 ${rows.length?page*pageSize+1:0}–${Math.min((page+1)*pageSize,rows.length)} 項，共 ${rows.length} 項`;$('#order-load').disabled=busy;$('#order-usage').disabled=$('#order-suggest').disabled=!freshSnapshot();$('#planning-fill-note').textContent=freshSnapshot()?'兩個按鈕都會套用到目前廠商與類別的所有分頁，可帶入的品項會覆蓋已手填的訂貨量。':'請先依目前設定重新讀取並計算。';$('#order-confirm').disabled=busy;total();history();}
  function total(){
   const lines=[];let bottles=0,invalid=false;
   for(const row of snapshot?.rows||[]){
@@ -197,6 +206,46 @@ export function mountOrders({esc,fmt,ask:askBase}){
  $('#order-clear').onclick=()=>ask('<p>清除目前廠商分類所有分頁的本次訂貨量？</p>',()=>{
   quantities={};render();
  });
- $('#order-confirm').onclick=()=>{try{if(!freshSnapshot())throw Error('請先成功重新讀取目前期間與參數，尚未確認訂貨');const selectedSnapshot=snapshot;const order=previewOrder(snapshot,quantities,$('#order-actor').value,'PO-'+today().replaceAll('-','')+'-'+crypto.randomUUID(),new Date().toISOString());ask(`<h3>${esc(source.name)} 整批訂貨預覽</h3><ul>${order.lines.map(r=>'<li>'+esc(r.code)+' '+esc(r.name)+' · '+fmt(r.quantity)+' 瓶</li>').join('')}</ul><p>${esc($('#order-total').textContent)}</p><p>將保存為「已確認草稿・未送出」。不傳送廠商或增加庫存。</p>`,async()=>{try{await navigator.locks.request(KEY,()=>{if(!freshSnapshot()||snapshot!==selectedSnapshot)throw Error('來源已變動，請重新確認訂貨');const s=stored();if(s.orders.some(o=>JSON.stringify([o.options,o.lines,o.actor])===JSON.stringify([order.options,order.lines,order.actor])))throw Error('相同內容已確認，請使用既有訂單，避免重複訂貨');s.orders.push(order);s.drafts[source.name]={snapshot,quantities,legacy:[...legacy],lastSync};localStorage.setItem(KEY,JSON.stringify(s));savedDraftState=draftState(snapshot.options);});history();status('草稿已保存，可在「已確認訂貨草稿」繼續訂貨。');}catch(e){status(e.message,true);}});}catch(e){status(e.message,true);}};
+ function focusQuantity(rowId){
+  let rows=visibleRows();
+  const eligible=r=>rowId?r.id===rowId:!isOperationalOrderQa(r.sheet,r.code);
+  let index=rows.findIndex(eligible);
+  if(index<0){
+   $('#order-search').value='';
+   $('#order-only-filled').checked=false;
+   rows=visibleRows();
+   index=rows.findIndex(eligible);
+  }
+  if(index<0)return $('#order-search');
+  page=Math.floor(index/pageSize);
+  render();
+  return [...host.querySelectorAll('[data-qty]')].find(el=>el.dataset.qty===rows[index].id);
+ }
+ function warn(title,note,label,target){
+  const dialog=$('#order-preview-alert'),action=$('#order-alert-action');
+  $('#order-alert-title').textContent=title;
+  $('#order-alert-note').textContent=note;
+  action.textContent=label;
+  action.onclick=()=>{
+   dialog.close();
+   const field=target?.();
+   field?.scrollIntoView({block:'center',inline:'nearest'});
+   field?.focus({preventScroll:true});
+  };
+  if(!dialog.open)dialog.showModal();
+ }
+ function previewWarning(error){
+  if(error.field==='actor'){
+   const actor=$('#order-actor');
+   if(actor.disabled)return warn('員工名冊尚未就緒','請先確認員工名冊已載入，再選擇經手人。','前往員工名冊',()=>actor.disabled?actor.nextElementSibling?.querySelector('.staff-refresh'):actor);
+   return warn('請選擇經手人','選擇本次訂貨的經手人後，即可預覽訂單。','前往選擇經手人',()=>actor);
+  }
+  if(error.rowId)return warn(error.field==='qa'?'請清除驗收品項訂量':'請輸入 0 或正整數瓶數',error.message,'前往修正',()=>focusQuantity(error.rowId));
+  if(error.field==='empty')return warn('請至少填寫一項訂貨量','請在要訂購的品項填入至少 1 瓶，再預覽整批訂貨。','前往填寫訂貨量',()=>focusQuantity());
+  warn('暫時無法預覽訂單',error.message,'返回工作台');
+ }
+ $('#order-confirm').onclick=()=>{try{
+  if(!freshSnapshot())return warn('請重新計算耗損','請依目前的日期與備貨設定重新讀取來源，再預覽訂單。','前往重新計算',()=>$('#order-load'));
+  const selectedSnapshot=snapshot;const order=previewOrder(snapshot,quantities,$('#order-actor').value,'PO-'+today().replaceAll('-','')+'-'+crypto.randomUUID(),new Date().toISOString());ask(`<h3>${esc(source.name)} 整批訂貨預覽</h3><ul>${order.lines.map(r=>'<li>'+esc(r.code)+' '+esc(r.name)+' · '+fmt(r.quantity)+' 瓶</li>').join('')}</ul><p>${esc($('#order-total').textContent)}</p><p>將保存為「已確認草稿・未送出」。不傳送廠商或增加庫存。</p>`,async()=>{try{await navigator.locks.request(KEY,()=>{if(!freshSnapshot()||snapshot!==selectedSnapshot)throw Error('來源已變動，請重新確認訂貨');const s=stored();if(s.orders.some(o=>JSON.stringify([o.options,o.lines,o.actor])===JSON.stringify([order.options,order.lines,order.actor])))throw Error('相同內容已確認，請使用既有訂單，避免重複訂貨');s.orders.push(order);s.drafts[source.name]={snapshot,quantities,legacy:[...legacy],lastSync};localStorage.setItem(KEY,JSON.stringify(s));savedDraftState=draftState(snapshot.options);});history();status('草稿已保存，可在「已確認訂貨草稿」繼續訂貨。');}catch(e){status(e.message,true);}});}catch(e){previewWarning(e);}};
  select(source);load();return protectDraft(()=>{alive=false;if(readDialog.open)readDialog.close();abort.abort();},()=>draftState()!==savedDraftState);
 }

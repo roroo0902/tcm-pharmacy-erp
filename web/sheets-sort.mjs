@@ -16,7 +16,12 @@ export function sortSheetRows(rows,key='code',direction='asc',referenceYear){
  case 'bottles':return Number.isFinite(r.bottles)?r.bottles:null;
  case 'posted':return Number.isFinite(r.posted)?r.posted:null;
  case 'stockout':return text(r.stockout);
- case 'shortage':{const m=String(r.shortage??'').trim().match(/^(\d+(?:\.\d+)?)\s*[%％]$/);return m&&Number(m[1])<=100?Number(m[1]):null;}
+ case 'shortage':{
+  const rate=text(r.shortage);
+  if(!rate)return text(r.stockout)?101:null;
+  const match=rate.match(/^(\d+(?:\.\d+)?)\s*[%％]$/);
+  return match&&Number(match[1])<=100?Number(match[1]):null;
+ }
  case 'warning':return text(r.warning);default:return dateKey(r.updated,referenceYear);}};
  return [...rows].sort((a,b)=>{
   const x=value(a),y=value(b);

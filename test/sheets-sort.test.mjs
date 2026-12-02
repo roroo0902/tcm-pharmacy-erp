@@ -11,3 +11,9 @@ test('all overview columns sort values with missing entries last',()=>{
  assert.deepEqual(sortSheetRows([{stockout:''},{stockout:'v'}],'stockout','desc').map(x=>x.stockout),['v','']);
 });
 test('overview full dates respect year and month-only dates use explicit reference year',()=>{const r=['2025/12/31','1/2','2027/1/1','2/29'].map(updated=>({updated}));assert.deepEqual(sortSheetRows(r,'updated','asc',2026).map(x=>x.updated),['2025/12/31','1/2','2027/1/1','2/29']);});
+
+test('shortage rate places a mark without a rate beyond 100% and invalid values last',()=>{
+ const rows=[{id:'empty'},{id:'marked',stockout:'缺藥'},{id:'some',shortage:'9.5％'},{id:'full',shortage:'100%'},{id:'invalid',stockout:'缺藥',shortage:'105%'}];
+ assert.deepEqual(sortSheetRows(rows,'shortage','asc').map(row=>row.id),['some','full','marked','empty','invalid']);
+ assert.deepEqual(sortSheetRows(rows,'shortage','desc').map(row=>row.id),['marked','full','some','empty','invalid']);
+});

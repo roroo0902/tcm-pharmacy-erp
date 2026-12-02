@@ -3,52 +3,47 @@ import {stockFilterStyles,filterHeading,sign,categoryButton,icon,tick} from './s
 import {supplierCache} from './recent-read.mjs';
 import {beginProcessing,isProcessing} from './processing-screen.mjs';
 import {exportInventory,filterInventory,selectInventory,inventoryLabels} from './inventory-export.mjs?v=overviewCards1';
-import {money} from './receipt-pricing.mjs';
+import {overviewTable} from './overview-table.mjs';
 import {directEnabled,runDirect,directPollMs} from './direct-sync.mjs?v=release20261120r1';
-import {sortSheetRows} from './sheets-sort.mjs';
 import {SHEET_ID,SOURCES,parseSheet,sheetUrl,exportUrl} from './sheets-data.mjs?v=stockread20261119';
+import {overviewStyles} from './overview-layout.mjs';
 export function mountSheets({esc,fmt}){
  const content=document.querySelector('#content');let sources=[],brand='',category='',alive=true,busy=false,page=0,statusFilter='all',sortKey='code',sortDirection='asc';const sortYear=Number(new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Taipei'}).slice(0,4));const controller=new AbortController(),snapshots=new Map(),errors=new Map();
  let lastSourceMarkup='';
  let registry=[],lastBrands='',lastCategories='';
- content.innerHTML=`${stockFilterStyles}${sourceCardStyles}<style>
-#content #cloud-table th:nth-child(-n+2),#content #cloud-table td:nth-child(-n+2){text-align:center;vertical-align:middle}
-#content #cloud-table tbody td:first-child{padding-left:54px;padding-right:54px}
-#content #cloud-table th:nth-child(-n+2) .sort-heading{text-align:center}
-.stock-heading{min-width:0}
-.stock-heading h2{
- display:inline-flex;align-items:center;gap:9px;margin:0;padding:3px 12px 3px 8px;
- border:4px double #dcba67;border-radius:6px;background:#18344c;color:#fff6dc;line-height:1.25;
- clip-path:polygon(5px 0,calc(100% - 5px) 0,100% 5px,100% calc(100% - 5px),calc(100% - 5px) 100%,5px 100%,0 calc(100% - 5px),0 5px)
-}
-.stock-heading h2::before{content:none}
-.stock-heading h2 img{width:26px;height:35px;object-fit:contain;flex:none}
-.stock-heading p{margin:5px 0 0}
-.stock-heading #cloud-total{font-weight:700;color:#214563}
-#cloud-cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-#cloud-cards button.card{width:100%;min-width:0;min-height:112px;display:flex;align-items:center;justify-content:center;gap:clamp(7px,1vw,16px);padding:18px 12px;text-align:left;background:#fffdf5;border:1px solid #c6a362;color:#173650;font:inherit;cursor:pointer}
-#cloud-cards button.card img{width:clamp(50px,5vw,86px);height:70px;object-fit:contain;flex:none}
-#cloud-cards .metric-copy{border-inline-start:1px solid #bca575;padding-inline-start:clamp(7px,1vw,16px);min-width:0}
-#cloud-cards .metric-copy small{display:block;font-size:clamp(.9rem,1.1vw,1.16rem);font-weight:700;color:inherit;letter-spacing:0}
-#cloud-cards .metric-copy strong{margin:2px 0 0;color:inherit;font-size:clamp(1.55rem,2.25vw,2.3rem);overflow-wrap:anywhere}
-#cloud-cards .metric-copy em{display:inline;color:inherit;font:600 .85rem/1 system-ui;margin-inline-start:4px}
-#cloud-cards button.card::after{content:none}
-#cloud-cards button.card:hover{background:#f7f0df}
-#cloud-cards button.card[aria-pressed=true]{background:#142f49;color:white;border-color:#a88036;box-shadow:inset 0 0 0 3px #edc56d}
-#cloud-cards button.card[aria-pressed=true]::after{content:'✓';position:absolute;top:5px;right:5px;width:18px;height:18px;display:grid;place-items:center;background:#ffda85;color:#142f49;border-radius:50%;font:bold 14px/1 sans-serif;opacity:1;filter:none}
-#cloud-cards button.card:focus-visible{outline:3px solid #a88036;outline-offset:3px}
-@media(max-width:1100px){#cloud-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:520px){#cloud-cards{gap:8px}#cloud-cards button.card{min-height:94px;padding:16px 8px;gap:5px}#cloud-cards button.card img{width:38px;height:44px}#cloud-cards .metric-copy{padding-inline-start:6px}}
-#cloud-details .detail-tools{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;gap:10px 18px}
-#cloud-details .detail-tools h2,#cloud-export-status{margin:0}
-#cloud-export,#cloud-original{width:100%;min-height:44px}
-#cloud-original{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;background:#f0ead9;color:#39516a;border-color:#c4b792;box-shadow:inset 0 1px 0 #fff,0 2px 0 #b7ae99}
-#cloud-original:hover{background:#e7ddc5;color:#233e56}
-@media(max-width:540px){#cloud-details .detail-tools{grid-template-columns:minmax(0,1fr)}#cloud-detail-title{grid-row:1}#cloud-export-status{grid-row:2}}
-#cloud-details{scroll-margin-top:16px}#cloud-detail-title:focus{outline:2px solid #315e81;outline-offset:4px}
-</style><section class="panel"><div class="panelhead"><div class="stock-heading"><h2><img src="./web/assets/inventory-clipboard.webp" width="26" height="35" alt="">藥庫存量總覽</h2><p id="cloud-total"></p><p class="muted">翻開藥庫盤點板，依廠商、類別或藥名查看未拆封庫存。</p></div><button id="cloud-refresh">立即同步 ↻</button></div><div id="cloud-status" role="status" aria-live="polite">正在讀取 Google Sheets…</div><p class="muted">開啟此頁時讀取，停留頁面每 ${directEnabled()?directPollMs()/1000:60} 秒重新讀取。原表更新欄僅有月／日者照原樣顯示；同步時間不代表實際盤點時間。單價取自原表 E 欄；庫存以原表 G 欄「未拆封」瓶數為準。</p><div class="toolbar cloud-filters"><input id="cloud-search" aria-label="搜尋雲端藥品" placeholder="搜尋藥名或編號"></div>${filterHeading('廠商','cloud-brands-label')}<div id="cloud-brands" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="cloud-brands-label"></div>${filterHeading('類別','cloud-categories-label')}<div id="cloud-categories" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="cloud-categories-label"></div></section><div class="cards" id="cloud-cards"></div><section class="panel" id="cloud-details"><div class="detail-tools"><h2 id="cloud-detail-title" tabindex="-1"></h2><button id="cloud-export" class="secondary" disabled>匯出目前篩選結果</button><p id="cloud-export-status" role="status"></p><a id="cloud-original" class="button secondary" href="https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit" target="_blank" rel="noopener">查看原表 ↗</a></div><p class="muted">點選上方統計卡可切換明細，保留搜尋、廠商與類別條件。點選欄位標題可切換升冪／降冪；完整日期依年月日排序；只有月／日者以今年（${sortYear} 年）排序。空白或無效值固定置底。</p><div id="cloud-table"></div><div class="actions"><button class="secondary" id="cloud-prev">上一頁</button><span class="muted" id="cloud-page"></span><button class="secondary" id="cloud-next">下一頁</button></div></section><section class="panel" id="cloud-source-panel"><h2>來源與同步狀態</h2><div id="cloud-sources"></div><details><summary>資料來源說明</summary><p class="muted">查詢內容直接從 Google 讀取，不寫入公開 GitHub 程式庫或單機帳本。${directEnabled()?'請先登入獲准使用藥庫的 Google 帳號。':'若原表停止公開分享，此查詢會停止，需另設登入授權。'}</p></details></section>`;
+ content.innerHTML=`${stockFilterStyles}${sourceCardStyles}${overviewStyles}
+ <section class="panel" id="cloud-overview">
+  <div class="overview-titlebar">
+   <h2 class="section-plaque"><img src="./web/assets/inventory-clipboard.webp" width="29" height="34" alt="">庫存總覽</h2>
+   <button id="cloud-refresh" class="secondary">立即同步 ↻</button>
+  </div>
+  <p id="cloud-total"></p>
+  <div id="cloud-status" role="status" aria-live="polite">正在讀取 Google Sheets…</div>
+  <div class="overview-filters">
+   <div>${filterHeading('廠商','cloud-brands-label')}<div id="cloud-brands" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="cloud-brands-label"></div></div>
+   <div>${filterHeading('類別','cloud-categories-label')}<div id="cloud-categories" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="cloud-categories-label"></div></div>
+  </div>
+  <label class="overview-search" for="cloud-search">藥品清單<input id="cloud-search" aria-label="搜尋雲端藥品" placeholder="搜尋藥名或編號"></label>
+  <div class="cards" id="cloud-cards"></div>
+  <section id="cloud-details">
+   <div class="detail-tools">
+    <h2 id="cloud-detail-title" tabindex="-1"></h2>
+    <button id="cloud-export" class="secondary" disabled>匯出目前篩選結果</button>
+    <a id="cloud-original" class="button" href="https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit" target="_blank" rel="noopener">查看原表 ↗</a>
+   </div>
+   <p id="cloud-export-status" class="muted" role="status"></p>
+   <div id="cloud-table"></div>
+   <div class="actions"><button class="secondary" id="cloud-prev">上一頁</button><span class="muted" id="cloud-page"></span><button class="secondary" id="cloud-next">下一頁</button></div>
+  </section>
+ </section>
+ <section class="panel" id="cloud-source-panel">
+  <h2>來源與同步狀態</h2><div id="cloud-sources"></div><details><summary>資料來源與排序說明</summary>
+   <p class="muted">開啟此頁時讀取，停留頁面每 ${directEnabled()?directPollMs()/1000:60} 秒重新讀取。原表更新欄僅有月／日者照原樣顯示，同步時間不代表實際盤點時間。單價取自原表 E 欄，庫存以原表 G 欄「未拆封」瓶數為準。</p>
+   <p class="muted">點選上方統計卡可切換明細，保留搜尋、廠商與類別條件。點選欄位標題可切換升冪／降冪。完整日期依年月日排序，只有月／日者以今年（${sortYear} 年）排序。空白或無效值固定置底。</p>
+   <p class="muted">查詢內容直接從 Google 讀取，不寫入公開 GitHub 程式庫或單機帳本。${directEnabled()?'請先登入獲准使用藥庫的 Google 帳號。':'若原表停止公開分享，此查詢會停止，需另設登入授權。'}</p>
+  </details>
+ </section>`;
  const $=s=>content.querySelector(s),time=t=>new Date(t).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
- function heading(key,label,second){return `<th aria-sort="${(sortKey===key||sortKey===second?.[0])?(sortDirection==='asc'?'ascending':'descending'):'none'}"><button class="sort-heading" data-sort="${key}" aria-label="依${label}排序">${label} ${sortKey===key?(sortDirection==='asc'?'↑':'↓'):'↕'}</button>${second?'<br><button class="sort-heading" data-sort="'+second[0]+'" aria-label="依'+second[1]+'排序">'+second[1]+' '+(sortKey===second[0]?(sortDirection==='asc'?'↑':'↓'):'↕')+'</button>':''}</th>`;}
  const quick=['單方','複方'];
  function drawFilters(brands,categories){
   const group=$('#cloud-categories');
@@ -103,8 +98,12 @@ export function mountSheets({esc,fmt}){
   content.querySelector('[data-cloud-filter="'+statusFilter+'"]').focus({preventScroll:true});
  });
  if(focusedCard)content.querySelector('[data-cloud-filter="'+focusedCard+'"]').focus({preventScroll:true});
- $('#cloud-table').innerHTML=list.length?`<div class="tablewrap"><table><thead><tr>${heading('code','編號',['drug','藥品名稱'])}${heading('brand','廠牌／類別')}${heading('price','單價（元／瓶）')}${heading('bottles','未拆封瓶數')}${heading('updated','原表更新欄')}${heading('stockout','缺藥標記',['shortage','缺藥率'])}${heading('warning','核對事項')}</tr></thead><tbody>${list.slice(page*50,page*50+50).map(r=>`<tr data-category="${esc(r.category)}"><td><b>${esc(r.drug)}</b><div class="muted">${esc(r.code||'未填編號')}</div></td><td>${esc(r.brand)}<div class="muted">${esc(r.category)}</div></td><td class="num">${r.unitPriceCents!==undefined?esc(money(r.unitPriceCents)):r.priceWarning?esc(r.priceRaw)+'（待核對）':'未填'}</td><td class="num"><b>${r.stockRaw===''?'未填':esc(r.stockRaw)}</b>${r.bottles!==null?' 瓶':''}</td><td>${esc(r.updated||'未填')}</td><td>${esc([r.stockout,r.shortage].filter(Boolean).join('／')||'—')}</td><td>${r.warning?`<span class="pill warn">${esc(r.warning)}</span>`:'—'}${errors.has(r.gid)?'<div class="pill out">舊資料・同步失敗</div>':''}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${busy?'正在讀取…':errors.size===sources.length?'目前無法取得來源資料，請稍後重新同步。':'沒有符合的藥品。'}</div>`;
- content.querySelectorAll('[data-sort]').forEach(button=>button.onclick=()=>{const key=button.dataset.sort;sortDirection=key===sortKey&&sortDirection==='asc'?'desc':'asc';sortKey=key;page=0;draw();content.querySelector('[data-sort="'+key+'"]').focus();});
+ const activeSort=table.contains(document.activeElement)?document.activeElement:null;
+ table.innerHTML=list.length
+  ? overviewTable(list.slice(page*50,page*50+50),{sortKey,sortDirection,errors,esc})
+  : `<div class="empty">${busy?'正在讀取…':errors.size===sources.length?'目前無法取得來源資料，請稍後重新同步。':'沒有符合的藥品。'}</div>`;
+ if(activeSort?.matches('[data-overview-sort]'))table.querySelector('[data-overview-sort]')?.focus({preventScroll:true});
+ if(activeSort?.dataset.sort)table.querySelector('[data-sort="'+activeSort.dataset.sort+'"]')?.focus({preventScroll:true});
  drawSources();
  }
  function drawSources(){
@@ -144,6 +143,19 @@ export function mountSheets({esc,fmt}){
    rows=parseSheet(await response.text(),s);
   }
   if(!alive)return;snapshots.set(s.gid,{rows,time:Date.now()});errors.delete(s.gid);}catch(e){if(alive)errors.set(s.gid,e.name==='TimeoutError'?'讀取逾時':e.message==='Failed to fetch'?'連線或分享權限有變，請重試':e.message);}}));}catch(e){errors.set('catalog',e.message);}finally{loadingScreen?.close();loadingScreen=null;busy=false;if(alive){$('#cloud-refresh').disabled=false;$('#cloud-status').textContent=errors.has('catalog')?'廠商設定讀取失敗：'+errors.get('catalog')+'；保留上次資料，請重新同步。':errors.size?`有 ${errors.size} 個分頁同步失敗；成功分頁已更新，舊資料已標示。`:`已同步 ${sources.length} 個分頁 · ${time(Date.now())}`;draw();}}}
+ const table=$('#cloud-table');
+ table.onclick=event=>{
+  const button=event.target.closest('button[data-sort]');
+  if(!button)return;
+  const key=button.dataset.sort;
+  sortDirection=key===sortKey&&sortDirection==='asc'?'desc':'asc';
+  sortKey=key;page=0;draw();
+ };
+ table.onchange=event=>{
+  if(!event.target.matches('select[data-overview-sort]'))return;
+  [sortKey,sortDirection]=event.target.value.split(':');
+  page=0;draw();
+ };
  $('#cloud-search').oninput=()=>{page=0;draw();};
  $('#cloud-brands').onclick=e=>{
   const button=e.target.closest('[data-brand]');if(!button)return;

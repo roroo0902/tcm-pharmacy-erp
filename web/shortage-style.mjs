@@ -122,4 +122,5 @@ dialog:has(#sub-edit) label, dialog:has(#shortage-edit) label, dialog:has(#alloc
  .sh-medicine-table .sh-drug, .sh-medicine-table .sh-row-actions {grid-column:1/-1}
  .sh-mobile-label {display:inline}
 }
+.shortage-edit-heading{display:flex;align-items:center;justify-content:space-between;gap:1rem}.shortage-edit-heading h3{margin:0}.shortage-edit-heading button{min-height:44px}
 </style>`;

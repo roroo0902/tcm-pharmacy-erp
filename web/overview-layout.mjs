@@ -85,6 +85,10 @@ export const overviewStyles = `<style>
  background-image:url("./web/assets/potion-categories.png"); background-size:200% 100%; background-position:right center;
 }
 #cloud-table .overview-warning .pill { white-space:normal; overflow-wrap:anywhere; }
+@media screen and (min-width:761px) {
+ #cloud-table .tablewrap { max-height:74vh; overflow:auto; }
+ #cloud-table .overview-grid th { position:sticky; top:0; z-index:1; }
+}
 @media (min-width:761px) and (max-width:1390px) {
  #cloud-table .overview-grid :is(th,td),
  #content #cloud-table .overview-grid td.overview-code { padding-inline:5px; }

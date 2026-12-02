@@ -55,6 +55,7 @@ export const lossLayout = `<style>
 #content #loss-table .quantity-stepper .quantity-clear { position:static;grid-column:2!important;grid-row:2!important;justify-self:center!important;min-height:20px;height:auto;width:auto!important;padding:2px 6px;font-size:.78rem;line-height:1.2 }
 
 @media (max-width:760px) {
+ #loss-brands.order-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); justify-items:center; }
  .loss-selectors { grid-template-columns:minmax(0,1fr);gap:10px }
  #loss-original:not([hidden]) { display:inline-flex;align-items:center;min-height:44px }
  .loss-tools { flex-wrap:wrap }

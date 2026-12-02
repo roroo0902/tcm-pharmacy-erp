@@ -68,8 +68,10 @@ async function mountForm({direct=true,withPrices=false}={}){
  const source=readFileSync(new URL('../web/loss.mjs',import.meta.url),'utf8')
   .replace(/^import [^\n]+;\r?\n/gm,'').replace(/^export /gm,'');
  const mount=new Function(...Object.keys(deps),source+'\nreturn mountLoss;')(...Object.values(deps));
- let confirmEdit;
+ let confirmEdit,confirmCorrection;
+ $('#loss-reason').setCustomValidity=()=>{};
  const ask=(_html,_confirm,label,_backLabel,back)=>{
+  if(label==='繼續核對差額'){confirmCorrection=_confirm;return;}
   if(label==='載入並修改'){confirmEdit=_confirm;return;}
   assert.equal(direct,false,'unexpected extra dialog');
   assert.equal(label,'開啟 Google 核對頁');
@@ -85,7 +87,15 @@ async function mountForm({direct=true,withPrices=false}={}){
   choose(rows[index].brand);
   assert.match($('#loss-table tbody').innerHTML,new RegExp('data-id="'+rows[index].id+'"[^>]*value="'+value+'"'));
  }
- const submit=async()=>{$('#loss-submit-complete').onclick();await tick();};
+ const submit=async()=>{
+  confirmCorrection=null;
+  $('#loss-submit-complete').onclick();await tick();
+  if(confirmCorrection){
+   $('#loss-reason-kind').value='unused';
+   $('#loss-reason-kind').onchange();
+   confirmCorrection();await tick();
+  }
+ };
  function setPrice(index,value){choose(rows[index].brand);prices[index].value=value;prices[index].oninput();}
  if(withPrices){setPrice(0,'132.50');setPrice(1,'0');setPrice(2,'');}
  fill(0,'2');fill(1,'0');

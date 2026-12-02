@@ -17,6 +17,13 @@ export const planningLayout = `<style>
 #content #order-table .order-grid td .muted{font-size:12px;line-height:1.6}
 #content .planning-mobile-sort[hidden]{display:none}
 #content .planning-mobile-sort,#content .planning-mobile-help{display:none}
+@media(min-width:761px){
+ #content #order-table .planning-columns :is(th,td):first-child{text-align:left!important}
+ #content #order-table .planning-columns th:first-child .order-sort{justify-content:flex-start}
+ #content #order-table .planning-columns :is(th,td):nth-child(n+2):nth-child(-n+6){text-align:right!important}
+ #content #order-table .planning-columns th:nth-child(n+2):nth-child(-n+6) .order-sort{justify-content:flex-end}
+ #content #order-table .planning-columns td input[data-qty]{margin-inline:auto 0;text-align:right}
+}
 @media(max-width:760px){
  #content .planning-title{align-items:flex-start;gap:12px}
  #content .planning-title h2{font-size:22px}

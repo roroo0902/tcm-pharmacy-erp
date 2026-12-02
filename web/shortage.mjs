@@ -25,10 +25,26 @@ export function mountShortage({esc,ask}){
  const field=(name,label,value='',type='text',extra='')=>`<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
  const select=(name,label,options,value)=>`<label>${label}<select name="${name}">${options.map(([v,t])=>`<option value="${v}" ${v===value?'selected':''}>${t}</option>`).join('')}</select></label>`;
  const actor=()=>'<label>經手人<select name="actor" data-staff required><option value="">請選擇經手人</option></select></label>';
+ function bindTrackingRules(form){
+  const {status,note,from,to}=form.elements;
+  function validate(){
+   note.required=to?status.value==='confirmed':['closed','cancelled','deferred'].includes(status.value);
+   note.setCustomValidity(note.required&&!note.value.trim()
+    ? (to?'請填寫適用條件與限制':'請填寫結案、取消或暫不補貨的原因') : '');
+   if(to)to.setCustomValidity(to.value&&to.value===from.value?'替代品項不得與缺藥品項相同':'');
+  }
+  form.addEventListener('change',validate);
+  form.addEventListener('input',validate);
+  validate();
+ }
  function edit(record,initial){const r=record||{id:'SH-'+crypto.randomUUID(),revision:0,status:'pending',supply:'unknown',need:0,threshold:0,priority:'normal'};ask(`<form id="shortage-edit"><div class="shortage-edit-heading"><h3>${initial?'核對開封量':record?'更新缺藥追蹤':'登記缺藥'}</h3><button type="button" class="secondary" data-close-shortage>關閉</button></div><div class="grid">${record?'<label>藥品<select name="item" disabled>'+itemOptions(key(record))+'</select></label>':substitutionPicker('item','缺藥品項',esc)}${actor()}${field('need','待補需求（瓶）',r.need,'number','min="0" max="1000000" step="1" required')}${field('threshold','低庫存門檻（瓶）',r.threshold,'number','min="0" max="1000000" step="1" required')}${select('status','開封量與缺藥狀態',Object.entries(labels).filter(([k])=>['pending','confirmed','sufficient','closed','cancelled','deferred'].includes(k)),r.status)}${select('supply','廠商供貨',Object.entries(labels).filter(([k])=>['unknown','available','unavailable'].includes(k)),r.supply)}${select('priority','處理優先順序',[['urgent','優先'],['normal','一般']],r.priority)}${field('eta','預計到貨日',r.eta||'','date')}<label class="full">條件與備註（結案／取消／暫緩請填原因）<textarea name="note" maxlength="1000">${esc(r.note||'')}</textarea></label></div></form>`,()=>{const f=new FormData(document.querySelector('#shortage-edit'));save('record',{...r,...(record?{}:item(f.get('item'))),actor:f.get('actor'),need:Number(f.get('need')),threshold:Number(f.get('threshold')),priority:f.get('priority'),status:f.get('status'),supply:f.get('supply'),eta:f.get('eta'),note:f.get('note')});},'儲存追蹤');
   document.querySelector('[data-close-shortage]').onclick=()=>document.querySelector('#cancel').click();
-  if(!record)mountSubstitutionPicker(document.querySelector('#shortage-edit [data-picker="item"]'),rows,initial,esc);}
- function substitute(r){r=r||{id:'SU-'+crypto.randomUUID(),revision:0,priority:1,status:'pending'};ask(`<form id="sub-edit"><h3>缺藥替代設定</h3><img class="shortage-alchemist" src="./web/assets/shortage-alchemist-pixel.png" alt="鍊金術師調配藥劑插圖"><div class="grid">${substitutionPicker('from','缺藥品項',esc)}${substitutionPicker('to','替代候選',esc)}${actor()}${select('status','確認狀態',[['pending','待專業確認'],['confirmed','已確認'],['disabled','停用']],r.status)}${field('priority','候選順序',r.priority,'number','min="1" max="100" required')}<label class="full">適用條件、限制與備註<textarea name="note" maxlength="1000">${esc(r.note||'')}</textarea></label></div><p>此候選僅供人工核對，由缺藥品項指向替代候選；處方與劑量由專業人員確認。</p></form>`,()=>{const f=new FormData(document.querySelector('#sub-edit'));save('substitution',{...r,from:item(f.get('from')),to:item(f.get('to')),priority:Number(f.get('priority')),status:f.get('status'),note:f.get('note'),actor:f.get('actor')});},'儲存替代設定');const form=document.querySelector('#sub-edit');for(const side of ['from','to'])mountSubstitutionPicker(form.querySelector('[data-picker="'+side+'"]'),rows,r[side],esc);}
+  if(!record)mountSubstitutionPicker(document.querySelector('#shortage-edit [data-picker="item"]'),rows,initial,esc);
+  bindTrackingRules(document.querySelector('#shortage-edit'));
+ }
+ function substitute(r){r=r||{id:'SU-'+crypto.randomUUID(),revision:0,priority:1,status:'pending'};ask(`<form id="sub-edit"><h3>缺藥替代設定</h3><img class="shortage-alchemist" src="./web/assets/shortage-alchemist-pixel.png" alt="鍊金術師調配藥劑插圖"><div class="grid">${substitutionPicker('from','缺藥品項',esc)}${substitutionPicker('to','替代候選',esc)}${actor()}${select('status','確認狀態',[['pending','待專業確認'],['confirmed','已確認'],['disabled','停用']],r.status)}${field('priority','候選順序',r.priority,'number','min="1" max="100" required')}<label class="full">適用條件、限制與備註<textarea name="note" maxlength="1000">${esc(r.note||'')}</textarea></label></div><p>此候選僅供人工核對，由缺藥品項指向替代候選；處方與劑量由專業人員確認。</p></form>`,()=>{const f=new FormData(document.querySelector('#sub-edit'));save('substitution',{...r,from:item(f.get('from')),to:item(f.get('to')),priority:Number(f.get('priority')),status:f.get('status'),note:f.get('note'),actor:f.get('actor')});},'儲存替代設定');const form=document.querySelector('#sub-edit');for(const side of ['from','to'])mountSubstitutionPicker(form.querySelector('[data-picker="'+side+'"]'),rows,r[side],esc);
+  bindTrackingRules(form);
+ }
  // Legacy deployments return full details even when a summary is requested.
  // Only history and manual allocation need the full transaction list.
  async function showDetail(record,show){

@@ -12,9 +12,10 @@ function planCumulative(rows, reason = '') {
     seen.add(row.key);
     const before = lossUnits(row.before), after = lossUnits(row.total), stock = lossUnits(row.stock);
     const delta = after - before;
-    if (delta < 0 && !String(row.reason || reason).trim()) throw Error(row.name + '：調低累計或歸零須填寫更正原因');
+    const explanation = String(row.reason || reason).trim();
+    if ((delta < 0 || after === 0) && (!explanation || /^其他原因[：:\s]*$/.test(explanation))) throw Error(row.name + '：調低累計或歸零須填寫更正原因');
     if (stock - delta < 0) throw Error(row.name + '：庫存不足，請先核對庫存');
-    return {...row, delta, stockAfter: stock - delta, reason: String(row.reason || reason).trim()};
+    return {...row, delta, stockAfter: stock - delta, reason: explanation};
   });
 }
 

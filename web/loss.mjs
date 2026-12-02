@@ -245,7 +245,7 @@ export function mountLoss({esc,fmt,ask,message}){
    if(priceError)throw Error(row.drug+'（'+row.code+'）：'+priceError);
    lines.push({row,total:Number(value)});
   }
-  const corrections=lines.filter(({row,total})=>row.posted!=null&&total<row.posted);
+  const corrections=lines.filter(({row,total})=>total===0||row.posted!=null&&total<row.posted);
  const proceed=async(reason='')=>{try{
   const activeSheets=editingSlip
    ? (editingSlip.draft.completionSheets??(editingSheets.includes(selected.name)?[selected.name]:[]))
@@ -271,7 +271,7 @@ export function mountLoss({esc,fmt,ask,message}){
  if(!corrections.length){proceed();return;}
  const items=corrections.map(({row,total})=>'<li>'+esc(row.name)+' · '+esc(row.drug)+'（'+esc(row.code)+'）　'+esc(row.posted)+' → '+esc(total)+' 瓶</li>').join('');
  const options=reasonOptions(dayDraft.reasonKind);
- ask('<h3>每日耗損更正預覽</h3><p>'+esc(date)+' · 以下品項將調低當日累計</p><ul>'+items+'</ul><label>更正原因（必選）<select id="loss-reason-kind" required><option value="">請選擇更正原因</option>'+options+'</select></label><label>補充說明（選填）<textarea id="loss-reason" maxlength="490" rows="2">'+esc(dayDraft.reason)+'</textarea></label>',()=>{
+ ask('<form id="loss-correction"><h3>每日耗損更正預覽</h3><p>'+esc(date)+' · 以下品項將調低當日累計或登錄為 0 瓶</p><ul>'+items+'</ul><label>更正原因（必選）<select id="loss-reason-kind" required><option value="">請選擇更正原因</option>'+options+'</select></label><label>補充說明（選「其他原因」時必填）<textarea id="loss-reason" maxlength="490" rows="2">'+esc(dayDraft.reason)+'</textarea></label></form>',()=>{
  const kind=$('#loss-reason-kind').value;
  const choice=lossReasons.find(([id])=>id===kind);
  const label=choice?.[1];
@@ -283,6 +283,14 @@ export function mountLoss({esc,fmt,ask,message}){
  if(note)reason=note===choice[2]?note:label+'：'+note;
  proceed(reason);
  },'繼續核對差額');
+ const reasonKind=$('#loss-reason-kind'),reasonNote=$('#loss-reason');
+ function updateReason(){
+  reasonNote.required=reasonKind.value==='other';
+  reasonNote.setCustomValidity(reasonNote.required&&!reasonNote.value.trim()?'請填寫其他原因的說明':'');
+ }
+ reasonKind.onchange=updateReason;
+ reasonNote.oninput=updateReason;
+ updateReason();
  }catch(e){message(e.message,true);}}
  $('#loss-submit-complete').onclick=()=>submitLoss(true);
  function restoreSlipInputs(record){
@@ -368,6 +376,10 @@ export function mountLoss({esc,fmt,ask,message}){
   showPending();
  }
  function sendLoss(record){const draft={...record.draft,reason:lossCorrectionReason(record.draft.reason)};
+ if(!draft.reason&&(draft.lines.some(line=>line.total===0)||/^其他原因[：:\s]*$/.test(String(record.draft.reason).trim()))){
+  status(record.phase==='draft'?'請先修改此耗損單並填妥更正原因，再重新預覽。':'請先讀回這筆耗損單的入帳結果，核對更正原因。');
+  return;
+ }
  const onReturn=record.phase==='draft'&&!record.verified?()=>returnLossPreview(record):undefined;
  const beforeCommit=()=>withSlipLock(()=>markSent(record));
  if(directEnabled())return directReview(draft,ask,async()=>{

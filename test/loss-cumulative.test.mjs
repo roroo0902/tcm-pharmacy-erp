@@ -13,6 +13,11 @@ test('cumulative 2 → 2 → 3 → 1: only differences move stock',()=>{
 });
 test('zero needs reason; blank, invalid precision and insufficient stock rejected',()=>{
  assert.throws(()=>planCumulative([row(2,0)]),/原因/);assert.equal(planCumulative([row(2,0)],'更正')[0].stockAfter,12);
+ for(const missing of ['', '  ', '其他原因', '其他原因： ']){
+  assert.throws(()=>planCumulative([row(0,0)],missing),/原因/);
+  assert.throws(()=>lossDraft([{row:{name:'科達單方',code:'A1',drug:'測試',posted:0},total:0}],{date:'2026-10-28',actor:'測試',reason:missing}),/原因/);
+ }
+ assert.equal(planCumulative([row(0,0)],'未實際耗用')[0].delta,0);
  for(const value of ['',NaN,-1,.001])assert.throws(()=>planCumulative([row(0,value)]));
  assert.throws(()=>planCumulative([row(0,11)]),/庫存不足/);
  assert.throws(()=>planCumulative([row(0,1),row(0,1)]),/重複/);

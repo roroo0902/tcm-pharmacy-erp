@@ -45,11 +45,36 @@ export function mountCloudEntry({esc,route,ask}){
  if($('#entry-check'))$('#entry-check').onclick=checkPending;
  if($('#entry-resume'))$('#entry-resume').onclick=()=>send(pending);
  if($('#entry-hide'))$('#entry-hide').onclick=()=>{localStorage.setItem(HIDDEN_RESULT,pending.id);showPending();};
- if($('#entry-edit'))$('#entry-edit').onclick=()=>{reuseId=pending.id;$('#entry-status').textContent='請修改上方表單；送出會沿用這筆操作，已入帳的內容不會重複新增。';};
+ if($('#entry-edit')){
+  $('#entry-edit').disabled=!sources.length;
+  $('#entry-edit').onclick=()=>{
+   const line=pending.lines?.[0];
+   if(pending.lines?.length!==1){$('#entry-status').textContent='多品項建帳請以原交易重新確認。';return;}
+   const existing=sources.find(s=>s.name===line.sheet);
+   const match=/^(.+)(單方|複方)$/.exec(line.sheet);
+   if(!existing&&!match){$('#entry-status').textContent='無法辨識草稿中的廠商分類，請核對原交易。';return;}
+   brand=existing?.brand??match[1];
+   category=existing?.category??match[2];
+   other=!existing;
+   $('#entry-custom-brand').value=other?brand:'';
+   draw();
+   $('#entry-date').value=pending.date;
+   $('#entry-code').value=line.code;
+   $('#entry-name').value=line.name;
+   $('#entry-quantity').value=line.quantity;
+   $('#entry-note').value=pending.note??'';
+   const actor=$('#entry-actor');
+   if(actor.disabled)actor.dataset.restoreActor=pending.actor;
+   else actor.value=pending.actor;
+   reuseId=pending.id;
+   $('#entry-status').textContent='已帶入原建帳資料，請核對後重新預覽。';
+   $('#entry-code').focus();
+  };
+ }
  return;
  }$('#entry-pending').innerHTML=pending?`<h3>${pending.verified?'上次已核對交易':'上次待核對交易'}</h3><p>${esc(pending.action)} · ${esc(transactionLabel(pending,pending.orderTime))} · ${esc(pending.lines.map(l=>l.code+' '+l.quantity+'瓶').join('；'))}</p>${!pending.verified&&pending.action===action?'<button id="entry-edit" type="button">修改未入帳內容（沿用編號）</button>':''}<button id="entry-check" type="button">讀回工作表核對結果</button><button id="entry-resume" type="button">${directEnabled()?'以同一交易重新核對':'以同一交易編號重新開啟 Google'}</button>`:'';if(pending){$('#entry-resume').onclick=()=>send(pending);$('#entry-check').onclick=checkPending;if($('#entry-edit'))$('#entry-edit').onclick=()=>{reuseId=pending.id;$('#entry-status').textContent='請修改上方表單；送出將沿用同一筆交易。若原單已入帳，Google會拒絕不同內容。';};}}
  async function checkPending(){if(!pending)return;const d=cloudDraft(pending),id=['訂貨','取消訂貨'].includes(d.action)?ORDER_SHEET:SHEET_ID,gid=['訂貨','取消訂貨'].includes(d.action)?904291002:904291001;try{const r=directEnabled()?await directLog(['訂貨','取消訂貨'].includes(d.action)?'orders':'inventory'):await fetch(`https://docs.google.com/spreadsheets/d/${id}/export?format=csv&gid=${gid}&range=A1:I5000`,{cache:'no-store',credentials:'omit',signal:abort.signal});if(!r.ok||!r.headers.get('content-type')?.includes('text/csv'))throw Error('尚未讀到交易紀錄，請先完成 Google 確認');const found=findPostedTransaction(csvRows(await r.text()).slice(1),d);if(!found)throw Error(pending.action===action?'尚未查到這筆操作，請按「重新確認這筆操作」再次預覽；尚未確認完成。':'尚未查到這筆操作，請回原操作頁重新確認；尚未確認完成。');const event=JSON.parse(found[1]),posted=event.draft,time=event.time||found[8],changed=JSON.stringify(posted)!==JSON.stringify(d);if(!alive)return;const latest=JSON.parse(localStorage.getItem(KEY)||'null');if(latest?.id===d.id)localStorage.setItem(KEY,JSON.stringify({...posted,verified:true,orderTime:time}));reuseId='';showPending();if(action==='建檔'){if(posted.action==='建檔')notifySupplierCatalogChanged();$('#entry-status').textContent=posted.action!=='建檔'?'已確認先前操作結果，可以繼續建帳。':changed?'工作表已有原建帳資料；本機修改未入帳，請查看下方建帳結果。':'建帳結果已從工作表核對完成，可以建立下一筆。';return;}$('#entry-status').textContent=posted.id!==d.id?'工作表已確認原訂單取消，已採用雲端取消紀錄：'+transactionLabel(posted,time)+'。可以建立下一筆。':changed?'工作表已有原單；本機修改沒有入帳。請核對：'+posted.action+' '+posted.lines.map(l=>l.code+' '+l.quantity+'瓶').join('；'):'工作表讀回核對成功：'+transactionLabel(posted,time)+'。可以建立下一筆。';}catch(e){if(alive)$('#entry-status').textContent=e.message;}}
- async function load({fresh=false}={}){if(!alive)return;const ticket=++generation;loading=true;$('#entry-submit').disabled=true;try{const data=await loadSupplierCatalog({fresh});if(!alive||ticket!==generation)return;sources=data.sources;rows=data.rows;draw();$('#entry-status').textContent=registration?`藥品名冊已載入，共 ${sources.length} 個廠商分類、${rows.length} 項已建檔藥品。`:`已讀取 ${sources.length} 個廠商分類、${rows.length} 項雲端藥品。未送出內容保留。`;}catch(e){if(alive&&ticket===generation)$('#entry-status').textContent=e.message;}finally{if(alive&&ticket===generation){loading=false;$('#entry-submit').disabled=!source;}}}
+ async function load({fresh=false}={}){if(!alive)return;const ticket=++generation;loading=true;$('#entry-submit').disabled=true;try{const data=await loadSupplierCatalog({fresh});if(!alive||ticket!==generation)return;sources=data.sources;rows=data.rows;draw();if(registration&&$('#entry-edit'))$('#entry-edit').disabled=false;$('#entry-status').textContent=registration?`藥品名冊已載入，共 ${sources.length} 個廠商分類、${rows.length} 項已建檔藥品。`:`已讀取 ${sources.length} 個廠商分類、${rows.length} 項雲端藥品。未送出內容保留。`;}catch(e){if(alive&&ticket===generation)$('#entry-status').textContent=e.message;}finally{if(alive&&ticket===generation){loading=false;$('#entry-submit').disabled=!source;}}}
  if(action==='建檔')$('#entry-custom-brand').oninput=draw;
  $('#entry-brands').onclick=e=>{if(e.target.closest('[data-other]')){other=true;draw();$('#entry-custom-brand').focus();return;}const b=e.target.closest('[data-brand]');if(b){other=false;brand=b.dataset.brand;selected='';draw();load();}};$('#entry-categories').onclick=e=>{const b=e.target.closest('[data-category]');if(b){category=b.dataset.category;selected='';draw();load();}};
  if(action!=='建檔'){$('#entry-search').oninput=draw;$('#entry-item').onchange=()=>selected=$('#entry-item').value;}
@@ -79,7 +104,7 @@ export function mountCloudHistory({esc,ask}){
   }catch(e){status(e.message);return;}
   const isOrder=event.draft.action==='訂貨';
   let readReason;
-  ask((isOrder?'<h3>刪除本筆訂單</h3><p>訂單編號：'+esc(orderLabel(event.time))+'</p>':'')+(isOrder?orderCancelFields():'<label>經手人<select id="cloud-reverse-actor" data-staff required disabled><option value="">正在讀取員工名冊…</option></select></label><label>原因<input id="cloud-reverse-note" required></label>'),async()=>{
+  ask((isOrder?'<h3>刪除本筆訂單</h3><p>訂單編號：'+esc(orderLabel(event.time))+'</p>':'')+(isOrder?orderCancelFields():'<form><label>經手人<select id="cloud-reverse-actor" data-staff required disabled><option value="">正在讀取員工名冊…</option></select></label><label>原因<input id="cloud-reverse-note" required maxlength="500" pattern=".*\\S.*"></label></form>'),async()=>{
    try{
     ensureSaved(saved);
     const d=cloudDraft({...event.draft,id:'ERP-'+crypto.randomUUID(),action:event.draft.action==='訂貨'?'取消訂貨':'沖銷',reverses:event.draft.id,date:new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Taipei'}),actor:isOrder?unspecifiedCancelActor:document.querySelector('#cloud-reverse-actor').value,note:isOrder?readReason():document.querySelector('#cloud-reverse-note').value});

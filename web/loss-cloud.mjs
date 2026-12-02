@@ -14,13 +14,13 @@ export function lossPostedRows(rows,sheets,date){
 }
 export function lossCorrectionReason(value){
  const reason=String(value??'').trim();
- return reason==='由每日耗損頁調整當日累計'?'':reason;
+ return reason==='由每日耗損頁調整當日累計'||/^其他原因[：:\s]*$/.test(reason)?'':reason;
 }
 export function lossDraft(lines,{date,actor,reason,completionSheets}){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||new Date(date).toISOString().slice(0,10)!==date)throw Error('請選擇耗損日期');
  if(!String(actor).trim())throw Error('請填經手人');if(!lines.length&&!completionSheets?.length)throw Error('請至少填一項當日累計');
  const correction=lossCorrectionReason(reason);
  if(correction.length>500)throw Error('更正原因最多 500 字');
- const seen=new Set();const result=lines.map(({row,total})=>{const key=JSON.stringify([row.name,row.code]);if(seen.has(key))throw Error('藥品重複');seen.add(key);if(!Number.isInteger(total)||total<0||total>1000000)throw Error('累計瓶數須為 0 或正整數，不接受小數');if(row.posted!==null&&total<row.posted&&!correction)throw Error('調低累計或歸零請填更正原因');return {sheet:row.name,code:row.code,name:row.drug,total};});
+ const seen=new Set();const result=lines.map(({row,total})=>{const key=JSON.stringify([row.name,row.code]);if(seen.has(key))throw Error('藥品重複');seen.add(key);if(!Number.isInteger(total)||total<0||total>1000000)throw Error('累計瓶數須為 0 或正整數，不接受小數');if((total===0||row.posted!=null&&total<row.posted)&&!correction)throw Error('調低累計或歸零請填更正原因');return {sheet:row.name,code:row.code,name:row.drug,total};});
  return {kind:'tcm-loss-cumulative',version:3,date,actor:actor.trim(),reason:correction,lines:result,...(completionSheets?{completionSheets:[...new Set(completionSheets)],confirmBlankZero:true}:{})};
 }

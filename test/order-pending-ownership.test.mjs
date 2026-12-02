@@ -24,7 +24,7 @@ function fixture(initial=old){
   chooseOrderFollowup:(...a)=>followup(...a),openExistingOrderMail:()=>{mail++;},orderMergeTable:()=>'',shortageLinks:()=>[],orderLines:()=>[],crypto:{randomUUID:()=> 'qa-id'}
  };
  const src=stem(' const recoveryStatus=', ' function currentDraft(')+stem(' function reviewCombined(', ' function send(d,outputMergeIds')+
-  stem(' function send(d,outputMergeIds',' $(\'#order-brands\').onclick')+stem(" $('#order-grid-form').onsubmit=", ' const stopWordAxis=');
+  stem(' function send(d,outputMergeIds',' $(\'#order-brands\').onclick')+stem(" $('#order-grid-form').onsubmit=", ' const viewport=');
  const api=new Function(...Object.keys(deps),src+'\nreturn {showPending,send,reviewCombined,recoverPrevious};')(...Object.values(deps));
  return {api,$,writes,qty,prices,request:()=>request,swap:x=>{raw=JSON.stringify(x);},raw:()=>JSON.parse(raw),statistics:()=>({loads,handoffs,submissions,byId,mail,last,rendered}),
   read:f=>{reader=f;},lookup:f=>{lookup=f;},choose:f=>{followup=f;},recover:f=>{recover=f;},click:()=>$('#order-grid-form').onsubmit({preventDefault(){}})};

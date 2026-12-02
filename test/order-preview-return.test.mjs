@@ -44,7 +44,7 @@ function orderForm(initial=null){
  };
  const src=section(' function allLines()',' function manualList()')+
   section(' const recoveryStatus=',' $(\'#order-brands\').onclick')+
-  section(" $('#order-grid-form').onsubmit=",' const stopWordAxis=');
+  section(" $('#order-grid-form').onsubmit=",' const viewport=');
  const api=new Function(...Object.keys(deps),src+'\nreturn {allLines};')(...Object.values(deps));
  return {api,$,rows,quantities,prices,previews,writes,posted,recoveries,storage:()=>raw,
   swap:v=>{raw=JSON.stringify(v);},

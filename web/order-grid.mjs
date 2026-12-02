@@ -6,7 +6,6 @@ import {chooseOrderFollowup,orderMergeTable} from './order-followup.mjs';
 import {orderRpc,orderHistoryOutputLink} from './order-print.mjs';
 import {lossOrderEntries} from './loss-order-fill.mjs?v=release20261120r1';
 import {beginProcessing,isProcessing} from './processing-screen.mjs';
-import {alignOrderWord} from './order-word-axis.mjs';
 import {createRefreshStatus} from './refresh-status.mjs';
 import {supplyLayout} from './supply-layout.mjs';
 import {protectDraft} from './page-safety.mjs';
@@ -58,7 +57,7 @@ export function mountOrderGrid({esc,fmt,ask}){
 #og-source{display:inline-flex;align-items:center;justify-content:center;margin-inline-start:auto;white-space:nowrap;text-decoration:none;position:relative;min-height:34px;padding:5px 6px}
 @media(max-width:760px){#og-source{min-height:35px;padding-inline:4px}}
 @media(pointer:coarse){#og-source::after{content:"";position:absolute;inset-inline:0;top:50%;height:max(100%,44px);transform:translateY(-50%)}}
-#og-scroll{display:block;box-sizing:border-box;width:100%;height:24px;min-height:24px;margin:0 0 4px;padding:0;appearance:none;background:transparent;border:0;cursor:pointer;direction:ltr}
+#og-scroll{display:block;box-sizing:border-box;width:100%;height:24px;min-height:24px;margin:4px 0 0;padding:0;appearance:none;background:transparent;border:0;cursor:pointer;direction:ltr}
 #og-scroll::-webkit-slider-runnable-track{height:14px;background:#e9ecdf;border-radius:8px}
 #og-scroll::-webkit-slider-thumb{appearance:none;width:var(--og-thumb);height:14px;border:1px solid #50687a;border-radius:8px;background:#758b99;cursor:grab}
 #og-scroll::-moz-range-track{height:14px;background:#e9ecdf;border-radius:8px}
@@ -76,6 +75,33 @@ export function mountOrderGrid({esc,fmt,ask}){
 .order-filters .cloud-selector-label{margin-bottom:0}
 .order-filters .order-tabs{margin:0}
 @media(max-width:600px){.order-filters{gap:12px}.order-filters .order-tabs{gap:8px}}
+/* Match the receiving register while keeping the mobile item cards. */
+#content #order-grid .aligned-drug {
+ display:grid;
+ grid-template-columns:40px minmax(0,1fr);
+ align-items:center;
+ gap:10px;
+ padding:0;
+ text-align:left;
+}
+@media(min-width:761px){
+ #order-grid-form #order-grid th {
+  background:#efdaa0;
+  color:#213b54;
+  border:1px solid #d7bf82;
+  font-weight:700;
+ }
+ #order-grid-form #order-grid th .sort-heading {color:inherit;background:transparent}
+ #order-grid-form #order-grid tbody td {border:1px solid #e0d0a5}
+ #order-grid-form #order-grid tbody tr:nth-child(odd) {background:#fffef9}
+ #order-grid-form #order-grid tbody tr:nth-child(even) {background:#fbf4df}
+ #content #order-grid th:first-child {padding-inline:22px 16px;text-align:left}
+ #content #order-grid tbody td:first-child:not([colspan]) {min-width:180px;padding-inline:16px}
+ #content #order-grid :is(th,td):nth-child(2) {text-align:left}
+ #content #order-grid :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(6),:nth-child(7)) {text-align:right}
+ #order-grid .order-price-control {justify-content:flex-end}
+ #order-grid .order-price {text-align:right}
+}
 </style>
 <section class="panel order-planning-head">
  <div><h2 class="section-plaque"><img src="./web/assets/order-planning-map.webp" width="38" height="33" alt="">訂貨規劃</h2>
@@ -89,7 +115,7 @@ export function mountOrderGrid({esc,fmt,ask}){
   ${filterHeading('廠商','order-brand-label')}<div id="order-brands" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="order-brand-label"></div>
   ${filterHeading('類別','order-category-label')}<div id="order-categories" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="order-category-label"></div>
  </div>
-<form id="order-grid-form"><div class="grid"><label>訂貨日期<input id="og-date" type="date" value="${today()}" max="${today()}" required></label><label>經手人<select id="og-actor" data-staff required disabled><option>正在讀取員工名冊…</option></select></label></div><div class="panelhead receive-tools"><input id="og-search" aria-label="搜尋訂貨品項" placeholder="搜尋藥品名稱或編號"><button type="button" class="secondary" id="og-refresh">同步工作表庫存與單價</button><button type="button" class="secondary" id="og-export" disabled>匯出目前篩選結果</button></div><p id="og-export-status" role="status"></p>${periodControls}<div class="actions"><button type="button" id="og-fill-loss" disabled>將期間耗損量帶入訂量</button></div><p id="og-fill-note" role="status">更新耗損統計後，按「將期間耗損量帶入訂量」，將目前廠商／類別各品項的有效耗損總量填入訂貨草稿。零耗損與待核對品項保留原輸入，搜尋條件不影響帶入範圍。</p><div class="og-list-tools"><label class="check-label"><input type="checkbox" id="og-only">只顯示本次已填品項（目前廠商／類別）</label><a id="og-source" class="button" target="_blank" rel="noopener" hidden>查看原表 ↗</a></div><p id="order-grid-state" role="status">正在讀取廠商與品項…</p><p class="muted">點表頭切換升降冪；空白固定置底。只有月日的更新欄以訂貨日期年份排序。按「同步工作表庫存與單價」會以工作表最新單價取代所有本次手動單價，保留已填數量。單價帶入庫存表，可調整本次訂貨價格；不覆寫庫存表單價。</p><div id="og-page-options"><label>每頁顯示<select id="og-page-size"><option value="10">10 項</option><option value="20">20 項</option><option value="30">30 項</option></select></label><span id="og-page-range" role="status"></span></div><input id="og-scroll" type="range" min="0" value="0" aria-label="左右捲動訂貨品項表" aria-controls="og-viewport" hidden><div id="og-viewport" class="tablewrap"><table id="order-grid"><thead><tr>${columns.map(([key,label])=>`<th>${key==='brandCategory'?'廠牌／類別':`<button type="button" class="sort-heading" data-og-sort="${key}">${label} ↕</button>${key==='code'?'<br><button type="button" class="sort-heading" data-og-sort="drug">藥名 ↕</button>':''}`}</th>`).join('')}<th>缺藥／缺藥率</th></tr></thead><tbody></tbody></table></div><nav id="og-pagination" aria-label="藥品清單分頁" hidden><button type="button" class="secondary" id="og-prev">上一頁</button><span id="og-current-page" role="status"></span><button type="button" class="secondary" id="og-next">下一頁</button></nav>${orderAddMarkup}<div id="og-manual-list"></div><div class="actions"><span id="og-recovery-status" role="status"></span><strong id="og-summary" role="status"></strong><button type="button" class="secondary" id="og-clear">清除本次輸入</button><button id="og-submit" disabled>確認並預覽整批訂貨</button></div></form><div id="og-pending"></div><p class="muted">訂單單價與金額保存於 Google 訂貨紀錄；本周訂量同步至各廠商分頁。取消訂貨會還原上一筆有效確認量或原值。每批最多 100 項。</p></section>`;
+<form id="order-grid-form"><div class="grid"><label>訂貨日期<input id="og-date" type="date" value="${today()}" max="${today()}" required></label><label>經手人<select id="og-actor" data-staff required disabled><option>正在讀取員工名冊…</option></select></label></div><div class="panelhead receive-tools"><input id="og-search" aria-label="搜尋訂貨品項" placeholder="搜尋藥品名稱或編號"><button type="button" class="secondary" id="og-refresh">同步工作表庫存與單價</button><button type="button" class="secondary" id="og-export" disabled>匯出目前篩選結果</button></div><p id="og-export-status" role="status"></p>${periodControls}<div class="actions"><button type="button" id="og-fill-loss" disabled>將期間耗損量帶入訂量</button></div><p id="og-fill-note" role="status">更新耗損統計後，按「將期間耗損量帶入訂量」，將目前廠商／類別各品項的有效耗損總量填入訂貨草稿。零耗損與待核對品項保留原輸入，搜尋條件不影響帶入範圍。</p><div class="og-list-tools"><label class="check-label"><input type="checkbox" id="og-only">只顯示本次已填品項（目前廠商／類別）</label><a id="og-source" class="button" target="_blank" rel="noopener" hidden>查看原表 ↗</a></div><p id="order-grid-state" role="status">正在讀取廠商與品項…</p><p class="muted">點表頭切換升降冪；空白固定置底。只有月日的更新欄以訂貨日期年份排序。按「同步工作表庫存與單價」會以工作表最新單價取代所有本次手動單價，保留已填數量。單價帶入庫存表，可調整本次訂貨價格；不覆寫庫存表單價。</p><div id="og-page-options"><label>每頁顯示<select id="og-page-size"><option value="10">10 項</option><option value="20">20 項</option><option value="30">30 項</option></select></label><span id="og-page-range" role="status"></span></div><div id="og-viewport" class="tablewrap"><table id="order-grid"><thead><tr>${columns.map(([key,label])=>`<th>${key==='brandCategory'?'廠牌／類別':`<button type="button" class="sort-heading" data-og-sort="${key}">${label} ↕</button>${key==='code'?'<br><button type="button" class="sort-heading" data-og-sort="drug">藥名 ↕</button>':''}`}</th>`).join('')}<th>缺藥／缺藥率</th></tr></thead><tbody></tbody></table></div><input id="og-scroll" type="range" min="0" value="0" aria-label="左右捲動訂貨品項表" aria-controls="og-viewport" hidden><nav id="og-pagination" aria-label="藥品清單分頁" hidden><button type="button" class="secondary" id="og-prev">上一頁</button><span id="og-current-page" role="status"></span><button type="button" class="secondary" id="og-next">下一頁</button></nav>${orderAddMarkup}<div id="og-manual-list"></div><div class="actions"><span id="og-recovery-status" role="status"></span><strong id="og-summary" role="status"></strong><button type="button" class="secondary" id="og-clear">清除本次輸入</button><button id="og-submit" disabled>確認並預覽整批訂貨</button></div></form><div id="og-pending"></div><p class="muted">訂單單價與金額保存於 Google 訂貨紀錄；本周訂量同步至各廠商分頁。取消訂貨會還原上一筆有效確認量或原值。每批最多 100 項。</p></section>`;
  function allLines(){return [...orderLines(rows,quantities,prices),...manualLines];}
  function addLine(line){if(busy||loadFailed)throw Error('請等待品項讀取完成');if(line.manual)manualLines.push(line);else{const k=orderKey({name:line.sheet,code:line.code,drug:line.name});quantities.set(k,String(line.quantity));prices.set(k,String(line.unitPriceCents/100));}draw();}
  function manualList(){const box=$('#og-manual-list');box.innerHTML=manualLines.length?'<h3>手動新增訂貨品項（未建檔）</h3>'+manualLines.map((l,i)=>`<div class="order-add"><strong>${esc(l.sheet+' '+l.name)}</strong><p>編號：${esc(l.code||'未填（選填）')} · 單價：${money(l.unitPriceCents)}</p><label>訂貨量（瓶）<input type="number" min="1" max="1000000" step="1" data-manual-qty="${i}" value="${l.quantity}"></label><button type="button" data-manual-remove="${i}">移除此品項</button></div>`).join(''):'';box.querySelectorAll('[data-manual-qty]').forEach(e=>e.oninput=()=>{manualLines[Number(e.dataset.manualQty)].quantity=Number(e.value);summary();});box.querySelectorAll('[data-manual-remove]').forEach(e=>e.onclick=()=>{manualLines.splice(Number(e.dataset.manualRemove),1);draw();});}
@@ -454,7 +480,6 @@ export function mountOrderGrid({esc,fmt,ask}){
   }
  }
  const d=currentDraft('ERP-'+crypto.randomUUID());await send(d,outputMergeIds,reviewIntro);}catch(e){recoveryStatus(e.message);}};
- const stopWordAxis=alignOrderWord($('#order-grid'));
  const viewport=$('#og-viewport'), scrollBar=$('#og-scroll');
  function measureScroll(){
   const overflow=Math.max(0,viewport.scrollWidth-viewport.clientWidth);
@@ -491,5 +516,5 @@ export function mountOrderGrid({esc,fmt,ask}){
    });
   }
  });
- const syncPeriod=()=>periodUI.refresh();window.addEventListener('erp-synced',syncPeriod);const stopCatalogWatch=watchSupplierCatalog(()=>{load();periodUI.refresh();});return protectDraft(()=>{alive=false;loadingScreen?.close();loadingScreen=null;scrollResize.disconnect();stopWordAxis();periodUI.dispose();window.removeEventListener('erp-synced',syncPeriod);stopCatalogWatch();},()=>quantities.size>0||prices.size>0||manualLines.length>0);
+ const syncPeriod=()=>periodUI.refresh();window.addEventListener('erp-synced',syncPeriod);const stopCatalogWatch=watchSupplierCatalog(()=>{load();periodUI.refresh();});return protectDraft(()=>{alive=false;loadingScreen?.close();loadingScreen=null;scrollResize.disconnect();periodUI.dispose();window.removeEventListener('erp-synced',syncPeriod);stopCatalogWatch();},()=>quantities.size>0||prices.size>0||manualLines.length>0);
 }

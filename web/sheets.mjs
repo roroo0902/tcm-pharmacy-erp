@@ -1,6 +1,6 @@
 import {sourceCards,sourceCardStyles} from './source-cards.mjs';
 import {stockFilterStyles,filterHeading,sign,categoryButton,icon,tick} from './stock-filters.mjs';
-import {supplierCache} from './recent-read.mjs';
+import {clearCatalogReads} from './recent-read.mjs';
 import {beginProcessing,isProcessing} from './processing-screen.mjs';
 import {exportInventory,filterInventory,selectInventory,inventoryLabels} from './inventory-export.mjs?v=overviewCards1';
 import {overviewTable} from './overview-table.mjs';
@@ -172,7 +172,7 @@ export function mountSheets({esc,fmt}){
  };
  document.addEventListener('click',e=>{if(!e.target.closest('.stock-more'))toggleMore(false);},{signal:controller.signal});
  $('#cloud-categories').onkeydown=e=>{if(e.key==='Escape'&&!$('#stock-options').hidden){toggleMore(false);$('#stock-more').focus();}};
- $('#cloud-prev').onclick=()=>{page--;draw();};$('#cloud-next').onclick=()=>{page++;draw();};$('#cloud-refresh').onclick=()=>{supplierCache.clear();return sync({showDialog:true});};
+ $('#cloud-prev').onclick=()=>{page--;draw();};$('#cloud-next').onclick=()=>{page++;draw();};$('#cloud-refresh').onclick=()=>{clearCatalogReads();return sync({showDialog:true});};
  const onVisible=()=>{if(!document.hidden)sync();};document.addEventListener('visibilitychange',onVisible);const timer=setInterval(()=>{if(!document.hidden)sync();},directEnabled()?directPollMs():60000);window.addEventListener('erp-synced',onSynced);draw();sync({showDialog:true});return()=>{alive=false;loadingScreen?.close();loadingScreen=null;window.removeEventListener('erp-synced',onSynced);controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
 }
 

@@ -19,7 +19,7 @@ const draft=(id,quantity)=>cloudDraft({kind:'tcm-cloud',version:1,id,action:'進
 ]});
 const closeTick=()=>new Promise(setImmediate);
 
-async function fixture({initial,catalog=[row],direct=true}={}){
+async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer=setTimeout}={}){
  const storage=new Map(initial?[[KEY,JSON.stringify(initial)]]:[]);
  const dom=new Map(),dialogs=[],warnings=[],writes=[],links=[],external=[];
  const $=sel=>{
@@ -54,7 +54,7 @@ async function fixture({initial,catalog=[row],direct=true}={}){
  const mountDeps={...stockFilters,receiptEntryDialog:()=>()=>{},...deps,...recover,receiptKey,receiptLines,sortReceiptRows,receiptPrice,priceCents,money,pricingTotal,
   document:{querySelector:()=>host,body:{append(){}},createElement:()=>({append(input){this.input=input;},submit(){external.push(JSON.parse(this.input.value));},remove(){}})},
   navigator:{locks:{request:async(_key,fn)=>fn()}},LOSS_ENDPOINT:'https://example.invalid',window:{addEventListener(){},removeEventListener(){}},crypto:{randomUUID:()=>issued++?oldId.slice(4):normalId.slice(4)},
-  loadReceiptCatalog:async()=>({sources:catalog,rows:catalog.map(r=>({...r,bottles:stock}))}),watchSupplierCatalog:()=>()=>{},
+  setTimeout:retryTimer,loadReceiptGridCatalog:readCatalog||(async()=>({sources:catalog,rows:catalog.map(r=>({...r,bottles:stock}))})),watchSupplierCatalog:()=>()=>{},
   supplierSelection:(_sources,brand)=>{const selected=catalog.find(r=>r.brand===brand)||catalog[0];return {source:selected,brand:selected.brand,category:selected.category,brands:catalog.map(r=>r.brand),categories:[selected.category]};},
   beginProcessing:()=>({close(){}}),isProcessing:()=>false,showReceiptReviewWarning:x=>warnings.push(x),createRefreshStatus:()=>({start(){},finish(){}}),
   supplyLayout:'',protectDraft:(fn,dirty)=>Object.assign(fn,{hasUnsavedChanges:dirty}),operationResult:()=>'',quantitySteppers(){},sheetUrl:()=> '#',
@@ -272,4 +272,43 @@ test('an unverified displaced receipt keeps its original ID on a safe retry',asy
  f.storage.set(KEY,JSON.stringify({...other,verified:true}));await f.submit();
  assert.equal(f.dialogs[1].initial.id,normalId);await f.dialogs[1].post();
  assert.equal(f.writes.length,1);assert.equal(f.stock(),6);
+});
+
+
+test('initial receipt read retries a transient failure once, then restores the form',async()=>{
+ const attempts=[],timers=[];
+ const f=await fixture({readCatalog:async options=>{
+  attempts.push(options);
+  if(attempts.length===1)throw Error('讀取逾時，請重新讀取');
+  return {sources:[source],rows:[row],readAt:new Date()};
+ },retryTimer:fn=>timers.push(fn)});
+ assert.equal(timers.length,1);
+ timers.shift()();await closeTick();
+ assert.deepEqual(attempts,[{fresh:false},{fresh:true}]);
+ assert.match(f.$('#receipt-state').textContent,/共 1 個分類/);
+ f.qty('2');assert.equal(f.$('#receipt-submit').disabled,false);
+ f.close();
+});
+
+test('initial receipt read neither loops on a busy service nor retries after navigation',async()=>{
+ for(const leave of [false,true]){
+  let attempts=0;const timers=[];
+  const f=await fixture({readCatalog:async()=>{attempts++;throw Error('Service temporarily unavailable');},retryTimer:fn=>timers.push(fn)});
+  assert.equal(timers.length,1);
+  if(leave)f.close();
+  timers.shift()();await closeTick();
+  assert.equal(attempts,leave?1:2);
+  assert.equal(timers.length,0);
+  if(!leave){assert.match(f.$('#receipt-state').textContent,/Service temporarily unavailable/);f.close();}
+ }
+});
+
+test('authorization and invalid sheet headers keep their original error without a retry',async()=>{
+ for(const reason of ['此帳號尚未獲准使用藥庫站內同步','供應商欄位格式不符']){
+  let attempts=0;const timers=[];
+  const f=await fixture({readCatalog:async()=>{attempts++;throw Error(reason);},retryTimer:fn=>timers.push(fn)});
+  assert.equal(attempts,1);assert.equal(timers.length,0);
+  assert.ok(f.$('#receipt-state').textContent.includes(reason));
+  f.close();
+ }
 });

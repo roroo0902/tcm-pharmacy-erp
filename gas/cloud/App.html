@@ -168,13 +168,16 @@ body[data-page=orders] #order-grid{min-width:0;width:100%;display:block}body[dat
   "imports": {
     "./web/source-cards.mjs": "./web/source-cards.mjs?v=rectSource20261129",
     "./web/sheets-sort.mjs": "./web/sheets-sort.mjs?v=overviewGrid20261202",
-    "./web/sheets.mjs?v=overviewCards1": "./web/sheets.mjs?v=overviewGrid20261202",
+    "./web/sheets.mjs?v=overviewCards1": "./web/sheets.mjs?v=receiptFirst20261203",
     "./web/shortage.mjs?v=shortageCards3": "./web/shortage.mjs?v=buttonFix20261203",
     "./web/shortage-style.mjs?v=shortageCards3": "./web/shortage-style.mjs?v=shortageList20261129",
     "./web/app.mjs?v=lossLayout20261128": "./web/app.mjs?v=entrySwitch20261129",
     "./web/google-entry.mjs?v=readspeed20261127": "./web/google-entry.mjs?v=entryFold20261129",
     "./web/cloud-entry.mjs?v=orderLabel20261128": "./web/cloud-entry.mjs?v=buttonFix20261203",
-    "./web/receive-grid.mjs?v=receiptLabel20261128": "./web/receive-grid.mjs?v=buttonFix20261203",
+    "./web/supplier-catalog.mjs?v=receiptread20261119": "./web/supplier-catalog.mjs?v=receiptFirst20261203",
+    "./web/recent-read.mjs": "./web/recent-read.mjs?v=receiptFirst20261203",
+    "./web/catalog-events.mjs": "./web/catalog-events.mjs?v=receiptFirst20261203",
+    "./web/receive-grid.mjs?v=receiptLabel20261128": "./web/receive-grid.mjs?v=receiptFirst20261203",
     "./web/staff.mjs?v=allstaff20261030": "./web/staff.mjs?v=buttonFix20261203",
     "./web/planning-layout.mjs": "./web/planning-layout.mjs?v=buttonFix20261203",
     "./web/order-pdf-editor.mjs": "./web/order-pdf-editor.mjs?v=buttonFix20261203",
@@ -188,7 +191,7 @@ body[data-page=orders] #order-grid{min-width:0;width:100%;display:block}body[dat
   }
 }
 </script>
-<script src="https://roroo0902.github.io/tcm-pharmacy-erp/web/hosted-app.js?v=buttonFix20261203"></script><script src="https://roroo0902.github.io/tcm-pharmacy-erp/web/period-rpg-loading.js?v=overview20261115"></script><script>// Keep planning presentation current even while the hosted bundle is cached.
+<script src="https://roroo0902.github.io/tcm-pharmacy-erp/web/hosted-app.js?v=receiptFirst20261203"></script><script src="https://roroo0902.github.io/tcm-pharmacy-erp/web/period-rpg-loading.js?v=overview20261115"></script><script>// Keep planning presentation current even while the hosted bundle is cached.
 (()=>{const root=document.querySelector('#content');if(!root)return;
 const labels=['藥品／編號','未拆封庫存','期間耗損','建議訂貨量','本次訂貨量','每日平均耗損','原表更新欄','缺藥／缺藥率','訂貨試算狀態'];
 const subs={legacy:'僅對照',quantity:'瓶',suggested:'瓶',usage:'已填合計',average:'瓶／日',stock:'瓶'};

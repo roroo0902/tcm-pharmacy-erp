@@ -1,7 +1,8 @@
-import {createReadCache} from '../web/recent-read.mjs';
+import {createReadCache,clearCatalogReads} from '../web/recent-read.mjs';
+import {markCatalogWrite,notifySupplierCatalogChanged} from '../web/catalog-events.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSupplierLoader} from '../web/supplier-catalog.mjs';
+import {createSupplierLoader,loadReceiptGridCatalog,loadReceiptCatalog} from '../web/supplier-catalog.mjs';
 import {reconcileOrderInputs} from '../web/order-refresh.mjs';
 import {orderKey,orderPrice,orderLines} from '../web/order-grid-data.mjs';
 import {receiptLines} from '../web/receive-grid-data.mjs';
@@ -55,4 +56,31 @@ test('hung shared read expires, retries after failure, and ignores its late resu
  assert.equal(await cache.read(()=>2),2);
  finish(1);
  assert.equal(await cache.read(()=>3),2);
+});
+
+
+test('manual and photo receipts use independent projections and share invalidation after a write',async t=>{
+ const reads=[],name='科達單方',source={name,brand:'科達',category:'單方',gid:1};
+ const before=globalThis.google;
+ clearCatalogReads();
+ t.after(()=>{clearCatalogReads();if(before===undefined)delete globalThis.google;else globalThis.google=before;});
+ globalThis.google={script:{run:{withSuccessHandler(success){
+  return {withFailureHandler(){return {erpHosted(operation,request){
+   assert.equal(operation,'readOrderCatalog');reads.push(request);
+   const vendor=request.supplierGrid;
+   const data=[['','編號','','藥品名稱','價格','','','','','','','',''],['','','','','','','未拆封'],['','A01','','測試品','10','','3']];
+   if(vendor){data[0][13]='廠商品號（補登）';data[2][13]='V-123';}
+   success({sources:[source],sheets:{[name]:data},vendorEditColumns:vendor?{[name]:'AZ'}:undefined});
+  }};}};
+ }}}};
+ const [first,same]=await Promise.all([loadReceiptGridCatalog(),loadReceiptGridCatalog()]);
+ assert.equal(first,same);assert.equal(first.rows[0].vendorCode,'');
+ const rich=await loadReceiptCatalog();assert.equal(rich.rows[0].vendorCode,'V-123');
+ assert.match(rich.rows[0].vendorCell,/AZ3$/);assert.equal(await loadReceiptGridCatalog(),first);
+ await loadReceiptGridCatalog({fresh:true});assert.deepEqual(reads,[{receipt:true},{supplierGrid:true},{receipt:true}]);
+ for(const invalidate of [markCatalogWrite,()=>notifySupplierCatalogChanged(new EventTarget(),{setItem(){}}),clearCatalogReads]){
+  invalidate();await Promise.all([loadReceiptGridCatalog(),loadReceiptCatalog()]);
+  assert.deepEqual(reads.slice(-2),[{receipt:true},{supplierGrid:true}]);
+ }
+ assert.equal(reads.length,9);
 });

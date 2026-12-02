@@ -10,7 +10,7 @@ import {chooseReceiptMode} from './receipt-choice.mjs';
 import {seedShortage,shortageLinks,clearShortage} from './shortage-handoff.mjs?v=release20261120r1';
 import {watchSupplierCatalog} from './catalog-events.mjs';
 import {reconcileOrderInputs} from './order-refresh.mjs';
-import {loadReceiptCatalog,supplierSelection} from './supplier-catalog.mjs?v=receiptread20261119';
+import {loadReceiptGridCatalog,supplierSelection} from './supplier-catalog.mjs?v=receiptread20261119';
 import {priceCents,money,pricingTotal} from './receipt-pricing.mjs?v=compact20261030';
 import {quantitySteppers} from './quantity-stepper.mjs?v=stepper20261029';
 import {directEnabled,directReview,directLog} from './direct-sync.mjs?v=release20261120r1';
@@ -24,6 +24,11 @@ const KEY='tcm-cloud-pending-v1',SEPARATE='tcm-receipt-separate-v1',HIDDEN_RESUL
 const savedTransaction=key=>JSON.parse(localStorage.getItem(key)||'null');
 const sameDraft=(a,b)=>JSON.stringify(cloudDraft(a))===JSON.stringify(cloudDraft(b));
 
+function temporaryReceiptReadError(error){
+ const message=String(error?.message||'');
+ if(/權限|登入|未獲准|驗證失敗|欄位|表頭|缺少來源|permission|not authori[sz]ed|forbidden|access denied/i.test(message))return false;
+ return /逾時|超時|(?:伺服器|服務)(?:暫時)?(?:忙碌|無法使用)|網路(?:錯誤|連線|中斷)|failed to fetch|network(?:error| error| request failed)|timed?\s*out|timeout|(?:service|server) (?:is )?(?:(?:temporarily|currently) )?(?:unavailable|busy)|a server error occurred|too many times in a short time|(?:status|code|HTTP)\s*[:=]?\s*(?:408|429|502|503|504)\b/i.test(message);
+}
 export function mountReceiptGrid({esc,fmt,ask}){
  const c=document.querySelector('#content'),$=s=>c.querySelector(s),abort=new AbortController(),quantities=new Map(),prices=new Map();
  // Ownership is scoped to this mounted form, never written into a pending transaction.
@@ -181,10 +186,28 @@ export function mountReceiptGrid({esc,fmt,ask}){
  const refreshStatus=createRefreshStatus($('#receipt-refresh'));
  let catalogScreen;
  const closeCatalogScreen=()=>{catalogScreen?.close();catalogScreen=null;};
- async function load(refresh=false,{showDialog=false,compact=true,fresh=false}={}){
+ async function load(refresh=false,{showDialog=false,compact=true,fresh=false,retryTransient=false}={}){
   closeCatalogScreen();
   let readAt;const run=++ticket;loading=true;refreshStatus.start();loadFailed=false;status('正在讀取 '+(brand+category||'共用廠商與品項')+'…');$('#receipt-submit').disabled=true;
-  try{if(showDialog&&!isProcessing())catalogScreen=beginProcessing({reading:true,receiptGuild:!compact,receiptCompact:compact,catalogMessage:"正在讀取廠商與品項…"});const data=await loadReceiptCatalog({fresh:fresh||refresh===true});if(!alive||run!==ticket)return;readAt=data.readAt;reconcileOrderInputs(rows,data.rows,quantities,prices);sources=data.sources;rows=data.rows;if(!shortageSeeded){shortageHandoff=seedShortage('receive',rows,quantities,receiptKey)||null;shortageSeeded=true;}draw();catalogStatus();}
+  try{
+   if(showDialog&&!isProcessing())catalogScreen=beginProcessing({reading:true,receiptGuild:!compact,receiptCompact:compact,catalogMessage:"正在讀取廠商與品項…"});
+   let data;
+   try{
+    data=await loadReceiptGridCatalog({fresh:fresh||refresh===true});
+   }catch(error){
+    if(!retryTransient||!alive||run!==ticket||!temporaryReceiptReadError(error))throw error;
+    status('讀取暫時中斷，正在重新讀取廠商與品項…');
+    await new Promise(resolve=>setTimeout(resolve,400));
+    if(!alive||run!==ticket)return;
+    data=await loadReceiptGridCatalog({fresh:true});
+   }
+   if(!alive||run!==ticket)return;
+   readAt=data.readAt;
+   reconcileOrderInputs(rows,data.rows,quantities,prices);
+   sources=data.sources;rows=data.rows;
+   if(!shortageSeeded){shortageHandoff=seedShortage('receive',rows,quantities,receiptKey)||null;shortageSeeded=true;}
+   draw();catalogStatus();
+  }
   catch(e){if(alive&&run===ticket){loadFailed=true;status(e.message+'；已填數量仍保留，請重新讀取工作表重試');}}
   finally{if(alive&&run===ticket){closeCatalogScreen();loading=false;refreshStatus.finish(!loadFailed,readAt);summary();$('#receipt-submit').disabled=loadFailed||$('#receipt-submit').disabled;}}
  }
@@ -525,5 +548,5 @@ export function mountReceiptGrid({esc,fmt,ask}){
    await send(d);
   }catch(e){status(e.message);warnPreview(e.message);}
  };
- const stopCatalogWatch=watchSupplierCatalog(load);const sync=()=>{load();};draw();showPending();window.addEventListener('erp-synced',sync);load(false,{showDialog:true}).then(()=>{if(alive)openEntry();});return protectDraft(()=>{alive=false;closeEntry?.();closeCatalogScreen();stopCatalogWatch();ticket++;abort.abort();window.removeEventListener('erp-synced',sync);},()=>quantities.size>0||prices.size>0);
+ const stopCatalogWatch=watchSupplierCatalog(load);const sync=()=>{load();};draw();showPending();window.addEventListener('erp-synced',sync);load(false,{showDialog:true,retryTransient:true}).then(()=>{if(alive)openEntry();});return protectDraft(()=>{alive=false;closeEntry?.();closeCatalogScreen();stopCatalogWatch();ticket++;abort.abort();window.removeEventListener('erp-synced',sync);},()=>quantities.size>0||prices.size>0);
 }

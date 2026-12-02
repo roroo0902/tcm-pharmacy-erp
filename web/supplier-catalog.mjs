@@ -1,4 +1,4 @@
-import {supplierCache} from './recent-read.mjs';
+import {createReadCache,receiptGridCache,supplierCache} from './recent-read.mjs';
 import {hostedEnabled,runDirect} from './direct-sync.mjs?v=release20261120r1';
 import {SHEET_ID,parseSheet} from './sheets-data.mjs';
 
@@ -25,14 +25,20 @@ export function parseSupplierCatalog(data){
  });
  return {sources:data.sources,rows,sheets:data.sheets};
 }
-async function readSupplierRows(){
- const catalog=parseSupplierCatalog(await runDirect('readOrderCatalog',{supplierGrid:true}));
+async function readSupplierRows(request={supplierGrid:true}){
+ const catalog=parseSupplierCatalog(await runDirect('readOrderCatalog',request));
  return {...catalog,readAt:new Date()};
 }
 export function loadSupplierCatalog(options){
  return hostedEnabled()?supplierCache.read(readSupplierRows,options):readSupplierRows();
 }
+// Photo matching needs the extra vendor-code columns; manual receipt entry does not.
 export const loadReceiptCatalog=loadSupplierCatalog;
+export function loadReceiptGridCatalog(options){
+ // A direct OAuth request gets the same timeout without sharing account data across sessions.
+ const cache=hostedEnabled()?receiptGridCache:createReadCache(0);
+ return cache.read(()=>readSupplierRows({receipt:true}),options);
+}
 export async function loadOrderGridCatalog(){return parseSupplierCatalog(await runDirect('readOrderCatalog',{orderGrid:true}));}
 export function supplierSelection(sources,brand,category){
  const brands=[...new Set(sources.map(s=>s.brand))];

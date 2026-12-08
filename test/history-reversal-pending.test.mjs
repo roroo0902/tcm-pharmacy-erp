@@ -61,7 +61,7 @@ test('legacy external handoff retains resumable ID only after confirmation; unre
 
 test('actual app positive button plus direct-review path checks pending immediately before RPC commit',async()=>{
  const app=await readFile(new URL('../web/app.mjs',import.meta.url),'utf8');
- const sync=(await readFile(new URL('../web/direct-sync.mjs',import.meta.url),'utf8')).replace(/^import .+\n/gm,'').replace(/^export /gm,'');
+ const sync=(await readFile(new URL('../web/direct-sync.mjs',import.meta.url),'utf8')).replace(/^import .+\r?\n/gm,'').replace(/^export /gm,'');
  const ui=app.slice(app.indexOf('function showAsk('),app.indexOf("window.addEventListener('hashchange'"));
  assert.match(ui,/\$\('#commit'\)\.onclick/);
  for(const raced of [false,true]){

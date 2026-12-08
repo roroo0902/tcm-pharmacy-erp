@@ -35,7 +35,7 @@ test('automatic loss fill excludes only exact QA supplier and SKU',()=>{
  assert.deepEqual(lossOrderEntries([base,normal,crossSupplier],'天明','單方').map(x=>x[1]),['3']);
 });
 
-const codeBody=(await readFile(new URL('../web/orders.mjs',import.meta.url),'utf8')).replace(/^import .+\n/gm,'').replace(/^export /gm,'');
+const codeBody=(await readFile(new URL('../web/orders.mjs',import.meta.url),'utf8')).replace(/^import .+\r?\n/gm,'').replace(/^export /gm,'');
 function mountHarness({historical=[], directReview}={}){
  const nodes=new Map(),store=new Map(),modals=[];
  const values={'#order-start':date,'#order-end':date,'#order-days':'7','#order-shipping':'0','#order-holiday':'0','#order-actor':'QA'};

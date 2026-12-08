@@ -55,3 +55,4 @@ function erpRecognizeReceipt_(input) {
     return {name:String(line.name||'').slice(0,120),code:String(line.code||'').slice(0,60),quantity:Number.isInteger(q)&&q>0&&q<=1000000?q:null,unit:String(line.unit||'').slice(0,20),confidence:['high','medium','low'].includes(line.confidence)?line.confidence:'low',evidence:String(line.evidence||'').slice(0,150)};
   })};
 }
+function verifyPhotoConnection(){const r=UrlFetchApp.fetch("https://api.openai.com/v1/models",{muteHttpExceptions:true});console.log(r.getResponseCode());}

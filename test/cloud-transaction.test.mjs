@@ -25,7 +25,8 @@ test('priced receipt reversal restores original cell values and preserves later 
  const receipt=cloudDraft({...make(),version:2,currency:'TWD',lines:make().lines.map(l=>({...l,unitPriceCents:20100}))});
  const originalRow={...row,price:200,updateDate:{formulaValue:'=TODAY()-1'}};
  const first={draft:receipt,lines:cloudPlan(receipt,[originalRow]).lines,time:'2026-10-29T00:00:00.000Z'};
- const current={...originalRow,stock:15,price:201,updateDate:{stringValue:receipt.date}};
+ assert.deepEqual(first.lines[0].updateDateAfter,{stringValue:'2026/10/29'});
+ const current={...originalRow,stock:15,price:201,updateDate:first.lines[0].updateDateAfter};
  const reverse=cloudDraft({...receipt,id:'ERP-rtest-12345',action:'沖銷',reverses:receipt.id,note:'驗收沖銷'});
  const restored=cloudPlan(reverse,[current],[first]).lines[0];
  assert.equal(restored.after,10);
@@ -43,4 +44,16 @@ test('priced receipt reversal restores original cell values and preserves later 
  const cascade=cloudPlan(reverseSecond,[current],[first,second,{draft:reverse,lines:[olderReversal]}]).lines[0];
  assert.equal(cascade.priceAfter,200);
  assert.deepEqual(cascade.updateDateAfter,originalRow.updateDate);
+});
+test('legacy receipt without a saved date keeps the current F cell and restores only evidenced prices',()=>{
+ const receipt=cloudDraft({...make(),version:2,currency:'TWD',lines:[{...make().lines[0],unitPriceCents:20100}]});
+ const current={...row,stock:15,price:201,updateDate:{stringValue:'2026/10/29'}};
+ const event={draft:receipt,lines:[{...receipt.lines[0],before:10,after:15,priceBefore:200,priceAfter:201}],time:'2026-10-29T00:00:00.000Z'};
+ const reverse=cloudDraft({...receipt,id:'ERP-legacy-undo',action:'沖銷',reverses:receipt.id});
+ const untouched=cloudPlan(reverse,[current],[event]).lines[0];
+ assert.equal(untouched.priceAfter,200);
+ assert.equal(untouched.updateDateAfter,undefined);
+ const changed=cloudPlan(reverse,[{...current,price:220}],[event]).lines[0];
+ assert.equal(changed.after,10);
+ assert.equal(changed.priceAfter,undefined);
 });

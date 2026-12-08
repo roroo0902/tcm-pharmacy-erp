@@ -2,22 +2,33 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-test('hosted loss commits the exact reviewed serialization and rejects edited or expired drafts',()=>{
- const cached=new Map();let committed='';
- const ctx={loss3Actor_(){},CacheService:{getUserCache:()=>({put:(k,v)=>cached.set(k,v),get:k=>cached.get(k)})},
- lossV3Preview:d=>({token:'fixed',lines:[{delta:committed?0:1}],serialized:d}),
- lossV3Commit(d,t){assert.equal(d,cached.get('hosted-loss-'+t));committed=d;return {count:1};}};
- vm.createContext(ctx);vm.runInContext(fs.readFileSync('gas/cloud/Hosted.gs','utf8'),ctx);
+test('hosted loss uses the allowlist and rechecks reviewed data under the transaction lock',()=>{
+ const account='operator@example.invalid';
+ let allowed='', revision=1, locked=false;
+ const identity={getEmail:()=>account};
+ const ctx={Session:{getActiveUser:()=>identity,getEffectiveUser:()=>identity},
+  PropertiesService:{getScriptProperties:()=>({getProperty:()=>allowed})},
+  LockService:{getScriptLock:()=>({tryLock(){locked=true;return true;},releaseLock(){locked=false;}})}};
+ vm.createContext(ctx);
+ for(const file of ['gas/loss/Code.gs','gas/cloud/Direct.gs','gas/cloud/Hosted.gs'])vm.runInContext(fs.readFileSync(file,'utf8'),ctx);
+ const reads=[];
+ ctx.loss3Read_=serialized=>{reads.push(locked);return {token:revision+':'+serialized,draft:JSON.parse(serialized),plan:[]};};
+ ctx.loss3RefreshPosted_=()=>{};
  const d={kind:'tcm-loss-cumulative',lines:[{total:1,code:'QA'}]};
- ctx.erpHosted('preview',d);assert.throws(()=>ctx.erpHosted('commit',{...d,lines:[{total:2,code:'QA'}]},'fixed'));
- assert.equal(ctx.erpHosted('commit',d,'fixed').count,1);
- cached.clear();assert.throws(()=>ctx.erpHosted('commit',d,'fixed'));
+ assert.throws(()=>ctx.erpHosted('preview',d),/尚未獲准/);
+ assert.deepEqual(reads,[]);allowed=account;
+ const {token}=ctx.erpHosted('preview',d);
+ assert.throws(()=>ctx.erpHosted('commit',{...d,lines:[{total:2,code:'QA'}]},token),/重新預覽/);
+ assert.equal(ctx.erpHosted('commit',{lines:[{code:'QA',total:1}],kind:d.kind},token).count,0);
+ revision++;
+ assert.throws(()=>ctx.erpHosted('commit',d,token),/重新預覽/);
+ assert.deepEqual(reads,[false,true,true,true]);assert.equal(locked,false);
 });
 test('hosted loss fingerprints ignore RPC object key order but preserve values and array order',()=>{
- const ctx={};vm.createContext(ctx);vm.runInContext(fs.readFileSync('gas/cloud/Hosted.gs','utf8'),ctx);
+ const ctx={};vm.createContext(ctx);vm.runInContext(fs.readFileSync('gas/cloud/Direct.gs','utf8'),ctx);
  const a={kind:'tcm-loss-cumulative',lines:[{code:'QA',total:1}],date:'2026-10-29'};
  const b={date:a.date,lines:[{total:1,code:'QA'}],kind:a.kind};
- const key=x=>JSON.stringify(ctx.erpHostedCanonical_(x));
+ const key=x=>JSON.stringify(ctx.erpDirectCanonical_(x));
  assert.equal(key(a),key(b));assert.notEqual(key(a),key({...b,lines:[{total:2,code:'QA'}]}));
  assert.notEqual(key([1,2]),key([2,1]));
 });

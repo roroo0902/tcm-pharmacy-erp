@@ -81,7 +81,7 @@ function erpCommit(input,token){
    if(s.draft.action==='沖銷'){
     if(l.updateDateAfter!==undefined)requests.push(erpRestoreCell_(l.sheetId,l.row,5,l.updateDateAfter));
     if(l.priceAfter!==undefined)requests.push(erpRestoreCell_(l.sheetId,l.row,4,erpEnteredCell_(l.priceAfter)));
-   }else requests.push(loss3Cell_(l.sheetId,l.row,5,s.draft.date));
+   }else requests.push(loss3Cell_(l.sheetId,l.row,5,s.draft.date.replaceAll('-','/')));
    if(s.draft.action==='進貨'&&l.unitPriceCents!==undefined)requests.push(loss3Cell_(l.sheetId,l.row,4,l.unitPriceCents/100));
   }
   if(s.draft.action==='取消訂貨'){const originalRow=s.events.findIndex(e=>e.draft.id===s.draft.reverses)+1;requests.push(loss3Cell_(id,originalRow,7,'已取消・未發送'));}

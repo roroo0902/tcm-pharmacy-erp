@@ -39,7 +39,7 @@ function receiptReversalFields(line,row,events,original){
   if(event.draft.action!=='進貨')return undefined;
   const item=event.lines?.find(sameItem);
   if(item?.[after]!==undefined)return item;
-  if(item&&after==='updateDateAfter')return {updateDateAfter:{stringValue:event.draft.date}};
+  if(item&&after==='updateDateAfter')return {updateDateAfter:{stringValue:event.draft.date.replaceAll('-','/')}};
  };
  const newer=after=>events.slice(index+1).some(e=>!reversed.has(e.draft.id)&&writes(e,after));
  const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -84,7 +84,7 @@ function cloudPlan(d,rows,events=[]) {
   const matches=rows.filter(r=>r.sheet===l.sheet&&(l.code?r.code===l.code:r.name===l.name));
   if(d.action==='建檔'||(d.action==='進貨'&&l.create)){
    if(matches.length||rows.some(r=>r.sheet===l.sheet&&r.name===l.name))throw Error(l.code+' 編號或藥名已存在');
-   return {...l,before:0,after:l.quantity,...(d.action==='進貨'?{updateDateBefore:{},updateDateAfter:{stringValue:d.date}}:{}),...(l.unitPriceCents===undefined?{}:{amountCents:l.unitPriceCents*l.quantity,priceBefore:'',priceAfter:l.unitPriceCents/100})};
+   return {...l,before:0,after:l.quantity,...(d.action==='進貨'?{updateDateBefore:{},updateDateAfter:{stringValue:d.date.replaceAll('-','/')}}:{}),...(l.unitPriceCents===undefined?{}:{amountCents:l.unitPriceCents*l.quantity,priceBefore:'',priceAfter:l.unitPriceCents/100})};
   }
   if(matches.length!==1||matches[0].code!==l.code||matches[0].name!==l.name)throw Error(l.code+' 編號或藥名不符，請重新同步');
   const r=matches[0];if(!Number.isInteger(r.stock)||r.stock<0||r.formula)throw Error(l.code+' 庫存未填、含公式或非整數，請先核對');
@@ -93,7 +93,7 @@ function cloudPlan(d,rows,events=[]) {
   if(priceUpdate&&r.priceFormula)throw Error(l.code+' E欄含公式，請先核對價格設定，尚未入帳');
   const after=r.stock+delta;if(after<0||after>1000000)throw Error('入帳後庫存超出範圍');
   return {...l,...(Object.hasOwn(l,'unitPriceCents')?{amountCents:l.unitPriceCents*l.quantity}:{}),...(priceUpdate?{priceBefore:r.price??'',priceAfter:l.unitPriceCents/100}:{}),
-   ...(d.action==='進貨'&&r.updateDate?{updateDateBefore:r.updateDate,updateDateAfter:{stringValue:d.date}}:{}),
+   ...(d.action==='進貨'&&r.updateDate?{updateDateBefore:r.updateDate,updateDateAfter:{stringValue:d.date.replaceAll('-','/')}}:{}),
    ...(d.action==='沖銷'?receiptReversalFields(l,r,events,original):{}),row:r.row,sheetId:r.sheetId,before:r.stock,after};
  });
  return {duplicate:false,lines};
@@ -225,7 +225,7 @@ function erpCommit(input,token){
    if(s.draft.action==='沖銷'){
     if(l.updateDateAfter!==undefined)requests.push(erpRestoreCell_(l.sheetId,l.row,5,l.updateDateAfter));
     if(l.priceAfter!==undefined)requests.push(erpRestoreCell_(l.sheetId,l.row,4,erpEnteredCell_(l.priceAfter)));
-   }else requests.push(loss3Cell_(l.sheetId,l.row,5,s.draft.date));
+   }else requests.push(loss3Cell_(l.sheetId,l.row,5,s.draft.date.replaceAll('-','/')));
    if(s.draft.action==='進貨'&&l.unitPriceCents!==undefined)requests.push(loss3Cell_(l.sheetId,l.row,4,l.unitPriceCents/100));
   }
   if(s.draft.action==='取消訂貨'){const originalRow=s.events.findIndex(e=>e.draft.id===s.draft.reverses)+1;requests.push(loss3Cell_(id,originalRow,7,'已取消・未發送'));}

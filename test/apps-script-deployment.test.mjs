@@ -10,6 +10,17 @@ test('the private hosted ERP declares the scopes needed to mail orders and recog
   assert.ok(manifest.oauthScopes.includes('https://www.googleapis.com/auth/script.external_request'));
 });
 
+test('web and API releases expose only their own entry point using identical service permissions', () => {
+  const readManifest=relativePath=>JSON.parse(readFileSync(new URL(relativePath,import.meta.url),'utf8'));
+  const {webapp,...webSettings}=readManifest('../gas/loss/appsscript.json');
+  const {executionApi,...apiSettings}=readManifest('../deployment/api/appsscript.json');
+  assert.deepEqual(webapp,{executeAs:'USER_DEPLOYING',access:'MYSELF'});
+  assert.deepEqual(executionApi,{access:'MYSELF'});
+  assert.equal(Object.hasOwn(webSettings,'executionApi'),false);
+  assert.equal(Object.hasOwn(apiSettings,'webapp'),false);
+  assert.deepEqual(apiSettings,webSettings);
+});
+
 test('the existing photo connectivity diagnostic makes one anonymous status request', () => {
   const calls=[],status=[];
   const context=vm.createContext({

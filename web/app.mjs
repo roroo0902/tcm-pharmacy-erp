@@ -1,6 +1,7 @@
 import {resumeOrderOutput} from './order-print.mjs';
 import {mountOrderBackup} from './order-backup.mjs';
 import {restoreNavigationIcons} from './navigation-icons.mjs';
+import {activateNavigation,wireSkipLink} from './workspace-navigation.mjs';
 import {mountReleasePolish} from './release-polish.mjs?v=loss20261126';
 import {isProcessing} from './processing-screen.mjs';
 import {pageScope,allowLeave} from './page-safety.mjs?v=lossForm20261128';
@@ -33,6 +34,7 @@ if (shortageNav) {
  shortageNav.insertAdjacentHTML('afterend', '<a href="https://docs.google.com/spreadsheets/d/1Q0yW2aFRC-Vmhd6EVqNbcsOwHLDwVwT8f1hzmm_cRuo/edit" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h18v13H3zM2 3h20v5H2zM9 12h6"/></svg><span>庫存專區</span></a>');
 }
 restoreNavigationIcons();
+wireSkipLink($('.skip-link'), $('#content'));
 const route=()=>Object.hasOwn(titles,location.hash.slice(1))?location.hash.slice(1):'overview';
 function message(text,error=false){$('#message').textContent=text;$('#message').className=error?'error':'';}
 function read(){const raw=localStorage.getItem(KEY);data=raw?JSON.parse(raw):empty();ledger=validate(data);}
@@ -42,7 +44,7 @@ function rows(items){return items.map(i=>`<tr data-category="${esc(i.category)}"
 const emptyHtml='<div class="empty"><strong>從第一筆藥品開始</strong>先建立藥品與實際盤點瓶數，就能登錄進貨和耗損。<br><a href="#items">前往藥品建檔 →</a></div>';
 function table(items){return `<div class="tablewrap"><table><thead><tr><th>藥品名稱／編號</th><th>廠牌</th><th>類別</th><th class="num">目前瓶數</th><th class="num">安全瓶數</th><th>狀態</th></tr></thead><tbody id="stockrows">${rows(items)}</tbody></table></div>`;}
 function render(){scope.invalidate();pending=null;if($('#confirm').open)$('#confirm').close();cloudCleanup();cloudCleanup=()=>{};const ask=scope.wrap(showAsk);renderedHash=location.hash;const r=route();updateQuestTheme(r);$('#title').textContent=titles[r];$('#today').textContent=today();const nav=document.querySelector('nav');
- nav.querySelectorAll('a').forEach(a=>a.classList.toggle('active',a.hash==='#'+r));
+ activateNavigation(nav,r);
  const active=nav.querySelector('a.active');
  if(active && nav.scrollWidth>nav.clientWidth){
   const box=nav.getBoundingClientRect(),tab=active.getBoundingClientRect();

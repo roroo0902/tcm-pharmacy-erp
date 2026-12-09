@@ -48,3 +48,24 @@ body[data-page=orders] #order-grid{min-width:0;width:100%;display:block}body[dat
  dialog:has(.direct-review-table) .actions{gap:10px;flex-wrap:wrap}
  dialog:has(.direct-review-table) .actions button{min-height:44px;max-width:100%;white-space:normal}
 }
+
+/* RPG workstation: retain the illustration and palette without pushing daily work below the fold. */
+main #content { scroll-margin-top: 16px; }
+.skip-link { inset-inline-start: 12px; top: 6px; }
+#content:focus-visible { outline: 2px solid #866122; outline-offset: 3px; }
+nav a[href="#history"], nav a[href="#backup"] { margin-block-start: 5px; }
+@media screen and (min-width:761px) {
+ .quest-hero { min-height: 190px; padding-block: 22px; }
+ .hero-party { transform: scale(.84); transform-origin: right bottom; }
+ .quest-description { line-height: 1.65; max-width: 48ch; }
+}
+@media screen and (max-width:760px) {
+ aside nav { margin-block-start: 11px; padding: 4px 5px 8px; }
+ nav a[href="#history"], nav a[href="#backup"] { margin-block-start: 0; }
+ aside nav a { min-height: 44px; flex-shrink: 0; }
+ main .quest-hero { margin-block-end: 14px; }
+ main > .notice { margin-block-end: 14px; }
+}
+@media (prefers-reduced-motion:reduce) {
+ aside nav a, .skip-link { transition: none; }
+}

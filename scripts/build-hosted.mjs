@@ -4,13 +4,21 @@ const origin='https://roroo0902.github.io/tcm-pharmacy-erp/';
 // Updating only the Apps Script shell must preserve the already published Pages bundle.
 if(!process.argv.includes('--html-only')){
  const result=await build({entryPoints:['web/app.mjs'],bundle:true,write:false,format:'iife',target:'es2022',minify:true,charset:'utf8'});
- const js=result.outputFiles[0].text.replaceAll('./web/assets/',origin+'web/assets/');
+ let js=result.outputFiles[0].text.replaceAll('./web/assets/',origin+'web/assets/');
+ const mobile=await readFile('web/mobile.css','utf8');
+ const marker='/* RPG workstation:';
+ const markerOffset=mobile.indexOf(marker);
+ if(markerOffset===-1)throw new Error('Missing workstation styles');
+ const workspaceCss=mobile.slice(markerOffset).trim();
+ // An already-published Apps Script shell also loads this bundle. Apply only the
+ // new workstation rules there, without requiring a full backend redeployment.
+ js+='\n;(()=>{if(!document.head||Array.from(document.querySelectorAll("style")).some(node=>node.textContent.includes('+JSON.stringify(marker)+')))return;const style=document.createElement("style");style.id="workstation-layout";style.textContent='+JSON.stringify(workspaceCss)+';document.head.append(style);})();\n';
  await writeFile('web/hosted-app.js',js);
 }
 let html=await readFile('index.html','utf8');
 // The Apps Script page loads one IIFE. The import map belongs to the Pages module entry only.
 html=html.replace(/<script type="importmap">[\s\S]*?<\/script>\s*/,'');
-html=html.replace(/<script type="module"[^>]*><\/script>/,()=>'<script src="'+origin+'web/hosted-app.js?v=receiptFirst20261203"></script>');
+html=html.replace(/<script type="module"[^>]*><\/script>/,()=>'<script src="'+origin+'web/hosted-app.js?v=workstation20261209"></script>');
 const lateStyles=[];
 function takeStyleTail(css,marker){
  const start=css.indexOf(marker);

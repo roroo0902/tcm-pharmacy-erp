@@ -98,6 +98,8 @@ export function mountReceiptGrid({esc,fmt,ask}){
  #receipt-panel #receipt-grid tbody tr:nth-child(odd){background:#fbf4df}
  #receipt-panel #receipt-grid tbody tr:nth-child(even){background:#fffef9}
  #content #receipt-panel #receipt-grid td.receipt-quantity,#content #receipt-panel #receipt-grid td.receipt-price-cell{vertical-align:middle;padding-block:35px}
+ #content #receipt-grid .quantity-stepper{width:max-content!important}
+ #content #receipt-grid .quantity-stepper .quantity-unit{position:static;grid-area:1 / 4}
  #receipt-panel #receipt-grid .receipt-price-cell{position:relative}
  #receipt-panel #receipt-grid .receipt-price-cell small{position:absolute;top:calc(50% + 19px);left:0;right:0;text-align:center}
 }
@@ -121,11 +123,11 @@ export function mountReceiptGrid({esc,fmt,ask}){
  #receipt-panel #receipt-grid .receipt-drug-text b{font-size:16px}
  #receipt-panel .receipt-record-details{text-align:left}
  #content #receipt-panel #receipt-grid td.receipt-quantity::before,#content #receipt-panel #receipt-grid td.receipt-price-cell::before{content:attr(data-label);display:block;position:static;margin:0 0 5px;padding:0;line-height:1.4}
- #content #receipt-panel #receipt-grid .quantity-stepper{width:100%!important;max-width:158px;grid-template-columns:minmax(24px,32px) minmax(34px,1fr) minmax(24px,32px)!important;gap:4px!important;margin:0!important}
+ #content #receipt-panel #receipt-grid td.receipt-quantity::before,#content #receipt-panel #receipt-grid td.receipt-price-cell::before{text-align:center}
+ #content #receipt-panel #receipt-grid .quantity-stepper{width:100%!important;max-width:158px;grid-template-columns:clamp(24px,6vw,32px) minmax(0,1fr) clamp(24px,6vw,32px) max-content!important;gap:4px!important;margin-inline:auto!important}
  #content #receipt-panel #receipt-grid .quantity-adjust{width:100%;min-width:0;min-height:40px}
  #content #receipt-panel #receipt-grid .quantity-clear{width:100%!important;min-height:28px;height:28px}
- #receipt-panel #receipt-grid .quantity-unit{display:none}
- #receipt-panel #receipt-grid .receipt-price-control{justify-content:flex-start}
+ #receipt-panel #receipt-grid .receipt-price-control{max-width:100px;margin-inline:auto}
  #receipt-panel #receipt-grid .receipt-price{width:100%;min-width:0;flex:1;height:40px;font-size:16px}
  #content #receipt-panel #receipt-grid tbody td.receipt-amount{grid-column:1/-1;display:flex!important;justify-content:space-between;border-top:1px solid #dccfb8;padding-top:8px!important;font-weight:700}
  #content #receipt-panel #receipt-grid td.receipt-amount::before{display:inline;content:"小計"}

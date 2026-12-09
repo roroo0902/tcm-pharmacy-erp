@@ -35,7 +35,7 @@ export function filterHistoryEntries(entries,{type='全部',test='全部',from='
  return entries.filter(e=>{const date=historyDate(e.date);return (type==='全部'||e.type===type)&&(test==='全部'||(test==='測試'?e.marked:!e.marked))&&(!start||date&&date>=start)&&(!end||date&&date<=end)&&(!person||searchText(e.actor).includes(person))&&(!terms.length||(e.lines.length?e.lines.some(l=>{const text=searchText([l.name,l.code].join(' '));return terms.every(t=>text.includes(t));}):terms.every(t=>searchText(e.fallback).includes(t))));});
 }
 function supplierLabel(line){
- const sheet=String(line.sheet??'').trim(),match=sheet.match(/^(.*?)\s*(單方|複方)$/);
+ const sheet=String(line.sheet??'').trim(),match=sheet.match(/^(.*?)\s*(單方|複方|OTC)$/);
  return match?[match[1]||'未記錄',match[2]]:[sheet||'未記錄','未記錄'];
 }
 function quantityLabel(entry,line){

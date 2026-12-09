@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+import {parseSupplierCatalog,supplierSelection} from '../web/supplier-catalog.mjs';
+import {cloudDraft} from '../src/cloud-transaction.mjs';
+import {confirmedPrintPlan} from '../src/order-print.mjs';
+import {orderPdfSeed,reviseOrderPdf} from '../src/order-pdf-draft.mjs';
+
+test('OTC shares the supplier registry and stays distinct in receipts, orders and printouts',()=>{
+ const categories=['單方','複方','OTC'];
+ const headers=[['','編號','','藥品名稱','價格'],['','','','','','','未拆封']];
+ const registry=[['啟用','廠商','類別','工作表ID','顯示順序'],...categories.map((c,i)=>[true,'勝昌',c,i+1,i])];
+ const tabs=categories.map((c,i)=>({getName:()=>'勝昌'+c,getSheetId:()=>i+1,getRange:()=>({getDisplayValues:()=>headers})}));
+ const spreadsheet={getSheetByName:()=>({getDataRange:()=>({getValues:()=>registry})}),getSheets:()=>tabs};
+ const gas=vm.createContext({spreadsheet});
+ const catalogSource=readFileSync(new URL('../gas/cloud/order-catalog.gs',import.meta.url),'utf8');
+ const sources=JSON.parse(JSON.stringify(vm.runInContext(catalogSource+'\nerpOrderSources_(spreadsheet)',gas)));
+ const sheets=Object.fromEntries(sources.map(s=>[s.name,[...headers,['','A01','','樣品',150,'',4]]]));
+ const {rows}=parseSupplierCatalog({sources,sheets});
+ assert.equal(rows.length,3);
+ assert.equal(supplierSelection(sources,'勝昌','OTC').source.name,'勝昌OTC');
+ const draft={kind:'tcm-cloud',version:1,id:'ERP-12345678',action:'訂貨',date:'2026-12-10',actor:'測試',note:'',lines:sources.map(s=>({sheet:s.name,name:'樣品',code:'A01',quantity:2}))};
+ assert.equal(cloudDraft({...draft,action:'進貨'}).lines.length,3);
+ const plans=confirmedPrintPlan([{draft}],draft.id);
+ assert.equal(plans[0].count,3);
+ assert.equal(plans[0].values[1][4],'OTC・藥品名稱');
+ assert.equal(plans[0].values[2][4],'樣品');
+ const delivery=vm.createContext({confirmedPrintPlan_:confirmedPrintPlan,draft});
+ const deliverySource=readFileSync(new URL('../gas/cloud/order-delivery-adapter.gs',import.meta.url),'utf8');
+ const deliveryPlans=vm.runInContext(deliverySource+'\norderDeliveryPlans_(draft.id,[{draft}])',delivery);
+ const revised=reviseOrderPdf(deliveryPlans,orderPdfSeed(deliveryPlans));
+ assert.equal(revised[0].values[2][4],'樣品');
+});

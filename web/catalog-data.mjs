@@ -3,7 +3,7 @@ export function checkCatalog(records){
  const ids=new Set(),sources=new Set();
  for(const r of records){
   for(const key of ['id','name','brand','sourceKey'])if(typeof r[key]!=='string'||!r[key].trim()||r[key].length>300)throw Error('名冊識別、藥名、廠牌或來源資料不完整');
-  if(typeof r.code!=='string'||!['單方','複方','其他'].includes(r.category)||!Array.isArray(r.warnings)||r.warnings.some(w=>typeof w!=='string'))throw Error('名冊類別或核對事項格式錯誤');
+  if(typeof r.code!=='string'||!['單方','複方','OTC','其他'].includes(r.category)||!Array.isArray(r.warnings)||r.warnings.some(w=>typeof w!=='string'))throw Error('名冊類別或核對事項格式錯誤');
   if(r.referenceBottles!==null&&(!Number.isFinite(r.referenceBottles)||r.referenceBottles<0))throw Error('來源參考瓶數格式錯誤');
   if(typeof r.stockDate!=='string')throw Error('來源日期格式錯誤');
   if(ids.has(r.id)||sources.has(r.sourceKey))throw Error('名冊來源識別重複');ids.add(r.id);sources.add(r.sourceKey);

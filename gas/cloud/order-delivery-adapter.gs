@@ -3,7 +3,7 @@ function orderDeliveryEvents_(){
  const log=SpreadsheetApp.openById(ERP.orders).getSheetByName(ERP.orderLog);if(!log||log.getRange(1,1).getValue()!=='交易編號'||log.getLastRow()<2||log.getLastRow()>10000)throw Error('訂貨紀錄無法核對');
  return log.getRange(2,1,log.getLastRow()-1,9).getValues().filter(r=>r[0]||r[1]).map(r=>{const e=JSON.parse(r[1]);if(e?.draft?.id!==r[0])throw Error('訂貨紀錄編號不一致');if(!e.time&&r[8])e.time=r[8] instanceof Date?r[8].toISOString():String(r[8]);return e;});
 }
-function orderDeliveryPlans_(id,events){events=events||orderDeliveryEvents_();return confirmedPrintPlan_(events,id).map(p=>({...p,items:events.find(e=>e.draft.id===id).draft.lines.filter(l=>l.sheet===p.brand+'單方'||l.sheet===p.brand+'複方')}));}
+function orderDeliveryPlans_(id,events){events=events||orderDeliveryEvents_();return confirmedPrintPlan_(events,id).map(p=>({...p,items:events.find(e=>e.draft.id===id).draft.lines.filter(l=>l.sheet===p.brand+'單方'||l.sheet===p.brand+'複方'||l.sheet===p.brand+'OTC')}));}
 // Attach labels only for output so historical draft and mail hashes keep their identity.
 function orderOutputTimes_(plans,events){
  const times=new Map(events.map(e=>[e.draft.id,e.time]));

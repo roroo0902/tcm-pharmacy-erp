@@ -10,7 +10,7 @@ export function reviseOrderPdf(plans,draft){
   let row;
   if(input.manual===true){const name=String(input.name??'').trim();if(!name&&(input.quantity===''||input.quantity===null||input.quantity===undefined))continue;
    if(!name||name.length>120||/[\r\n\u0000-\u001f]/.test(name))throw Error('手動品項請填入 1 至 120 字的藥品名稱');
-   if(!seed.brands.includes(input.brand)||!['單方','複方'].includes(input.category))throw Error(name+'：請選擇廠牌與單方／複方');
+   if(!seed.brands.includes(input.brand)||!['單方','複方','OTC'].includes(input.category))throw Error(name+'：請選擇廠牌與單方／複方／OTC');
    row={brand:input.brand,category:input.category,code:'',name,manual:true};
   }else{const original=originals.get(input.key);if(!original||used.has(input.key))throw Error('原訂單品項無法核對或重複');used.add(input.key);row={...original};}
   const quantity=typeof input.quantity==='number'?input.quantity:(typeof input.quantity==='string'&&input.quantity.trim()!==''?Number(input.quantity):NaN);
@@ -19,7 +19,7 @@ export function reviseOrderPdf(plans,draft){
  }
  if(!rows.length)throw Error('至少保留一項藥品才能產生 PDF');
  return seed.brands.flatMap(brand=>{const items=rows.filter(r=>r.brand===brand);if(!items.length)return [];const columns=[];
-  for(const category of ['單方','複方']){const list=items.filter(r=>r.category===category);for(let i=0;i<list.length;i+=22){const chunk=list.slice(i,i+22);columns.push(['',category+'・藥品名稱',...chunk.map(r=>(r.manual||r.orderManual?'[手動新增] ':'')+r.name)],['',plans[0].date.slice(5).replace('-','/')+'\n訂量',...chunk.map(r=>r.quantity)]);}}
+  for(const category of ['單方','複方','OTC']){const list=items.filter(r=>r.category===category);for(let i=0;i<list.length;i+=22){const chunk=list.slice(i,i+22);columns.push(['',category+'・藥品名稱',...chunk.map(r=>(r.manual||r.orderManual?'[手動新增] ':'')+r.name)],['',plans[0].date.slice(5).replace('-','/')+'\n訂量',...chunk.map(r=>r.quantity)]);}}
   const values=Array.from({length:24},(_,i)=>columns.map(c=>c[i]??''));return [{...plans[0],brand,title:brand+'訂單列印版',count:items.length,values,items,edited:true}];
  });
 }
@@ -35,7 +35,7 @@ export function mergeOrderPdfPlans(current,previous){
   if(!Number.isSafeInteger(row.quantity)||row.quantity>1000000)throw Error(l.name+'：合計數量超過上限');
   lines.set(key,row);
  }
- const groups=new Map();for(const l of lines.values()){const brand=l.sheet.replace(/(單方|複方)$/,'');if(!groups.has(brand))groups.set(brand,[]);groups.get(brand).push(l);}
+ const groups=new Map();for(const l of lines.values()){const brand=l.sheet.replace(/(單方|複方|OTC)$/,'');if(!groups.has(brand))groups.set(brand,[]);groups.get(brand).push(l);}
  const sources=[{id:previous[0].id,date:previous[0].date,actor:previous[0].actor},{id:current[0].id,date:current[0].date,actor:current[0].actor}];
  const base=[...groups].map(([brand,items])=>({...current[0],brand,items,merged:true,sources}));
  const rebuilt=reviseOrderPdf(base,{rows:orderPdfSeed(base).rows});

@@ -75,7 +75,7 @@ export function showLossSlips({records,esc,check,remove}){
  dialog.id='loss-slips';
  dialog.setAttribute('aria-labelledby','slip-heading');
  let selected=0;
- const sheetLabel=sheet=>esc(sheet.replace(/(.+?)(單方|複方|成方|膠囊|藥錠)$/,'$1｜$2'));
+ const sheetLabel=sheet=>esc(sheet.replace(/(.+?)(單方|複方|OTC|成方|膠囊|藥錠)$/,'$1｜$2'));
  function groups(draft,lines){
   return lossSheets(draft).map(sheet=>{
    const items=lines.filter(line=>line.sheet===sheet);

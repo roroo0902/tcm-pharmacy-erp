@@ -18,7 +18,7 @@ if(!process.argv.includes('--html-only')){
 let html=await readFile('index.html','utf8');
 // The Apps Script page loads one IIFE. The import map belongs to the Pages module entry only.
 html=html.replace(/<script type="importmap">[\s\S]*?<\/script>\s*/,'');
-html=html.replace(/<script type="module"[^>]*><\/script>/,()=>'<script src="'+origin+'web/hosted-app.js?v=historyLedger20261209"></script>');
+html=html.replace(/<script type="module"[^>]*><\/script>/,()=>'<script src="'+origin+'web/hosted-app.js?v=otc20261210"></script>');
 const lateStyles=[];
 function takeStyleTail(css,marker){
  const start=css.indexOf(marker);

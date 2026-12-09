@@ -8,7 +8,7 @@ function nameKey(row){
 function addPickedRow(lines,originals,add){
  if(!add.code&&!add.search&&(add.quantity===''||add.quantity==null))return;
  const quantity=Number(add.quantity);
- if(!add.code||!add.name||!['單方','複方'].includes(add.category)||!Number.isInteger(quantity)||quantity<1||quantity>maxBottles){
+ if(!add.code||!add.name||!['單方','複方','OTC'].includes(add.category)||!Number.isInteger(quantity)||quantity<1||quantity>maxBottles){
   throw Error('請選擇藥品並填寫 1 至 1000000 的整數瓶數，或移除未完成的列。');
  }
  const key=add.brand+add.category+'|'+add.code;
@@ -36,7 +36,7 @@ export function prepareOrderOutputDraft(snapshot,source){
   const name=String(row.name||'').trim();
   if(!name&&(row.quantity===''||row.quantity==null))continue;
   const quantity=Number(row.quantity);
-  if(!name||!['單方','複方'].includes(row.category)||!Number.isInteger(quantity)||quantity<1||quantity>maxBottles){
+  if(!name||!['單方','複方','OTC'].includes(row.category)||!Number.isInteger(quantity)||quantity<1||quantity>maxBottles){
    throw Error('自行登錄缺藥品項請填妥類別、藥名與 1 至 1000000 的整數瓶數。');
   }
   if(knownNames.has(nameKey(row))){

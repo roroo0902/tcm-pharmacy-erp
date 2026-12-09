@@ -4,8 +4,8 @@ function erpOrderSources_(ss=SpreadsheetApp.openById(ERP.inventory),readHeaders=
  if(config){
   const v=config.getDataRange().getValues();if(v.length>1000||v[0].slice(0,5).join('|')!=='啟用|廠商|類別|工作表ID|顯示順序')throw Error('廠商設定欄位應為：啟用、廠商、類別、工作表ID、顯示順序');
   candidates=v.slice(1).filter(r=>r[0]===true||['是','啟用'].includes(String(r[0]).trim())).map(r=>{const sh=tabs.find(s=>s.getSheetId()===Number(r[3]));if(!sh)throw Error('廠商設定的工作表ID不存在');return {sh,brand:String(r[1]).trim(),category:String(r[2]).trim(),order:Number(r[4])||0};}).sort((a,b)=>a.order-b.order);
- }else candidates=tabs.flatMap(sh=>{const m=sh.getName().match(/^(.+?)(單方|複方)$/);return m&&!/備份|測試|副本|封存/.test(m[1])?[{sh,brand:m[1],category:m[2]}]:[];});
- const seen=new Set();return candidates.map(({sh,brand,category})=>{const name=sh.getName();if(!brand||!['單方','複方'].includes(category)||!/^.+(?:單方|複方)$/.test(name))throw Error('廠商名稱或分類無效');if(readHeaders)erpSupplierHeaders_(name,sh.getRange(1,1,2,7).getDisplayValues());const key=brand+'|'+category;if(seen.has(key))throw Error('廠商與類別設定重複');seen.add(key);return {name,brand,category,gid:sh.getSheetId()};});
+ }else candidates=tabs.flatMap(sh=>{const m=sh.getName().match(/^(.+?)(單方|複方|OTC)$/);return m&&!/備份|測試|副本|封存/.test(m[1])?[{sh,brand:m[1],category:m[2]}]:[];});
+ const seen=new Set();return candidates.map(({sh,brand,category})=>{const name=sh.getName();if(!brand||!['單方','複方','OTC'].includes(category)||!/^.+(?:單方|複方|OTC)$/.test(name))throw Error('廠商名稱或分類無效');if(readHeaders)erpSupplierHeaders_(name,sh.getRange(1,1,2,7).getDisplayValues());const key=brand+'|'+category;if(seen.has(key))throw Error('廠商與類別設定重複');seen.add(key);return {name,brand,category,gid:sh.getSheetId()};});
 }
 function erpSupplierHeaders_(name,rows){
  if(rows[0]?.[1]!=='編號'||rows[0]?.[3]!=='藥品名稱'||rows[0]?.[4]!=='價格'||rows[1]?.[6]!=='未拆封')throw Error(name+' 欄位格式不符，請依標準庫存表建立');

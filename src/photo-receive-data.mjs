@@ -65,7 +65,7 @@ export function addToBasket(basket, pendingLines, candidates, brand) {
     if (!r.code || r.warning?.includes('編號')) throw Error(r.drug + '：庫存編號待核對');
     if (r.brand !== brand) throw Error('品項不屬於所選廠商');
     const sheet = r.name;
-    if (!sheet || !['單方','複方'].includes(r.category)) throw Error('品項分類不明');
+    if (!sheet || !['單方','複方','OTC'].includes(r.category)) throw Error('品項分類不明');
     const key = sheet + '|' + r.code;
     const prior = next.find(x => x.key === key);
     if (prior) {

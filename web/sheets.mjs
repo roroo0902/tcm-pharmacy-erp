@@ -44,7 +44,7 @@ export function mountSheets({esc,fmt}){
   </details>
  </section>`;
  const $=s=>content.querySelector(s),time=t=>new Date(t).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
- const quick=['單方','複方'];
+ const quick=['單方','複方','OTC'];
  function drawFilters(brands,categories){
   const group=$('#cloud-categories');
   const brandBar=$('#cloud-brands');

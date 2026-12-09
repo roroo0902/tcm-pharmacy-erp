@@ -8,7 +8,7 @@ export function parseSupplierCatalog(data){
  const ids=new Set(),groups=new Set();
  const rows=data.sources.flatMap(source=>{
   const group=source.brand+'|'+source.category;
-  if(!source.name||!source.brand||!['單方','複方'].includes(source.category)||!Number.isInteger(source.gid)||ids.has(source.gid)||groups.has(group))throw Error('廠商來源設定不完整或重複');
+  if(!source.name||!source.brand||!['單方','複方','OTC'].includes(source.category)||!Number.isInteger(source.gid)||ids.has(source.gid)||groups.has(group))throw Error('廠商來源設定不完整或重複');
   ids.add(source.gid);groups.add(group);
   const grid=data.sheets?.[source.name];if(!Array.isArray(grid))throw Error('來源缺少 '+source.name);
   const values=grid.map(row=>row.map(value=>String(value??'')));

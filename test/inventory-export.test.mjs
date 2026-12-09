@@ -19,3 +19,21 @@ test('filled bottles detail and export include recorded zero and exclude missing
  assert.equal(file.count,2);
  assert.match(file.filename,/已填瓶數合計/);
 });
+
+test('multiple inventory brands and categories intersect across groups in the list and workbook',()=>{
+ const sample=[
+  ['科達','單方'],['勝昌','OTC'],['勝昌','複方'],['天明','單方'],['科達','OTC'],
+ ].map(([brand,category],i)=>({...rows[i],drug:'範例'+i,code:'A'+i,brand,category}));
+ const filters={brands:['科達','勝昌'],categories:['單方','OTC']};
+ assert.deepEqual(selectInventory(sample,filters).map(row=>row.code),['A0','A1','A4']);
+ const file=exportInventory(sample,filters);
+ assert.equal(file.count,3);
+ const content=new TextDecoder().decode(file.bytes);
+ assert.ok(content.includes('科達、勝昌')&&content.includes('單方、OTC'));
+ assert.ok(!content.includes('範例2')&&!content.includes('範例3'));
+ assert.match(file.filename,/2家廠商_2種類別/);
+ assert.deepEqual(selectInventory(sample,{...filters,q:'範例4',status:'all'}).map(row=>row.code),['A4']);
+ assert.equal(selectInventory(sample,{brands:[],categories:[]}).length,5);
+ assert.equal(selectInventory(sample,{brands:[],categories:['單方']}).length,2);
+ assert.equal(selectInventory(sample,{brands:['科達'],categories:[]}).length,2);
+});

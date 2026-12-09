@@ -97,10 +97,9 @@ export function mountOrderGrid({esc,fmt,ask}){
  #order-grid-form #order-grid tbody tr:nth-child(even) {background:#fbf4df}
  #content #order-grid th:first-child {padding-inline:22px 16px;text-align:left}
  #content #order-grid tbody td:first-child:not([colspan]) {min-width:180px;padding-inline:16px}
- #content #order-grid :is(th,td):nth-child(2) {text-align:left}
- #content #order-grid :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(6),:nth-child(7)) {text-align:right}
- #order-grid .order-price-control {justify-content:flex-end}
- #order-grid .order-price {text-align:right}
+ /* Include the bottle unit when centering the quantity control. */
+ #content #order-grid .quantity-stepper {width:max-content!important}
+ #content #order-grid .quantity-stepper .quantity-unit {position:static;grid-area:1 / 4}
 }
 </style>
 <section class="panel order-planning-head">

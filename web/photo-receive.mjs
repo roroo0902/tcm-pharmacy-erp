@@ -236,22 +236,26 @@ export function mountPhotoReceive({esc,fmt,ask}){
  function drawBrandButtons(brands){
   $('#ai-source').innerHTML=brands.map(brand=>'<button type="button" class="ai-brand-sign" data-ai-brand="'+esc(brand)+'" aria-pressed="'+(brand===selected)+'" title="'+esc(brand)+'"><span>'+esc(brand)+'</span></button>').join('');
  }
- async function load({fresh=false}={}){
+ async function load({fresh=false,showDialog=fresh}={}){
   if(!alive)return;
   const seq=++run;catalogReady=false;rows=[];
   recognized.forEach(line=>{line.reviewed=false;});
   for(const draft of brandDrafts.values())draft.recognized.forEach(line=>{line.reviewed=false;});
   updatePhotoControls();drawResult();
-  showCatalogState();
+  if(showDialog)showCatalogState();
+  else{
+   if(catalogDialog.open)catalogDialog.close();
+   status("正在讀取廠商與藥品名冊…");
+  }
   try{
    const catalog=await loadReceiptCatalog({fresh});
    if(seq!==run||!alive)return;
    const brands=[...new Set(catalog.sources.map(source=>source.brand))];
    if(selected&&!brands.includes(selected))switchBrand('');
    drawBrandButtons(brands);
-   sources=catalog.sources;rows=catalog.rows;catalogReady=true;drawResult();drawBasket();catalogDialog.close();
+   sources=catalog.sources;rows=catalog.rows;catalogReady=true;drawResult();drawBasket();if(catalogDialog.open)catalogDialog.close();
    showSupplierStatus();
-  }catch(error){if(seq===run&&alive){rows=[];catalogReady=false;drawResult();status(error.message);showCatalogState(error.message);}}
+  }catch(error){if(seq===run&&alive){rows=[];catalogReady=false;drawResult();status(error.message);if(showDialog)showCatalogState(error.message);}}
  }
 
  const matchLine=(line)=>matchRecognized(line,currentRows());

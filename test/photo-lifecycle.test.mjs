@@ -5,11 +5,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {protectDraft,allowLeave} from '../web/page-safety.mjs';
 const source=fs.readFileSync(new URL('../web/photo-receive.mjs',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replace('export function mountPhotoReceive','function mountPhotoReceive');
-async function fixture({chooseSupplier=false}={}){
+async function fixture({chooseSupplier=false,catalogError=null}={}){
  let detached=false,resolveAuth,rejectAuth,calls=0;
  const elements=new Map();
  const root={insertAdjacentHTML(){},querySelector(s){if(detached)return null;if(!elements.has(s))elements.set(s,{innerHTML:'',value:'',files:[],insertAdjacentHTML(placement,markup){this.innerHTML+=markup},showModal(){this.open=true},close(){this.open=false},disabled:false,querySelector:()=>null});return elements.get(s)},querySelectorAll(){return []}};
- const context={photoWorkbench,URL:{createObjectURL:()=>'blob:qa',revokeObjectURL(){}},document:{querySelector:()=>root},window:{addEventListener(){},removeEventListener(){}},localStorage:{getItem:()=>null},loadReceiptCatalog:async()=>({sources:[{brand:'QA'},{brand:'QB'},{brand:'QA'}],rows:[{brand:'QA',id:'1'}]}),quantitySteppers(){},directEnabled:()=>true,authorize:()=>new Promise((resolve,reject)=>{resolveAuth=resolve;rejectAuth=reject}),runDirect(){calls++;throw Error('unexpected external call')},protectDraft,Date,console};
+ const context={photoWorkbench,URL:{createObjectURL:()=>'blob:qa',revokeObjectURL(){}},document:{querySelector:()=>root},window:{addEventListener(){},removeEventListener(){}},localStorage:{getItem:()=>null},loadReceiptCatalog:async()=>{if(catalogError)throw Error(catalogError);return {sources:[{brand:'QA'},{brand:'QB'},{brand:'QA'}],rows:[{brand:'QA',id:'1'}]}},quantitySteppers(){},directEnabled:()=>true,authorize:()=>new Promise((resolve,reject)=>{resolveAuth=resolve;rejectAuth=reject}),runDirect(){calls++;throw Error('unexpected external call')},protectDraft,Date,console};
  vm.createContext(context);vm.runInContext(source+'\nthis.mount=mountPhotoReceive;',context);
  const cleanup=context.mount({esc:String,fmt:String,ask(){}});await new Promise(r=>setImmediate(r));
  root.querySelector('#ai-image');root.querySelector('#ai-note');
@@ -95,5 +95,19 @@ test('switching brands retains a pasted photo only under its original supplier',
  select('QA');
  assert.equal(f.elements.get('#ai-original').hidden,false);
  assert.equal(f.elements.get('#ai-image-hint').textContent,'已貼上圖片，可開始辨識。');
+ assert.equal(f.calls(),0);
+});
+
+test('automatic catalog failure stays visible without blocking navigation; explicit retry retains feedback',async()=>{
+ const f=await fixture({catalogError:'請先登入再讀取名冊'});
+ const modal=f.elements.get('#ai-catalog-dialog');
+ assert.notEqual(modal.open,true);
+ assert.equal(f.elements.get('#ai-status').textContent,'請先登入再讀取名冊');
+ assert.equal(f.elements.get('#ai-camera').disabled,true);
+ const pending=f.elements.get('#ai-reload').onclick();
+ f.resolveAuth();
+ await pending;
+ assert.equal(modal.open,true);
+ assert.equal(f.elements.get('#ai-catalog-title').textContent,'名冊讀取失敗');
  assert.equal(f.calls(),0);
 });

@@ -82,3 +82,16 @@ test('malformed supplier categories and moved vendor columns still fail closed',
  };
  assert.throws(()=>ctx.erpSupplierInventoryCatalog_(true),/廠商品號欄位已變更/);
 });
+
+test('supplier headers and grid must agree on the tab title for each ID',()=>{
+ const {ctx,api}=fixture(),read=api.batchGetByDataFilter;
+ api.batchGetByDataFilter=(...args)=>{
+  const result=read(...args);
+  for(const range of result.valueRanges){
+   const g=range.dataFilters[0].gridRange;
+   if(g.sheetId===0&&g.endRowIndex===1)range.valueRange.range="'改名前複方'!A1:BL1";
+  }
+  return result;
+ };
+ assert.throws(()=>ctx.erpSupplierInventoryCatalog_(true),/工作表名稱|來源未完整/);
+});

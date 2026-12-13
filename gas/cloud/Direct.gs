@@ -24,7 +24,7 @@ function erpDirect(operation,input,token){
  if(operation==='completeLossDay')return periodComplete_(input);
  if(operation==='readShortage')return input?.view==='summary'?shortageSummary_():shortageRead_();
  if(operation==='saveShortage')return shortageSave_(input);
- if(operation==='readOrderCatalog'&&input?.supplierGrid===true)return erpSupplierInventoryCatalog_(true);
+ if(operation==='readOrderCatalog'&&input?.supplierGrid===true)return erpReceiptGrid_(false,true).catalog;
  if(operation==='readOrderCatalog'&&input?.receipt===true)return erpReceiptGrid_(false).catalog;
  if(operation==='readOrderCatalog')return input?.orderGrid===true?erpSupplierInventoryCatalog_():erpOrderCatalog_();
  if(operation==='readLossCatalog'||operation==='readDailyLossGrid')return erpDailyLossGrid_(input);
@@ -61,33 +61,43 @@ function erpStaffRows_(rows){
  return {names};
 }
 
-// Only tab IDs are retained. Every refresh still reads both the typed registry and
-// formatted cells live. Do not accept caller-supplied ranges, IDs or URLs.
-function erpReceiptGrid_(withStaff){
- const cacheKey='receipt-grid-ids-v1-'+ERP.inventory;
- let cache,ids;
+// Cache only numeric sheet IDs and, for the full catalog, vendor column positions.
+// Hints select ranges, never the enabled suppliers or displayed values.
+function erpReceiptGrid_(withStaff,withVendors=false){
+ const cacheKey=(withVendors?'vendor-grid-layout-v1-':'receipt-grid-ids-v1-')+ERP.inventory;
+ let cache;
  try{
   cache=CacheService.getUserCache();
-  ids=JSON.parse(cache.get(cacheKey)||'null');
-  if(Array.isArray(ids)&&ids.length>0&&ids.length<=1000&&
-     ids.every(id=>Number.isSafeInteger(id)&&id>=0)&&new Set(ids).size===ids.length){
-   const result=erpParallelReceipt_(ids,withStaff);
+  const hints=JSON.parse(cache.get(cacheKey)||'null');
+  if(Array.isArray(hints)&&hints.length>0&&hints.length<=1000){
+   const result=erpParallelReceipt_(hints,withStaff,withVendors);
    if(result)return result;
   }
  }catch(error){
-  // Unsupported transport, missing tabs or partial data: use the validated native read.
+  // A moved column, a partial response or unavailable transport requires a live retry.
  }
- const result=withStaff?erpGridWithStaff_():{catalog:erpSupplierInventoryCatalog_()};
+ const result=erpCatalogBatch_(withStaff,withVendors);
  if(cache)try{
-  cache.put(cacheKey,JSON.stringify(result.catalog.sources.map(s=>s.gid)),1800);
+  const hints=withVendors?result.layout:result.catalog.sources.map(s=>s.gid);
+  if(hints?.length)cache.put(cacheKey,JSON.stringify(hints),1800);
  }catch(error){ /* Cache availability must never affect receipt entry. */ }
  return result;
 }
 
-function erpParallelReceipt_(ids,withStaff){
- const ranges=ids.flatMap(gid=>erpCatalogColumns_(false).map(([startColumnIndex,endColumnIndex])=>({
-  sheetId:gid,startColumnIndex,endColumnIndex
- })));
+function erpParallelReceipt_(hints,withStaff,withVendors){
+ if(withVendors&&!hints.every(h=>Array.isArray(h)&&h.length===3&&
+    h.slice(1).every(i=>Number.isInteger(i)&&i>=-1&&i<18278)))return;
+ const ids=withVendors?hints.map(h=>h[0]):hints;
+ if(!ids.every(id=>Number.isSafeInteger(id)&&id>=0)||new Set(ids).size!==ids.length)return;
+ const ranges=ids.flatMap((sheetId,i)=>{
+  const columns=erpCatalogColumns_(withVendors);
+  if(withVendors){
+   for(const pos of hints[i].slice(1))if(pos>=0)columns.push([pos,pos+1]);
+  }
+  return columns.map(([startColumnIndex,endColumnIndex])=>({sheetId,startColumnIndex,endColumnIndex}));
+ });
+ // Include every header, even on tabs that had no vendor columns last time.
+ if(withVendors)for(const sheetId of ids)ranges.push({sheetId,startRowIndex:0,endRowIndex:1});
  const dataFilters=ranges.map(gridRange=>({gridRange}));
  if(withStaff)dataFilters.unshift({a1Range:"'員工名冊'!B:B"});
  const base='https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(ERP.inventory)+'/values';
@@ -102,26 +112,34 @@ function erpParallelReceipt_(ids,withStaff){
  const requested=new Set(ids);
  if(config.sources.length!==ids.length||config.sources.some(s=>!requested.has(s.gid)))return;
  const {valueRanges}=JSON.parse(grid.getContentText());
- // Rebuild in the current registry order. The same echoed-ID, tab name and
- // header checks apply to parallel and native reads.
- if(withStaff)return erpGridWithStaff_(config,valueRanges);
- return {catalog:erpSupplierInventoryCatalog_(false,live=>erpInventoryResultsById_(live,valueRanges),config)};
+ if(valueRanges?.length!==dataFilters.length)return;
+ return erpCatalogBatch_(withStaff,withVendors,config,valueRanges);
 }
 
-// Orders and manual receipts use the same lean grid. Keep their one-shot keys distinct.
 function erpGridInitialReads_(input){
  if(ERP.inventory!==LOSS3.inventory)return;
- const {catalog,staff}=input.receipt?erpReceiptGrid_(true):erpGridWithStaff_();
+ const {catalog,staff}=input.orderGrid?erpCatalogBatch_(true,false):erpReceiptGrid_(true,input.supplierGrid===true);
  const reads=[{operation:'readOrderCatalog',input,value:catalog}];
  if(staff)reads.push({operation:'readStaff',input:null,value:staff});
  return reads;
 }
 
-function erpGridWithStaff_(config,preloaded){
- let staff;
- const catalog=erpSupplierInventoryCatalog_(false,ranges=>{
+// Rebuild the expected grid ranges from live headers and registry order. A changed
+// vendor position cannot match the old filters, so the caller retries without hints.
+function erpCatalogBatch_(withStaff,withVendors,config,preloaded){
+ let staff,layout;
+ const isHeader=r=>r.dataFilters?.[0]?.gridRange?.endRowIndex===1;
+ const catalog=erpSupplierInventoryCatalog_(withVendors,ranges=>{
+  if(withVendors&&ranges[0]?.endRowIndex===1){
+   const headers=preloaded?erpInventoryResultsById_(ranges,preloaded.filter(isHeader)):erpInventoryRangesById_(ranges);
+   const names=erpVendorHeaders_();
+   layout=headers.map((h,i)=>[ranges[i].sheetId,...names.map(name=>(h.values[0]||[]).indexOf(name))]);
+   return headers;
+  }
+  const grid=withVendors?preloaded?.filter(r=>!isHeader(r)):preloaded;
+  if(!withStaff)return grid?erpInventoryResultsById_(ranges,grid):erpInventoryRangesById_(ranges);
   const a1Range="'員工名冊'!B:B";
-  const valueRanges=preloaded||Sheets.Spreadsheets.Values.batchGetByDataFilter({
+  const valueRanges=grid||Sheets.Spreadsheets.Values.batchGetByDataFilter({
    dataFilters:[{a1Range},...ranges.map(gridRange=>({gridRange}))],
    valueRenderOption:'FORMATTED_VALUE',majorDimension:'ROWS'
   },ERP.inventory).valueRanges||[];
@@ -130,7 +148,7 @@ function erpGridWithStaff_(config,preloaded){
   staff=erpStaffRows_(roster.valueRange.values||[]);
   return erpInventoryResultsById_(ranges,valueRanges.filter(r=>r!==roster));
  },config);
- return {catalog,staff};
+ return {catalog,staff,layout};
 }
 
 function erpDirectCanonical_(value){

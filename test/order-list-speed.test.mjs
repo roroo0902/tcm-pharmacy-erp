@@ -2,12 +2,18 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {parseSupplierCatalog} from '../web/supplier-catalog.mjs';
 
 function fixture(page='orders') {
  const calls=[];
  const registry=[['啟用','廠商','類別','工作表ID','顯示順序'],
    [true,'甲','單方',0,10],['是','乙','複方',8,4],['TRUE','丙','OTC',9,30]];
  const staff=[['員工姓名'],['  A '],['B'],[],['A']];
+ const vendors={
+  0:{manual:62,initial:41,code:'V-019',original:'OLD-019'},
+  8:{manual:-1,initial:-1,code:'V-020',original:'OLD-020'},
+  9:{manual:-1,initial:25,code:'',original:'OTC-03'}
+ };
  const columns={
   1:[['編號'],[],[],['019']],
   3:[['藥品名稱','價格'],['','','','未拆封'],[],['藥名','12.50','12/10','0']],
@@ -21,9 +27,16 @@ function fixture(page='orders') {
     assert.equal(filter.a1Range,"'員工名冊'!B:B");
     return {dataFilters:[filter],valueRange:{range:"'員工名冊'!B1:B1000",values:staff}};
    }
-   const {sheetId,startColumnIndex}=filter.gridRange;
+   const {sheetId,startColumnIndex,endColumnIndex,endRowIndex}=filter.gridRange;
    const range=({0:"'甲''新單方'",8:'乙複方',9:'丙OTC'})[sheetId]+'!B1:L42';
-   return {dataFilters:[filter],valueRange:{range,values:columns[startColumnIndex]}};
+   const vendor=vendors[sheetId],headers=[];
+   if(vendor.manual>=0)headers[vendor.manual]='廠商品號（補登）';
+   if(vendor.initial>=0)headers[vendor.initial]='建檔廠商品號';
+   let values=columns[startColumnIndex]||[];
+   if(endRowIndex===1)values=[headers];
+   else if(endColumnIndex===13)values=[[],['缺藥','缺藥率','到貨'],[],['是','12%','12/15']];
+   else if(headers[startColumnIndex])values=[[headers[startColumnIndex]],[],[],[startColumnIndex===vendor.manual?vendor.code:vendor.original]];
+   return {dataFilters:[filter],valueRange:{range,values}};
   }).reverse()};
  }
  const api={
@@ -49,11 +62,11 @@ function fixture(page='orders') {
  for(const file of ['cloud/order-catalog.gs','cloud/Overview.gs','cloud/Direct.gs','loss/WebApp.gs'])
   vm.runInContext(readFileSync('gas/'+file,'utf8'),ctx);
  const read=()=>structuredClone(ctx.erpPageStartup_(page).reads);
- return {calls,ctx,read,registry,staff,columns,api,formattedRanges};
+ return {calls,ctx,read,registry,staff,columns,api,formattedRanges,vendors};
 }
 
-function parallelReceipt() {
- const f=fixture('receive'),cache=new Map(),writes=[],batches=[];
+function parallelReceipt(page='receive') {
+ const f=fixture(page),cache=new Map(),writes=[],batches=[];
  const store={
   get:key=>cache.get(key)??null,
   put(key,value){writes.push(value);cache.set(key,value);}
@@ -66,22 +79,34 @@ function parallelReceipt() {
   return requests.map(request=>(request.method||'get').toLowerCase()==='get'?
    http({values:f.registry}):http(f.formattedRanges(JSON.parse(request.payload),'inventory')));
  }};
- return {...f,writes,batches,http};
+ return {...f,writes,batches,http,cache};
 }
 
-function checkBatch(requests,ids,withStaff) {
+function checkBatch(requests,ids,withStaff,vendors=null) {
  const base='https://sheets.googleapis.com/v4/spreadsheets/inventory/values';
- assert.equal(requests.length,2);
+ assert.ok(requests.length===2||(vendors&&requests.length===3));
  const get=requests.find(r=>(r.method||'get').toLowerCase()==='get');
- const post=requests.find(r=>r.method?.toLowerCase()==='post');
+ const posts=requests.filter(r=>r.method?.toLowerCase()==='post');
+ assert.equal(posts.length,requests.length-1);
  assert.equal(decodeURIComponent(get.url),base+"/'廠商設定'!A:E?valueRenderOption=UNFORMATTED_VALUE");
- assert.equal(post.url,base+':batchGetByDataFilter');
  for(const request of requests)assert.equal(request.headers.Authorization,'Bearer fixture-token');
- const {dataFilters,valueRenderOption}=JSON.parse(post.payload);
- assert.equal(valueRenderOption,'FORMATTED_VALUE');
+ const dataFilters=posts.flatMap(post=>{
+  assert.equal(post.url,base+':batchGetByDataFilter');
+  const body=JSON.parse(post.payload);
+  assert.equal(body.valueRenderOption,'FORMATTED_VALUE');
+  return body.dataFilters;
+ });
  assert.deepEqual(dataFilters.filter(f=>f.a1Range),withStaff?[{a1Range:"'員工名冊'!B:B"}]:[]);
- const columns=dataFilters.filter(f=>f.gridRange).map(({gridRange:g})=>[g.sheetId,g.startColumnIndex,g.endColumnIndex]);
- assert.deepEqual(columns.sort(),ids.flatMap(id=>[[id,1,2],[id,3,7],[id,10,12]]).sort());
+ const grids=dataFilters.filter(f=>f.gridRange).map(f=>f.gridRange);
+ const headers=grids.filter(g=>g.endRowIndex===1);
+ assert.deepEqual(headers.map(g=>g.sheetId).sort(),vendors?[...ids].sort():[]);
+ for(const g of headers)assert.ok(!g.startRowIndex&&!g.startColumnIndex&&g.endColumnIndex==null);
+ const columns=grids.filter(g=>g.endRowIndex!==1).map(g=>[g.sheetId,g.startColumnIndex,g.endColumnIndex]);
+ const expected=ids.flatMap(id=>{
+  const codes=vendors?[vendors[id].manual,vendors[id].initial].filter(n=>n>=0):[];
+  return [[id,1,2],[id,3,7],[id,10,vendors?13:12],...codes.map(n=>[id,n,n+1])];
+ });
+ assert.deepEqual(columns.sort(),expected.sort());
 }
 
 test('receipt parallel read caches only numeric tab IDs and fetches fresh registry, grids and roster together',()=>{
@@ -213,7 +238,139 @@ test('receipt honors access checks, bad roster fallback and first-load separatio
  assert.deepEqual(read().map(r=>r.input),[{receipt:true}]);
  const photo=fixture('photoReceive');
  assert.deepEqual(photo.read()[0].input,{supplierGrid:true});
- assert.ok(photo.calls.includes("'員工名冊'!B:B"));
+ assert.deepEqual(photo.calls,['auth',"'廠商設定'!A:E",2,9]);
+});
+
+test('photo startup combines the roster with the full live grid and caches only ID and vendor column positions',()=>{
+ const {read,calls,cache,batches,vendors,writes}=parallelReceipt('photoReceive');
+ const cold=read();
+ assert.deepEqual(calls,['auth',"'廠商設定'!A:E",2,9]);
+ assert.deepEqual(cold.map(r=>[r.operation,r.input]),[['readOrderCatalog',{supplierGrid:true}],['readStaff',null]]);
+ assert.deepEqual(cold[1].value.names,['A','B']);
+ assert.equal(batches.length,0);
+ assert.equal(cache.size,1);
+ assert.deepEqual(JSON.parse([...cache.values()][0]).sort(),[[0,62,41],[8,-1,-1]]);
+ const {rows}=parseSupplierCatalog(cold[0].value);
+ assert.deepEqual(rows.map(r=>[r.code,r.row,r.vendorCode,r.stockout,r.shortage,r.arrival]),
+  [['019',4,'','是','12%','12/15'],['019',4,'V-019','是','12%','12/15']]);
+ assert.equal(rows[0].vendorCell,'');
+ assert.match(rows[1].vendorCell,/#gid=0&range=BK4$/);
+ calls.length=0;
+ assert.deepEqual(read(),cold);
+ assert.deepEqual(calls,['auth']);
+ assert.equal(batches.length,1);
+ checkBatch(batches[0],[0,8],true,vendors);
+ for(const value of writes)assert.deepEqual(JSON.parse(value).sort(),[[0,62,41],[8,-1,-1]]);
+});
+
+test('photo reload rereads live supplier order, prices, both vendor IDs and stock without reading staff',()=>{
+ const {read,ctx,calls,batches,vendors,staff,registry,columns}=parallelReceipt('photoReceive');
+ read();
+ calls.length=0;
+ registry[1][1]='新甲';
+ registry[1][4]=1;
+ columns[3][3]=['新藥','25.50','12/14','3'];
+ vendors[0].code='';
+ vendors[0].original='NEW-019';
+ staff[2][0]='D';
+ const manual=structuredClone(ctx.erpDirect('readOrderCatalog',{supplierGrid:true}));
+ assert.deepEqual(calls,[]);
+ assert.equal(batches.length,1);
+ checkBatch(batches[0],[0,8],false,vendors);
+ assert.deepEqual(manual.sources.map(r=>[r.gid,r.brand]),[[0,'新甲'],[8,'乙']]);
+ assert.deepEqual(manual.sheets["甲'新單方"][3],
+  ['','019','','新藥','25.50','12/14','3','','','','是','12%','12/15','','NEW-019']);
+ const row=parseSupplierCatalog(manual).rows[0];
+ assert.equal(row.vendorCode,'NEW-019');
+ assert.match(row.vendorCell,/#gid=0&range=BK4$/);
+ const [catalog,people]=read();
+ assert.deepEqual(catalog.value,manual);
+ assert.deepEqual(people.value.names,['A','D']);
+ assert.deepEqual(calls,['auth']);
+ checkBatch(batches[1],[0,8],true,vendors);
+});
+
+test('photo supplier headers are always checked for moved, newly added and removed code columns',()=>{
+ const {read,calls,batches,vendors,writes}=parallelReceipt('photoReceive');
+ read();
+ for(const [id,manual,initial,code,cell] of [
+  [0,55,41,'V-019','BD4'],
+  [8,30,-1,'V-020','AE4'],
+  [0,-1,41,'OLD-019',''],
+  [0,-1,-1,'','']
+ ]){
+  Object.assign(vendors[id],{manual,initial});
+  calls.length=0;
+  const live=read();
+  assert.ok(calls.includes(2),'a changed layout must trigger a native header read');
+  const row=parseSupplierCatalog(live[0].value).rows.find(r=>r.gid===id);
+  assert.equal(row.vendorCode,code);
+  assert.equal(row.vendorCell.split('&range=').at(-1),cell);
+  assert.deepEqual(JSON.parse(writes.at(-1)).find(entry=>entry[0]===id),[id,manual,initial]);
+  calls.length=0;
+  const count=batches.length;
+  assert.deepEqual(read(),live);
+  assert.deepEqual(calls,['auth']);
+  assert.equal(batches.length,count+1);
+  checkBatch(batches.at(-1),[0,8],true,vendors);
+ }
+});
+
+test('photo hints cannot be used by manual receipts or orders and survive a manual receipt read',()=>{
+ const {read,ctx,batches,cache,calls,vendors}=parallelReceipt('photoReceive');
+ const photo=read();
+ const receipt=()=>structuredClone(ctx.erpPageStartup_('receive').reads);
+ const lean=receipt();
+ assert.deepEqual(lean,fixture('receive').read());
+ assert.equal(cache.size,2);
+ assert.equal(batches.length,0);
+ assert.deepEqual(receipt(),lean);
+ checkBatch(batches[0],[0,8],true);
+ assert.deepEqual(read(),photo);
+ checkBatch(batches[1],[0,8],true,vendors);
+ calls.length=0;
+ assert.deepEqual(structuredClone(ctx.erpPageStartup_('orders').reads),fixture('orders').read());
+ assert.deepEqual(calls,['auth',"'廠商設定'!A:E",7]);
+ assert.equal(batches.length,2);
+});
+
+test('photo refresh drops disabled suppliers and discovers a newly enabled tab even with the same tab count',()=>{
+ const {read,calls,registry,writes,batches,vendors}=parallelReceipt('photoReceive');
+ read();
+ registry[1][0]=false;
+ registry[3][0]=true;
+ const live=read();
+ const rows=parseSupplierCatalog(live[0].value).rows;
+ assert.deepEqual(rows.map(r=>[r.gid,r.vendorCode,r.vendorCell]),[[8,'',''],[9,'OTC-03','']]);
+ assert.deepEqual(JSON.parse(writes.at(-1)).sort(),[[8,-1,-1],[9,-1,25]]);
+ calls.length=0;
+ assert.deepEqual(read(),live);
+ assert.deepEqual(calls,['auth']);
+ checkBatch(batches.at(-1),[8,9],true,vendors);
+});
+
+test('photo startup rejects unauthorized requests and rereads missing headers before rendering',()=>{
+ const {read,ctx,batches,calls,http,vendors}=parallelReceipt('photoReceive');
+ read();
+ calls.length=0;
+ const auth=ctx.orderDeliveryAuth_;
+ ctx.orderDeliveryAuth_=()=>{throw Error('denied');};
+ assert.throws(read,/denied/);
+ assert.equal(batches.length,0);
+ assert.deepEqual(calls,[]);
+ ctx.orderDeliveryAuth_=auth;
+ const send=ctx.UrlFetchApp.fetchAll;
+ ctx.UrlFetchApp.fetchAll=requests=>send(requests).map(result=>{
+  const body=JSON.parse(result.getContentText());
+  if(body.valueRanges)body.valueRanges=body.valueRanges.filter(r=>r.dataFilters[0].gridRange?.endRowIndex!==1);
+  return http(body);
+ });
+ vendors[0].code='V-new';
+ const [catalog,people]=read();
+ assert.equal(batches.length,1);
+ assert.ok(calls.includes(2));
+ assert.equal(parseSupplierCatalog(catalog.value).rows[1].vendorCode,'V-new');
+ assert.deepEqual(people.value.names,['A','B']);
 });
 
 test('orders startup batches staff with formatted grids without changing any data or starting a period read',()=>{

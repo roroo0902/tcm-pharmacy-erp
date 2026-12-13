@@ -90,7 +90,7 @@ function erpPageStartup_(page) {
     }
   } else if (page !== 'backup') {
     const input = page === 'orders' ? {orderGrid:true} : page === 'receive' ? {receipt:true} : {supplierGrid:true};
-    if ((page === 'orders' || page === 'receive') && typeof erpGridInitialReads_ === 'function') {
+    if (['orders','receive','photoReceive'].includes(page) && typeof erpGridInitialReads_ === 'function') {
       try {
         const initial = erpGridInitialReads_(input);
         if (initial) reads.push(...initial);

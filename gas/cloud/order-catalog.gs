@@ -27,6 +27,9 @@ function erpSupplierHeaders_(name,rows){
 function erpCatalogColumns_(includeVendorCodes){
  return [[1,2],[3,7],[10,includeVendorCodes?13:12]];
 }
+function erpVendorHeaders_(){
+ return ['廠商品號（補登）','建檔廠商品號'];
+}
 function erpSupplierInventoryCatalog_(includeVendorCodes=false,readById=null,liveRegistry=null){
  // Standalone deployments without the overview module still discover suppliers by tab name.
  const config=liveRegistry||(typeof erpInventoryRegistry_==='function'?erpInventoryRegistry_(true):null);
@@ -34,10 +37,10 @@ function erpSupplierInventoryCatalog_(includeVendorCodes=false,readById=null,liv
  const sheets={},vendorEditColumns={};
  if(!sources.length)return {sources,sheets};
  const title=name=>"'"+name.replace(/'/g,"''")+"'!";
- const vendorHeaders=['廠商品號（補登）','建檔廠商品號'];
+ const vendorHeaders=erpVendorHeaders_();
  let headers=[];
  if(includeVendorCodes){
-  headers=config?erpInventoryRangesById_(sources.map(({gid})=>({sheetId:gid,startRowIndex:0,endRowIndex:1})))
+  headers=config?(readById||erpInventoryRangesById_)(sources.map(({gid})=>({sheetId:gid,startRowIndex:0,endRowIndex:1})))
    :erpBatchInventoryRanges_(sources.map(({name})=>title(name)+'1:1'));
  }
  const ranges=[];
@@ -56,12 +59,13 @@ function erpSupplierInventoryCatalog_(includeVendorCodes=false,readById=null,liv
    ranges.push(config?{sheetId:source.gid,startColumnIndex:first,endColumnIndex:last}
     :title(source.name)+erpCatalogColumn_(first+1)+':'+erpCatalogColumn_(last));
   }
-  return {source,start,vendorColumns};
+  return {source,start,vendorColumns,headerName:headers[i]?.name};
  });
  const values=config?(readById||erpInventoryRangesById_)(ranges):erpBatchInventoryRanges_(ranges);
- for(const {source,start,vendorColumns} of plans){
+ for(const {source,start,vendorColumns,headerName} of plans){
   if(config)source.name=values[start].name;
   const name=source.name;
+  if(headerName&&headerName!==name)throw Error('工作表名稱已變更，請重新讀取');
   if(!/^.+(?:單方|複方|OTC)$/.test(name))throw Error('廠商名稱或分類無效');
   const [codes,details,shortages]=values.slice(start,start+3).map(range=>range.values||[]);
   const vendors=vendorColumns.map(({header,position},i)=>{

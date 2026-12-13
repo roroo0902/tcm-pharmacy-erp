@@ -57,11 +57,11 @@ function erpRegistryRows_(config, supplier) {
 }
 
 // Google can return ID filters in any order. Restore request order and check each tab title.
-function erpInventoryRangesById_(ranges, valueRenderOption='FORMATTED_VALUE') {
+function erpInventoryRangesById_(ranges, valueRenderOption='FORMATTED_VALUE', dateTimeRenderOption='FORMATTED_STRING') {
   const dataFilters = ranges.map(gridRange => ({gridRange}));
   const {valueRanges = []} = Sheets.Spreadsheets.Values.batchGetByDataFilter({
     dataFilters, valueRenderOption, majorDimension:'ROWS',
-    ...(valueRenderOption==='UNFORMATTED_VALUE'?{dateTimeRenderOption:'FORMATTED_STRING'}:{})
+    ...(valueRenderOption==='UNFORMATTED_VALUE'?{dateTimeRenderOption}:{})
   }, ERP.inventory);
   const incomplete = '庫存品項來源未完整讀取';
   if (valueRanges.length !== ranges.length) throw Error(incomplete);

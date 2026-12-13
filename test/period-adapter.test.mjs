@@ -293,6 +293,166 @@ test('generated period backend exactly matches the pure core and adapter sources
  test('migration is idempotent, excludes weekly totals, retains formula errors and never changes source',()=>{
  const h=harness(false);h.state('每日耗損明細').name='old fixture';h.state(source.name).formulas[2]=[];h.state(source.name).formulas[2][16]='=2';const before=copy(h.state(source.name));const result=h.ctx.lossLedgerMigrate();assert.equal(result.sourceUnchanged,true);assert.deepEqual(h.state(source.name),before);assert.equal(h.ctx.lossLedgerMigrate().alreadyMigrated,true);assert.equal(h.batches.length,1);assert.equal(h.read().rows[0].total,null);assert.ok(h.state('耗損明細移轉核對').values.some(r=>String(r[3]).includes('公式')));
  });
+// Keep the native range adapter available as a reference and for typed fallback.
+function periodBatchHarness(){
+ const h=harness(false),{ctx}=h;
+ const second={name:"新'複方",brand:"新'",category:'複方',gid:409};
+ const other=copy(h.state(source.name));
+ other.id=second.gid;other.name=second.name;
+ other.values[2][1]='009';other.values[2][3]='另一組';
+ h.states.push(other,{id:210,name:'廠商設定',values:[
+  ['啟用','廠商','類別','工作表ID','顯示順序'],
+  [true,second.brand,second.category,second.gid,2],[true,source.brand,source.category,source.gid,1]
+ ]});
+ ctx.erpOrderSources_=()=>[source,second];
+ vm.runInContext(fs.readFileSync('gas/cloud/Direct.gs','utf8'),ctx);
+ const plan=(start=dates[0])=>ctx.lossLedgerPlanning_({sheet:source.name,start,end:dates[2]});
+ const stats=input=>{const {readAt,...data}=h.read(input);assert.ok(Date.parse(readAt));return copy(data);};
+ const calls=[];
+ function enable(){
+  const id=vm.runInContext('LOSS3.inventory',ctx);
+  ctx.ERP={inventory:id};
+  vm.runInContext(fs.readFileSync('gas/cloud/Overview.gs','utf8'),ctx);
+  function range(s,first,end,limit,options){
+   const shown=options.valueRenderOption==='FORMATTED_VALUE';
+   const values=s.values.slice(0,limit).map(row=>{
+    const cells=Array.from({length:end-first},(_,i)=>{
+     const value=row[i+first]??'';
+     if(shown)return String(value);
+     if(value instanceof Date)return options.dateTimeRenderOption==='FORMATTED_STRING'?'2026/11/01':value.getTime()/86400000+25569;
+     return value;
+    });
+    while(cells.at(-1)==='')cells.pop();
+    return cells;
+   });
+   while(values.at(-1)?.length===0)values.pop();
+   const title="'"+s.name.replace(/'/g,"''")+"'!";
+   return {range:title+String.fromCharCode(65+first)+'1:'+String.fromCharCode(64+end)+(limit||100),majorDimension:'ROWS',values};
+  }
+  ctx.Sheets.Spreadsheets.Values={
+   batchGet(book,options){
+    assert.equal(book,id);
+    calls.push(copy(options));
+    return {valueRanges:options.ranges.map(a1=>{
+     const [,name,start,end,last]=a1.match(/^'([^']+)'!([A-Z])1?:([A-Z])(\d+)?$/);
+     return range(h.state(name),start.charCodeAt(0)-65,end.charCodeAt(0)-64,last?Number(last):undefined,options);
+    })};
+   },
+   batchGetByDataFilter(options,book){
+    assert.equal(book,id);
+    calls.push(copy(options));
+    return {valueRanges:options.dataFilters.map(filter=>{
+     const {sheetId,startColumnIndex=0,endColumnIndex,endRowIndex}=filter.gridRange;
+     const tab=h.states.find(s=>s.id===sheetId);
+     return {dataFilters:[filter],valueRange:range(tab,startColumnIndex,endColumnIndex,endRowIndex,options)};
+    }).reverse()};
+   }
+  };
+ }
+ return {...h,other,stats,plan,calls,enable};
+}
+
+test('period and planning value batches match native rows, order, fingerprints and 13-column projection',()=>{
+ const h=periodBatchHarness(),rows=h.state(source.name).values;
+ rows.push(['','QA2'],[],['','','','缺編號品項']);
+ const ledger=h.state('每日耗損明細').values;
+ ledger.push([dates[2],source.name,'QA1','測試藥一',6,1,'更正','已核對']);
+ ledger.push([dates[0],h.other.name,'009','另一組','',0,'歷史移轉','待核對','歷史欄位錯誤']);
+ const fp=h.day(dates[2]).fingerprint;
+ h.state('耗損登錄狀態').values.push([dates[2],source.name,'部分完成','甲','更新',fp]);
+ const before=copy(h.states),reference=h.stats(),plan=copy(h.plan()),native=h.reads.length,released=h.released();
+ h.enable();
+ const actual=h.stats();
+ assert.deepEqual(actual,reference);
+ assert.equal(actual.rows[0].total,14);
+ assert.equal(actual.completion[source.name][2].partial,true);
+ assert.equal(actual.completion[source.name][2].pendingCount,2);
+ assert.equal(actual.rows[3].code,'009');
+ assert.match(actual.rows[3].error,/歷史欄位錯誤/);
+ assert.deepEqual(copy(h.plan()),plan);
+ assert.ok(plan.values.every(row=>row.length===13+dates.length));
+ assert.deepEqual(plan.values[3].slice(13),dates.map(()=>'待核對'));
+ assert.equal(h.reads.length,native);
+ const [period,planning]=h.calls.filter(c=>c.ranges);
+ assert.equal(period.ranges.length,4);
+ assert.deepEqual(planning.ranges.sort(),["'廠商設定'!A:E","'每日耗損明細'!A:K"].sort());
+ assert.ok(h.calls.some(c=>c.dataFilters?.length===2&&c.dateTimeRenderOption==='SERIAL_NUMBER'));
+ assert.ok(h.calls.some(c=>c.valueRenderOption==='FORMATTED_VALUE'&&c.dataFilters?.[0].gridRange.sheetId===source.gid));
+ assert.equal(h.released(),released+2);
+ assert.equal(h.batches.length,0);
+ assert.deepEqual(h.states,before);
+});
+
+test('period batches check revisions outside the requested range and every enabled header',()=>{
+ const h=periodBatchHarness(),ledger=h.state('每日耗損明細').values;
+ h.enable();
+ ledger.push(copy(ledger[1]));
+ assert.throws(()=>h.stats({start:dates[2],end:dates[2]}),/版本重複或倒退/);
+ assert.throws(()=>h.plan(dates[2]),/版本重複或倒退/);
+ ledger.pop();
+ h.other.values[0][4]='異常';
+ assert.throws(h.plan,/欄位格式/);
+ assert.ok(h.calls.length);
+ assert.equal(h.released(),3);
+ assert.equal(h.batches.length,0);
+});
+
+test('native period fallback retains date identities and never substitutes an empty ledger',()=>{
+ const h=periodBatchHarness();
+ h.state(source.name).values[3][1]=new Date('2026-10-31T16:00:00Z');
+ const baseline=h.stats(),plan=copy(h.plan()),native=h.reads.length;
+ h.enable();
+ assert.deepEqual(h.stats(),baseline);
+ assert.deepEqual(copy(h.plan()),plan);
+ assert.ok(h.calls.some(c=>c.dateTimeRenderOption==='SERIAL_NUMBER'));
+ assert.equal(h.reads.length,native+2);
+ h.ctx.Sheets.Spreadsheets.Values.batchGet=()=>{throw Error('unavailable');};
+ assert.deepEqual(h.stats(),baseline);
+ assert.equal(h.released(),5);
+ assert.equal(h.batches.length,0);
+});
+
+test('period bulk reads reject a missing supplier and invalidate completion after a new revision',()=>{
+ const h=periodBatchHarness(),values=h.state('每日耗損明細').values;
+ const fingerprint=h.day(dates[2]).fingerprint;
+ h.state('耗損登錄狀態').values.push([dates[2],source.name,'已完成','甲','更新',fingerprint]);
+ h.enable();
+ assert.equal(h.stats().completion[source.name][2].complete,true);
+ values.push([dates[2],source.name,'QA1','測試藥一',4,1,'更正','已核對']);
+ const changed=h.stats();
+ assert.equal(changed.rows[0].total,12);
+ assert.equal(changed.completion[source.name][2].status,'待重新確認');
+ const api=h.ctx.Sheets.Spreadsheets.Values,original=api.batchGetByDataFilter;
+ api.batchGetByDataFilter=(...args)=>{
+  const result=original(...args);
+  result.valueRanges.pop();
+  return result;
+ };
+ assert.throws(h.stats,/未完整讀取/);
+ assert.throws(h.plan,/未完整讀取/);
+ assert.equal(h.released(),5);
+ assert.equal(h.batches.length,0);
+});
+
+test('a planning display row that moved between reads cannot pick up another item’s totals',()=>{
+ const h=periodBatchHarness(),reference=copy(h.plan());
+ h.enable();
+ const api=h.ctx.Sheets.Spreadsheets.Values,original=api.batchGetByDataFilter;
+ api.batchGetByDataFilter=(opts,id)=>{
+  const result=original(opts,id);
+  if(opts.valueRenderOption==='FORMATTED_VALUE'){
+   const rows=result.valueRanges[0].valueRange.values;
+   [rows[2],rows[3]]=[rows[3],rows[2]];
+  }
+  return result;
+ };
+ assert.deepEqual(copy(h.plan()),reference);
+ assert.ok(h.calls.some(c=>c.valueRenderOption==='FORMATTED_VALUE'));
+ assert.equal(h.reads.length,2);
+ assert.equal(h.released(),2);
+ assert.equal(h.batches.length,0);
+});
+
 test('period and planning read inventory in one batch across suppliers and preserve row and completion identity',()=>{
  const h=harness(false);
  const second={name:"另一'複方",brand:"另一'",category:'複方',gid:409};

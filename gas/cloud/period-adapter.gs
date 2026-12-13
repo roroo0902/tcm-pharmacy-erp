@@ -85,10 +85,80 @@ function periodCompletionState_(snap,date,prior){
  const eligibleComplete=!error&&!!prior&&prior[2]===status&&prior[5]===snap.fingerprints[date];
  return {fingerprint:snap.fingerprints[date],error,eligibleCount:eligible.length,pendingCount:pending.length,pendingItems:pending.map(r=>({code:r.code,name:r.name,reason:r.errors[date]})),eligibleComplete,complete:eligibleComplete&&!pending.length,partial:eligibleComplete&&pending.length>0,status:eligibleComplete?status:prior?'待重新確認':'尚未完成'};
 }
+// Read-only inputs for the two order screens. Never used to prepare or commit
+// transactions. The caller holds the same lock as the native read.
+function periodBulkInputs_(sheet){
+ if(typeof erpRegistryRows_!=='function'||typeof lossLedgerIndex_!=='function')return;
+ const planning=sheet!==undefined;
+ const ranges=["'廠商設定'!A:E","'每日耗損明細'!A:K"];
+ if(!planning)ranges.push("'訂貨統計設定'!A1:B6","'耗損登錄狀態'!A:F");
+ let response;
+ try{
+  response=Sheets.Spreadsheets.Values.batchGet(LOSS3.inventory,{
+   ranges,valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'FORMATTED_STRING'
+  }).valueRanges;
+ }catch(error){
+  // Native discovery supports a missing registry and gives specific sheet errors.
+  return;
+ }
+ if(response?.length!==ranges.length)throw Error('訂貨統計來源未完整讀取');
+ const [config,records,defaults,states]=response.map(r=>r.values||[]);
+ const {sources}=erpRegistryRows_(config,true);
+ if(!sources.length)return;
+ if(records.length>100000)throw Error('耗損明細已達讀取上限，請先封存');
+ if(records[0]?.slice(0,11).join('|')!==LOSS_LEDGER_HEADERS.join('|'))throw Error('每日耗損明細表頭已變更');
+ const rows=records.slice(1);
+ // Preserve validation of the entire append-only ledger, including revisions
+ // outside the selected interval. Use native Date conversion on legacy sheets.
+ const nativeDate=r=>r.some(v=>v!=='')&&!/^\d{4}-\d{2}-\d{2}$/.test(r[0]);
+ if(rows.some(nativeDate))return;
+ const ledger={latest:lossLedgerIndex_(rows)};
+ let settings,status;
+ if(!planning){
+  if(defaults[1]?.[0]!=='擷取天數'||defaults[2]?.[0]!=='包含今天')throw Error('訂貨統計設定欄位已變更');
+  settings={days:defaults[1][1],includeToday:defaults[2][1]};
+  if(states.length>30000)throw Error('登錄狀態紀錄過多，請先封存');
+  if(states[0]?.slice(0,6).join('|')!==PERIOD_HEADERS.join('|'))throw Error('耗損登錄狀態欄位已變更');
+  status={rows:states.slice(1).filter(r=>r.some(v=>v!==''))};
+  if(status.rows.some(nativeDate))return;
+ }
+ // Resolve current tab names by immutable ID and validate every header before
+ // selecting a tab. B/D must retain their original row positions and types.
+ const byId=sources.map(({gid})=>({sheetId:gid,startColumnIndex:1,endColumnIndex:7}));
+ const raw=erpInventoryRangesById_(byId,'UNFORMATTED_VALUE','SERIAL_NUMBER');
+ const inventory=new Map();
+ for(const [i,source] of sources.entries()){
+  const {name,values,range}=raw[i];
+  if(!/^.+(?:單方|複方|OTC)$/.test(name))throw Error('廠商名稱或分類無效');
+  source.name=name;
+  erpSupplierHeaders_(name,values.slice(0,2).map(row=>['',...row]));
+  if(planning&&sheet!==name)continue;
+  if(values.length>10000||Number(range.match(/:G(\d+)$/)?.[1])>10000)return;
+  if(values.some(row=>[0,2].some(k=>typeof (row[k]??'')!=='string')))return;
+  inventory.set(source.gid,{values:values.map(row=>['',row[0]??'','',row[2]??''])});
+ }
+ if(!planning)return {inventory,sources,ledger,settings,status};
+ const source=sources.find(s=>s.name===sheet);
+ if(!source)throw Error('廠商分類不存在');
+ const [view]=erpInventoryRangesById_([{sheetId:source.gid,startColumnIndex:0,endColumnIndex:13}]);
+ if(view.name!==source.name||view.values.length>10000)return;
+ const values=inventory.get(source.gid).values;
+ const grid=view.values.map(row=>Array.from({length:13},(_,i)=>row[i]??''));
+ erpSupplierHeaders_(source.name,grid);
+ for(let i=2;i<Math.max(values.length,grid.length);i++){
+  if([1,3].some(k=>(values[i]?.[k]??'')!==(grid[i]?.[k]??'')))return;
+ }
+ return {source,values,ledger,grid};
+}
+
 function periodRead_(input){const lock=LockService.getScriptLock();if(!lock.tryLock(30000))throw Error('其他交易處理中，請稍後更新統計');try{return periodReadUnlocked_(input);}finally{lock.releaseLock();}}
 function periodReadUnlocked_(input){
- const ss=SpreadsheetApp.openById(LOSS3.inventory),settings=periodSettings_(ss),period=LossPeriod.lossPeriod(input||settings,periodToday_()),sources=erpOrderSources_(ss,false);
- const inventory=periodInventoryGrids_(ss,sources),events=lossLedgerRead_(ss),status=periodStatusRows_(ss),latest=new Map();
+ const inputs=periodBulkInputs_();
+ const ss=inputs?null:SpreadsheetApp.openById(LOSS3.inventory);
+ const settings=inputs?.settings??periodSettings_(ss),period=LossPeriod.lossPeriod(input||settings,periodToday_());
+ const sources=inputs?.sources??erpOrderSources_(ss,false);
+ const inventory=inputs?.inventory??periodInventoryGrids_(ss,sources);
+ const events=inputs?.ledger??lossLedgerRead_(ss),status=inputs?.status??periodStatusRows_(ss),latest=new Map();
  for(const r of status.rows)latest.set(JSON.stringify([loss3Date_(r[0]),r[1]]),r);
  const rows=[],completion={};for(const source of sources){const snap=periodSnapshot_(ss,source,period.dates,events,inventory.get(source.gid).values),completed=[];completion[source.name]=period.dates.map(date=>{const state=periodCompletionState_(snap,date,latest.get(JSON.stringify([date,source.name])));if(state.eligibleComplete)completed.push(date);return {date,...state};});rows.push(...LossPeriod.summarizeLossPeriod({dates:period.dates,rows:snap.rows,completedDates:completed}).map(({sheet,code,name,total,complete,error})=>({sheet,code,name,total,complete,error})));}
  return {settings,period,rows,completion,readAt:new Date().toISOString()};

@@ -203,14 +203,27 @@ function erpDailyLossGrid_(input,initial=false){
  }finally{lock.releaseLock();}
 }
 
+function lossPlanningNative_(sheet){
+ const ss=SpreadsheetApp.openById(LOSS3.inventory),sources=erpOrderSources_(ss,false);
+ const source=sources.find(s=>s.name===sheet);
+ if(!source)throw Error('廠商分類不存在');
+ const inventory=periodInventoryGrids_(ss,sources,{sheet:source.name});
+ const ledger=lossLedgerRead_(ss),sh=ss.getSheetByName(source.name);
+ const grid=sh.getRange(1,1,Math.max(2,sh.getLastRow()),13).getDisplayValues();
+ return {source,values:inventory.get(source.gid).values,ledger,grid};
+}
+
 // In-memory compatibility grid for the planning calculator, never written to Sheets.
 function lossLedgerPlanning_(input){
  const start=loss3Date_(input?.start),end=loss3Date_(input?.end),days=(Date.parse(end)-Date.parse(start))/86400000+1;
  if(!Number.isInteger(days)||days<1||days>63||end>periodToday_())throw Error('請選擇不超過今天的 1 至 63 天期間');
  const lock=LockService.getScriptLock();if(!lock.tryLock(30000))throw Error('其他交易處理中');
- try{const ss=SpreadsheetApp.openById(LOSS3.inventory),sources=erpOrderSources_(ss,false),source=sources.find(s=>s.name===input.sheet);if(!source)throw Error('廠商分類不存在');
- const inventory=periodInventoryGrids_(ss,sources,{sheet:source.name});
- const dates=Array.from({length:days},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)),ledger=lossLedgerRead_(ss),snap=lossLedgerSnapshotRows_(inventory.get(source.gid).values,source,dates,ledger),sh=ss.getSheetByName(source.name),grid=sh.getRange(1,1,Math.max(2,sh.getLastRow()),13).getDisplayValues();
+ try{
+ const sheet=input.sheet;
+ if(typeof sheet!=='string'||!sheet)throw Error('廠商分類不存在');
+ const {source,values,ledger,grid}=periodBulkInputs_(sheet)||lossPlanningNative_(sheet);
+ const dates=Array.from({length:days},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10));
+ const snap=lossLedgerSnapshotRows_(values,source,dates,ledger);
  grid[0].push(...dates);grid[1].push(...dates.map(d=>'日一二三四五六'[new Date(d).getUTCDay()]));let i=0;
  for(const row of grid.slice(2)){if(!String(row[3]||'').trim()){row.push(...dates.map(()=>''));continue;}const r=snap.rows[i++];row.push(...dates.map(d=>r.errors[d]?'待核對':r.values[d]??''));}
  return {values:grid,source:'每日耗損明細'};

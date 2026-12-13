@@ -12,6 +12,54 @@ test('period sources resolve stable IDs in one metadata read without walking She
  assert.throws(()=>context.erpOrderSources_({},false),/不存在/);
 });
 
+function photoSources() {
+ const calls=[];
+ const registry=[['啟用','廠商','類別','工作表ID','顯示順序'],[true,'甲','單方',0,1],[false,'乙','複方',1,2]];
+ const api={
+  Values:{get(){calls.push('registry');return {values:registry};}},
+  get(){calls.push('metadata');return {sheets:[{properties:{sheetId:0,title:'甲新單方'}}]};}
+ };
+ const book={getSheetByName:()=>({}),getSheets(){assert.fail('unexpected tab scan');}};
+ const ctx=vm.createContext({ERP:{inventory:'stock'},Sheets:{Spreadsheets:api},
+  SpreadsheetApp:{openById(id){assert.equal(id,'stock');calls.push('open');return book;}}});
+ for(const file of ['Overview.gs','order-catalog.gs'])vm.runInContext(readFileSync('gas/cloud/'+file,'utf8'),ctx);
+ return {read:()=>structuredClone(ctx.erpOrderSources_(undefined,false)),api,book,calls,ctx};
+}
+
+test('photo supplier validation reads only the registry and current titles, including renamed tabs',()=>{
+ const {read,api,calls}=photoSources();
+ assert.deepEqual(read(),[{brand:'甲',category:'單方',gid:0,name:'甲新單方'}]);
+ assert.deepEqual(calls,['registry','metadata']);
+ api.get=()=>({sheets:[{properties:{sheetId:0,title:'甲舊庫存'}}]});
+ assert.throws(read,/廠商名稱或分類無效/);
+ api.get=()=>({sheets:[]});
+ assert.throws(read,/工作表ID不存在/);
+ assert.ok(!calls.includes('open'));
+});
+
+test('photo supplier validation propagates access failures instead of discovering unapproved tabs',()=>{
+ const {read,api,calls}=photoSources();
+ api.get=()=>{throw Error('metadata denied');};
+ assert.throws(read,/metadata denied/);
+ assert.deepEqual(calls,['registry']);
+ api.Values.get=()=>{throw Error('registry denied');};
+ assert.throws(read,/registry denied/);
+});
+
+test('missing supplier registry still discovers eligible tabs and the native path checks headers',()=>{
+ const {read,api,book,ctx,calls}=photoSources();
+ api.Values.get=()=>{throw Error('Unable to parse range');};
+ book.getSheetByName=()=>null;
+ book.getSheets=()=>['甲單方','測試甲單方','備份乙複方','庫存'].map((name,id)=>({
+  getName:()=>name,getSheetId:()=>id,getRange:()=>({getDisplayValues:()=>[['bad']]})
+ }));
+ assert.deepEqual(read(),[{brand:'甲',category:'單方',gid:0,name:'甲單方'}]);
+ assert.ok(calls.includes('open'));
+ calls.length=0;
+ assert.throws(()=>ctx.erpOrderSources_(),/欄位格式不符/);
+ assert.deepEqual(calls,['open']);
+});
+
 function serve(page, overrides={}, params={}) {
  let html='<body></body>',allowed=false;
  const output={getContent:()=>html,setContent(value){html=value;},addMetaTag(){return this;},setTitle(){return this;}};

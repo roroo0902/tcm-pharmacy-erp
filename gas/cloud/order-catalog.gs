@@ -1,5 +1,5 @@
 // Read only: identify standard supplier sheets; optional registry pins IDs across renames.
-function erpOrderSources_(ss=SpreadsheetApp.openById(ERP.inventory),readHeaders=true){
+function erpOrderSources_(ss,readHeaders=true){
  // Period and daily reads validate the headers in their grid batch. Resolve all IDs once.
  if(!readHeaders&&typeof erpInventoryRegistry_==='function'){
   const config=erpInventoryRegistry_(true);
@@ -14,6 +14,7 @@ function erpOrderSources_(ss=SpreadsheetApp.openById(ERP.inventory),readHeaders=
    });
   }
  }
+ if(ss===undefined)ss=SpreadsheetApp.openById(ERP.inventory);
  const config=ss.getSheetByName('廠商設定'),tabs=ss.getSheets();let candidates;
  if(config){
   const v=config.getDataRange().getValues();if(v.length>1000||v[0].slice(0,5).join('|')!=='啟用|廠商|類別|工作表ID|顯示順序')throw Error('廠商設定欄位應為：啟用、廠商、類別、工作表ID、顯示順序');

@@ -30,6 +30,58 @@ test('failed and incomplete responses never return usable receipt rows',()=>{for
 
 test('disabled supplier never sends an image to OpenAI',()=>{const x=setup();assert.throws(()=>x.run('停用廠商'),/不支援的廠商/);assert.equal(x.calls.length,0);});
 
+test('Terra uses the fast image transcription profile with high detail and one fresh call per scan',()=>{
+ const x=setup({model:'gpt-6.1-terra'});
+ x.run();x.run();
+ assert.equal(x.calls.length,2);
+ for(const {options} of x.calls){
+  const r=JSON.parse(options.payload);
+  assert.equal(r.model,'gpt-6.1-terra');
+  assert.equal(r.reasoning.effort,'low');
+  assert.equal(r.input[0].content[1].detail,'high');
+  assert.equal(r.store,false);
+  assert.equal(r.text.format.strict,true);
+  assert.deepEqual(r.text.format.schema.required,['count','lines']);
+  assert.equal(r.text.format.schema.properties.lines.items.properties.quantity.type[0],'integer');
+  assert.ok(r.instructions.includes('規格'));
+  assert.ok(r.instructions.includes('單價'));
+  assert.ok(!options.payload.includes('test-only'));
+ }
+ for(const model of [null,'custom-vision','gpt-4.1-mini']){
+  const other=setup({model});other.run();
+  const request=JSON.parse(other.calls[0].options.payload);
+  assert.equal(request.reasoning,undefined);
+  assert.equal(request.model,model||'gpt-4.1-mini');
+ }
+});
+
+function completed(payload){
+ return {status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(payload)}]}]};
+}
+test('a mismatched count, invalid row or oversized batch cannot produce a partial receipt',()=>{
+ const line={name:'桂枝湯',code:'',quantity:1,unit:'200G',confidence:'high',evidence:'濃縮細粒'};
+ for(const value of [{count:2,lines:[line]},{count:'1',lines:[line]},{count:1,lines:[]},
+                     {count:1,lines:[null]},{count:1,lines:[[]]},{count:101,lines:Array(101).fill(line)}]){
+  assert.throws(()=>setup({body:completed(value)}).run(),/品項|列數/);
+ }
+ assert.deepEqual(structuredClone(setup({body:completed({count:1,lines:[line]})}).run().lines),[line]);
+ assert.equal(setup({body:completed({count:0,lines:[]})}).run().lines.length,0);
+});
+
+test('quantity, printed code, package evidence and uncertainties remain row-local',async()=>{
+ const {cleanRecognized,receiptCandidates}=await import('../src/photo-receive-data.mjs');
+ const lines=[{name:'甲',code:'001',quantity:2,unit:'罐',confidence:'high',evidence:'100 克'},
+              {name:'乙',code:'',quantity:null,unit:'200G',confidence:'low',evidence:'濃縮細粒'}];
+ const result=setup({body:completed({count:2,lines})}).run();
+ const display=cleanRecognized(result);
+ assert.equal(display[0].code,'001');
+ assert.equal(receiptCandidates(display[0],[{category:'單方'},{category:'複方'}]).length,1);
+ assert.equal(display[1].quantity,'');
+ assert.equal(display[1].code,'');
+ assert.equal(display[1].unit,'200G');
+ assert.ok(!JSON.stringify(result).includes('test-only'));
+});
+
 test('missing Apps Script external request permission is reported without exposing credentials',()=>{const x=setup({fetchError:Error('Permission denied: script.external_request test-only')});assert.throws(x.run,{message:'AI 辨識需要 Apps Script 的外部連線授權，請由部署帳號授權後再試'});});
 
 test('model metadata preserves default and override without secret',()=>{const a=setup().run();assert.equal(a.model,null);assert.equal(a.requestedModel,'gpt-4.1-mini');assert.ok(!JSON.stringify(a).includes('test-only'));const x=setup({model:'custom-vision'});assert.equal(x.run().requestedModel,'custom-vision');assert.equal(JSON.parse(x.calls[0].options.payload).model,'custom-vision');const body={status:'completed',model:'gpt-4.1-mini-2025-04-14',output:[{type:'message',content:[{type:'output_text',text:'{"lines":[]}'}]}]};assert.equal(setup({body}).run().model,body.model);body.model='test-only';assert.equal(setup({body}).run().model,null);});

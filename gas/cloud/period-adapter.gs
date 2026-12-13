@@ -22,16 +22,32 @@ function periodLegacySnapshot_(ss,source,dates,events){
  const fingerprints={};for(const d of dates)fingerprints[d]=loss3Hash_([source.gid,d,columns[d]||[],rows.map(r=>[r.code,r.name,r.values[d],r.errors[d]||'',events.get(JSON.stringify([d,source.name,r.code]))?.revision||0])]);
  return {rows,fingerprints};
 }
-// Read supplier identity columns and validate every enabled header in one request.
-// A daily grid also needs the formatted values and the date/stock formula guards.
+// The daily grid needs dates and formula guards, but not styles on thousands
+// of empty rows. Get effective row bounds for all suppliers in one light read.
 function periodInventoryGrids_(ss,sources,{daily=false,sheet}={}){
  const result=new Map();
  if(!sources.length)return result;
- const ranges=sources.flatMap(({name})=>{
-  const prefix="'"+name.replace(/'/g,"''")+"'!",headersOnly=sheet&&name!==sheet;
-  return [headersOnly?'B1':'B:B',headersOnly?'D1':'D:D','E1',daily?'F:G':'F1:G2'].map(range=>prefix+range);
+ const titles=sources.map(({name})=>"'"+name.replace(/'/g,"''")+"'!");
+ let bounds;
+ if(daily){
+  const {valueRanges}=Sheets.Spreadsheets.Values.batchGet(LOSS3.inventory,{
+   ranges:titles.map(title=>title+'B:G'),valueRenderOption:'UNFORMATTED_VALUE'
+  });
+  if(valueRanges?.length!==sources.length)throw Error('庫存品項來源未完整讀取');
+  bounds=valueRanges.map(range=>{
+   const last=range.values?.length||0;
+   if(last<2)throw Error('庫存品項來源未完整讀取');
+   if(last>10000)throw Error('來源範圍異常');
+   return last;
+  });
+ }
+ const ranges=sources.flatMap(({name},i)=>{
+  const last=bounds?.[i],headersOnly=sheet&&name!==sheet;
+  const columns=daily?['B1:B'+last,'D1:D'+last,'E1','F1:G'+last]:
+   [headersOnly?'B1':'B:B',headersOnly?'D1':'D:D','E1','F1:G2'];
+  return columns.map(range=>titles[i]+range);
  });
- const fields='sheets(properties(sheetId,gridProperties(rowCount)),data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,'+(daily?'userEnteredValue(formulaValue),':'')+'effectiveFormat(numberFormat(type))))))';
+ const fields='sheets(properties(sheetId,gridProperties(rowCount)),data(startRow,startColumn,rowData(values(formattedValue,effectiveValue'+(daily?',userEnteredValue(formulaValue),effectiveFormat(numberFormat(type))':'')+'))))';
  const inventory=Sheets.Spreadsheets.get(LOSS3.inventory,{ranges,fields});
  const grids=new Map((inventory.sheets||[]).map(sh=>[sh.properties.sheetId,sh]));
  for(const source of sources){
@@ -50,9 +66,10 @@ function periodInventoryGrids_(ss,sources,{daily=false,sheet}={}){
   const rows=Array.from({length:daily?count:2},(_,i)=>['',display(cell(i,1)),'',display(cell(i,3)),display(cell(i,4)),'',display(cell(i,5,1))]);
   erpSupplierHeaders_(source.name,rows);
   if(sheet&&source.name!==sheet)continue;
-  // Preserve SpreadsheetApp's Date objects for unusual date-formatted item IDs.
-  const hasDates=!daily&&[1,3].some(col=>byColumn.get(col).some(row=>['DATE','TIME','DATE_TIME'].includes(row?.values?.[0]?.effectiveFormat?.numberFormat?.type)));
-  const values=hasDates?ss.getSheetByName(source.name).getRange(1,1,count,4).getValues():
+  // Sheets represents dates as numbers. Only numeric IDs or names need the
+  // native date conversion used for completion fingerprints.
+  const numeric=!daily&&[1,3].some(col=>byColumn.get(col).some(row=>row?.values?.[0]?.effectiveValue?.numberValue!==undefined));
+  const values=numeric?ss.getSheetByName(source.name).getRange(1,1,count,4).getValues():
    Array.from({length:count},(_,i)=>['',raw(cell(i,1)),'',raw(cell(i,3))]);
   result.set(source.gid,{values,rows,cell});
  }

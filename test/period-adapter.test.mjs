@@ -310,6 +310,7 @@ test('period and planning read inventory in one batch across suppliers and prese
  const period=h.read();
  assert.equal(h.reads.length,1);
  assert.equal(h.reads[0].ranges.length,8);
+ assert.doesNotMatch(h.reads[0].fields,/effectiveFormat/);
  assert.equal(period.rows.length,4);
  assert.equal(period.rows[0].total,10);
  assert.equal(period.rows[2].code,'009');
@@ -340,12 +341,20 @@ test('batched period rows keep raw dates and reject missing or oversized supplie
 });
 test('daily catalog batches the required cells, validates formulas, and returns same-date completion',()=>{
  const h=harness(false),state=h.state(source.name);
+ let bounds=0;
+ h.ctx.Sheets.Spreadsheets.Values={batchGet(id,{ranges,valueRenderOption}){
+  bounds++;
+  assert.deepEqual([...ranges],["'驗收單方'!B:G"]);
+  assert.equal(valueRenderOption,'UNFORMATTED_VALUE');
+  return {valueRanges:[{values:state.values.map(row=>row.slice(1,7))}]};
+ }};
  vm.runInContext(fs.readFileSync('gas/cloud/Direct.gs','utf8'),h.ctx);
  state.formulas[2]=[];state.formulas[2][16]='=999';
  const day=h.ctx.erpDailyLossGrid_({date:dates[2]});
  const {id,ranges,fields}=h.reads[0];
  assert.equal(id,vm.runInContext('LOSS3.inventory',h.ctx));
- assert.deepEqual(ranges,['B:B','D:D','E1','F:G'].map(range=>"'驗收單方'!"+range));
+ assert.deepEqual(ranges,['B1:B4','D1:D4','E1','F1:G4'].map(range=>"'驗收單方'!"+range));
+ assert.match(fields,/effectiveFormat/);
  assert.match(fields,/formulaValue/);
  assert.equal([...fields].filter(c=>c==='(').length,[...fields].filter(c=>c===')').length);
  assert.equal(day.loss[0].posted,2);assert.equal(day.loss[0].stock,50);
@@ -355,7 +364,9 @@ test('daily catalog batches the required cells, validates formulas, and returns 
  assert.match(h.ctx.erpDailyLossGrid_({date:dates[2]}).loss[0].error,/庫存或更新日期/);
  state.values[2][1]='';
  const r=h.ctx.erpDailyLossGrid_({date:dates[2]}).loss[0];assert.equal(r.posted,null);assert.match(r.error,/編號/);
- assert.equal(h.reads.length,4);assert.equal(h.batches.length,0);
+ assert.equal(bounds,4);assert.equal(h.reads.length,4);assert.equal(h.batches.length,0);
+ h.ctx.Sheets.Spreadsheets.Values.batchGet=()=>({valueRanges:[]});
+ assert.throws(()=>h.ctx.erpDailyLossGrid_({date:dates[2]}),/未完整讀取/);
 });
  test('planning projection uses ledger only and preserves source while enforcing range bounds',()=>{
  const h=harness(false),s=h.state(source.name);s.values[2][16]=999;vm.runInContext(fs.readFileSync('gas/cloud/Direct.gs','utf8').replaceAll('\r\n','\n'),h.ctx);const r=h.ctx.lossLedgerPlanning_({sheet:source.name,start:dates[0],end:dates[2]});assert.deepEqual(Array.from(r.values[2].slice(13)),[3,5,2]);assert.equal(s.values[2][16],999);assert.equal(h.batches.length,0);assert.throws(()=>h.ctx.lossLedgerPlanning_({sheet:source.name,start:dates[0],end:'2026-11-04'}),/63/);

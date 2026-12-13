@@ -72,30 +72,130 @@ function erpDirectValues_(sheet,maxColumns){
  return sheet.getDataRange().getDisplayValues();
 }
 
-// Read only: current inventory and the requested day's cumulative audit and status.
-function erpDailyLossGrid_(input){
- const date=loss3Date_(input?.date);if(date>Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd'))throw Error('不能讀取未來耗損日期');
- const lock=LockService.getScriptLock();if(!lock.tryLock(30000))throw Error('其他交易處理中，請重新讀取');
+// Read only. Keep the date index, ledger revisions, checks and inventory in
+// one locked execution. No cached inventory is shared across requests.
+function erpDailyBulk_(date){
+ if(typeof erpRegistryRows_!=='function'||typeof lossLedgerIndex_!=='function')return;
+ const api=Sheets.Spreadsheets,id=LOSS3.inventory;
+ const request=["'廠商設定'!A:E","'每日耗損明細'!A1:K1","'每日耗損明細'!A2:A","'耗損登錄狀態'!A:F"];
+ let initial;
+ try{initial=api.Values.batchGet(id,{ranges:request,valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges;}
+ catch(error){return;} // Missing optional registry/status sheets use the existing discovery and error paths.
+ if(initial?.length!==request.length)throw Error('耗損資料未完整讀取');
+ const [config,header,dates,status]=initial.map(r=>r.values||[]);
+ // The normalized A1 range includes the grid end, unlike the trimmed value list.
+ const last=Number(initial[2].range?.match(/!A2:A(\d+)$/)?.[1]);
+ if(!last||last<2||last>100000||status.length>30000)return;
+ const {sources}=erpRegistryRows_(config,true);
+ if(!sources.length)return;
+ if(header[0]?.join('|')!==LOSS_LEDGER_HEADERS.join('|'))throw Error('每日耗損明細表頭已變更');
+ if(status[0]?.slice(0,6).join('|')!==PERIOD_HEADERS.join('|'))return;
+ if(dates.some(r=>typeof r[0]==='number')||status.some(r=>typeof r[0]==='number'))return;
+ // The Values service omits trailing blanks. Include them when checking
+ // undated records, including a partially entered final row.
+ if(dates.length>last-1||last-1-dates.length>2000)return;
+ const padded=Array.from({length:last-1},(_,i)=>[dates[i]?.[0]??'']);
+ const blocks=lossLedgerDayBlocks_(padded,date);
+ const ranges=blocks.map(({first,last})=>"'每日耗損明細'!A"+first+':I'+last);
+ const details=ranges.length?api.Values.batchGet(id,{ranges,valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'FORMATTED_STRING'}).valueRanges:[];
+ if(details?.length!==blocks.length)throw Error('耗損明細未完整讀取');
+ const entries=[];
+ for(const [i,{first,last}] of blocks.entries()){
+  const part=details[i].values||[];
+  if(part.length>last-first+1)throw Error('耗損明細未完整讀取');
+  for(let n=first;n<=last;n++){
+   const row=part[n-first]||[];
+   if((row[0]??'')!==padded[n-2][0])throw Error('耗損明細未完整讀取，請重新讀取');
+   if(row.length)entries.push(row);
+  }
+ }
+ const ledger={latest:lossLedgerIndex_(entries,date)};
+ const latestStatus=new Map();
  try{
-  const ss=SpreadsheetApp.openById(LOSS3.inventory),sources=erpOrderSources_(ss,false),sheets={},loss=[],completion={};
-  if(!sources.length)return {sources,sheets,date,loss,completion,readAt:new Date().toISOString()};
-  const grids=periodInventoryGrids_(ss,sources,{daily:true});
-  const ledger=lossLedgerReadScoped_(ss,date),latestStatus=new Map();
-  let completionError='';
-  try{for(const r of periodStatusRows_(ss).rows)if(loss3Date_(r[0])===date)latestStatus.set(r[1],r);}
-  catch(e){completionError=e.message;}
+  for(const r of status.slice(1)){
+   if(!r.some(x=>x!==''))continue;
+   if(loss3Date_(r[0])===date)latestStatus.set(r[1],r);
+  }
+ }catch(error){return;}
+ const grids=erpDailyValueGrids_(sources);
+ if(grids)return {sources,grids,ledger,latestStatus,completionError:''};
+}
+
+function erpDailyValueGrids_(sources){
+ // Three small value projections avoid downloading per-cell format objects.
+ // The raw projection keeps numeric stock distinct from text and dates.
+ const ranges=sources.map(({gid})=>({sheetId:gid,startColumnIndex:1,endColumnIndex:7}));
+ const shown=erpInventoryRangesById_(ranges);
+ const typed=erpInventoryRangesById_(ranges,'UNFORMATTED_VALUE');
+ const formulas=erpInventoryRangesById_(ranges,'FORMULA');
+ const grids=new Map();
+ for(const [i,source] of sources.entries()){
+  source.name=shown[i].name;
+  if(!/^.+(?:單方|複方|OTC)$/.test(source.name))throw Error('廠商名稱或分類無效');
+  if(typed[i].name!==source.name||formulas[i].name!==source.name)return;
+  if(Number(shown[i].range.match(/:G(\d+)$/)?.[1])>10000)return;
+  const display=shown[i].values,raw=typed[i].values,fg=formulas[i].values;
+  if(raw.length!==display.length||fg.length>display.length||display.length>10000)return;
+  const rows=[],values=[],stock=[];
+  for(let n=0;n<display.length;n++){
+   const [code='',,name='',price='',,bottles='']=display[n];
+   const item=raw[n],formula=fg[n]||[];
+   if(String(item[0]??'')!==code||String(item[2]??'')!==name)return;
+   // A formula-derived code or name can mask a date serial. Resolve its
+   // real identity in the native grid instead of matching display text.
+   if([0,2].some(k=>(formula[k]??'')!==(item[k]??'')))return;
+   const guard=formula.slice(4,6).some(v=>typeof v==='string'&&v.startsWith('='));
+   if(!guard&&typeof item[5]==='number'&&item[5]!==formula[5])return;
+   rows.push(['',code,'',name,n===0?price:'','',bottles]);
+   values.push(['',item[0]??'','',item[2]??'']);
+   stock.push({bottles:typeof item[5]==='number'?item[5]:null,guard});
+  }
+  erpSupplierHeaders_(source.name,rows);
+  grids.set(source.gid,{rows,values,stock});
+ }
+ return grids;
+}
+
+function erpDailyTyped_(date){
+ const ss=SpreadsheetApp.openById(LOSS3.inventory),sources=erpOrderSources_(ss,false);
+ if(!sources.length)return {sources};
+ const grids=periodInventoryGrids_(ss,sources,{daily:true});
+ const ledger=lossLedgerReadScoped_(ss,date),latestStatus=new Map();
+ let completionError='';
+ try{for(const r of periodStatusRows_(ss).rows)if(loss3Date_(r[0])===date)latestStatus.set(r[1],r);}
+ catch(e){completionError=e.message;}
+ return {sources,grids,ledger,latestStatus,completionError};
+}
+function erpDailyStock_(cell,i){
+ const c=cell(i,5,1);
+ const bottles=['DATE','TIME','DATE_TIME'].includes(c?.effectiveFormat?.numberFormat?.type)?null:c?.effectiveValue?.numberValue;
+ return {bottles,guard:!!(c?.userEnteredValue?.formulaValue||cell(i,5)?.userEnteredValue?.formulaValue)};
+}
+
+// Read only: current inventory and the requested day's cumulative audit and status.
+function erpDailyLossGrid_(input,initial=false){
+ const date=loss3Date_(input?.date);if(date>Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd'))throw Error('不能讀取未來耗損日期');
+ const lock=LockService.getScriptLock();
+ if(!lock.tryLock(initial?0:30000)){
+  if(initial)return;
+  throw Error('其他交易處理中，請重新讀取');
+ }
+ try{
+  const data=erpDailyBulk_(date);
+  if(!data&&initial)return;
+  const {sources,grids,ledger,latestStatus,completionError}=data||erpDailyTyped_(date);
+  const sheets={},loss=[],completion={};
   for(const source of sources){
-   const {values,rows,cell}=grids.get(source.gid),count=values.length;
-   const stock=c=>['DATE','TIME','DATE_TIME'].includes(c?.effectiveFormat?.numberFormat?.type)?null:c?.effectiveValue?.numberValue;
+   const {values,rows,cell,stock}=grids.get(source.gid),count=values.length;
    const snap=lossLedgerSnapshotRows_(values,source,[date],ledger);
    completion[source.name]={date,sheet:source.name,...(completionError?{error:completionError}:periodCompletionState_(snap,date,latestStatus.get(source.name)))};
    sheets[source.name]=rows;
    let ri=0;
    for(let i=2;i<count;i++){
     if(!String(values[i][3]||'').trim())continue;
-    const row=snap.rows[ri++],stockCell=cell(i,5,1),bottles=stock(stockCell);
+    const row=snap.rows[ri++],{bottles,guard}=stock?stock[i]:erpDailyStock_(cell,i);
     let error=row.errors[date]||'';
-    if(stockCell?.userEnteredValue?.formulaValue||cell(i,5)?.userEnteredValue?.formulaValue||!Number.isInteger(bottles)||bottles<0)error=error||'庫存或更新日期無法核對';
+    if(guard||!Number.isInteger(bottles)||bottles<0)error=error||'庫存或更新日期無法核對';
     loss.push({sheet:source.name,code:row.code,name:row.name,row:i+1,stock:Number.isInteger(bottles)?bottles:null,posted:error?null:row.values[date]??0,error});
    }
   }

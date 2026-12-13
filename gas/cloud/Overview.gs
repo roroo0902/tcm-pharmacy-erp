@@ -33,6 +33,10 @@ function erpInventoryRegistry_(supplier = false) {
     if (!sheet) return null;
     throw error;
   }
+  return erpRegistryRows_(config, supplier);
+}
+
+function erpRegistryRows_(config, supplier) {
   if (supplier && config.length > 1000) throw Error('廠商設定超過 1000 列');
   const [header = [], ...rows] = config;
   if (header.slice(0, 5).join('|') !== '啟用|廠商|類別|工作表ID|顯示順序') throw Error('廠商設定表頭有變動');
@@ -53,10 +57,11 @@ function erpInventoryRegistry_(supplier = false) {
 }
 
 // Google can return ID filters in any order. Restore request order and check each tab title.
-function erpInventoryRangesById_(ranges) {
+function erpInventoryRangesById_(ranges, valueRenderOption='FORMATTED_VALUE') {
   const dataFilters = ranges.map(gridRange => ({gridRange}));
   const {valueRanges = []} = Sheets.Spreadsheets.Values.batchGetByDataFilter({
-    dataFilters, valueRenderOption:'FORMATTED_VALUE', majorDimension:'ROWS'
+    dataFilters, valueRenderOption, majorDimension:'ROWS',
+    ...(valueRenderOption==='UNFORMATTED_VALUE'?{dateTimeRenderOption:'FORMATTED_STRING'}:{})
   }, ERP.inventory);
   const incomplete = '庫存品項來源未完整讀取';
   if (valueRanges.length !== ranges.length) throw Error(incomplete);
@@ -74,7 +79,7 @@ function erpInventoryRangesById_(ranges) {
     const name = a1.slice(0, split).replace(/^'(.*)'$/, (_, title) => title.replace(/''/g, "'"));
     if (!name || (titles.has(grid.sheetId) && titles.get(grid.sheetId) !== name)) throw Error(incomplete);
     titles.set(grid.sheetId, name);
-    results[index] = {name, values:valueRange.values || []};
+    results[index] = {name, range:a1, values:valueRange.values || []};
   }
   return results;
 }

@@ -51,8 +51,20 @@ test('only fixed read plans run on initial GET, behind both gates',()=>{
  assert.deepEqual(serve('orders',{erpDirect(){throw Error('retry');}}).initial.reads,[]);
 });
 
-test('daily audit runs after the form mounts while planning uses default form dates',()=>{
- assert.deepEqual(serve('loss').calls,['readStaff']);
+test('daily startup uses the server date, yields on contention and retains the interactive read',()=>{
+ const {initial,calls}=serve('loss',{erpDailyLossGrid_(input,initial){
+  assert.equal(initial,true);return {date:input.date,loss:[]};
+ }},{date:'2000-12-10'});
+ assert.deepEqual(calls,['readStaff']);
+ assert.equal(initial.reads[0].operation,'readDailyLossGrid');
+ assert.equal(initial.reads[0].input.date,'2026-12-13');
+ for(const fn of [()=>undefined,()=>{throw Error('busy');}]){
+  const response=serve('loss',{erpDailyLossGrid_:fn});
+  assert.deepEqual(response.initial.reads.map(r=>r.operation),['readStaff']);
+ }
+});
+
+test('planning uses default form dates',()=>{
  const first=serve('orderPlanning').initial.reads[0];
  assert.deepEqual(first.input,{sheet:'科達單方',start:'2026-12-10',end:'2026-12-13'});
  assert.deepEqual(first.value.legacy,[['','編號']]);

@@ -79,12 +79,20 @@ function erpPageStartup_(page) {
     } catch (error) {
       // The original CSV comparison is still available in the browser.
     }
-  } else if (page !== 'backup' && page !== 'loss') {
+  } else if (page === 'loss') {
+    const input = {date:periodToday_()};
+    // Only include a complete audit. Do not hold up the HTML behind a writer.
+    try {
+      const value = erpDailyLossGrid_(input, true);
+      if (value) reads.push({operation:'readDailyLossGrid', input, value});
+    } catch (error) {
+      console.warn('Interactive daily read required.');
+    }
+  } else if (page !== 'backup') {
     const input = page === 'orders' ? {orderGrid:true} : page === 'receive' ? {receipt:true} : {supplierGrid:true};
     read('readOrderCatalog', input);
     if (page === 'shortage') read('readShortage', {view:'summary'});
   }
-  // Let the daily form display progress while its locked audit runs after mount.
   if (['orders','receive','items','photoReceive','loss','orderPlanning'].includes(page)) read('readStaff');
   return {page, reads, readAt:Date.now()};
 }

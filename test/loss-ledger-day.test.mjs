@@ -29,8 +29,21 @@ function fixture(records) {
     LossCumulative: {lossUnits(n) {assert.ok(Number.isInteger(n));}}
   });
   vm.runInContext(ledgerSource, context);
-  return {ranges, read: () => context.lossLedgerReadScoped_({getSheetByName: () => sheet}, today).latest};
+  return {context, ranges, read: () => context.lossLedgerReadScoped_({getSheetByName: () => sheet}, today).latest};
 }
+
+test('batch dates and detail rows give the same ledger index without accessing sheets', () => {
+  const rows = [entry(today, 'QA'), ...Array.from({length: 18}, (_, i) => entry(old, 'past' + i)), [''], entry(today, 'QA', 1)];
+  const {context, ranges, read} = fixture(rows);
+  const blocks = context.lossLedgerDayBlocks_(rows.map(row => [row[0]]), today);
+  assert.deepEqual(Array.from(blocks, b => [b.first, b.last]), [[2, 2], [21, 22]]);
+  const latest = context.lossLedgerIndex_(rows, today);
+  assert.equal(context.lossLedgerIndex_(rows).size, 19);
+  assert.throws(() => context.lossLedgerIndex_([...rows, rows[0]], today), /版本重複或倒退/);
+  assert.throws(() => context.lossLedgerIndex_([entry('', 'QA')], today), /日期/);
+  assert.equal(ranges.length, 0);
+  assert.deepEqual(latest, read());
+});
 
 test('a daily read retrieves only the date column and relevant detail runs, including later corrections', () => {
   const records = Array.from({length: 500}, (_, i) => entry(old, 'old' + i));

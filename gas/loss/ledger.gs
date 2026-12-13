@@ -6,6 +6,10 @@ function lossLedgerRead_(ss){return lossLedgerReadScoped_(ss);}
 function lossLedgerDayRows_(sheet,last,date){
  if(last<2)return [];
  const dates=sheet.getRange(2,1,last-1,1).getValues();
+ const blocks=lossLedgerDayBlocks_(dates,date);
+ return blocks.flatMap(block=>sheet.getRange(block.first,1,block.last-block.first+1,9).getValues());
+}
+function lossLedgerDayBlocks_(dates,date){
  const blocks=[];
  for(let i=0;i<dates.length;i++){
   const raw=dates[i][0];
@@ -17,16 +21,20 @@ function lossLedgerDayRows_(sheet,last,date){
  }
  // Very fragmented historical imports are cheaper as a bounded scan than many remote calls.
  if(blocks.length>4)blocks.splice(0,blocks.length,{first:blocks[0].first,last:blocks[blocks.length-1].last});
- return blocks.flatMap(block=>sheet.getRange(block.first,1,block.last-block.first+1,9).getValues());
+ return blocks;
 }
 function lossLedgerReadScoped_(ss,onlyDate){
  const sh=ss.getSheetByName(LOSS_LEDGER);if(!sh)throw Error('獨立耗損明細尚未完成移轉，請聯絡維護人員');
  const last=sh.getLastRow();
  if(last>100000)throw Error('耗損明細已達讀取上限，請先封存');
- const all=onlyDate?null:sh.getDataRange().getValues(),latest=new Map();
+ const all=onlyDate?null:sh.getDataRange().getValues();
  const headers=onlyDate?sh.getRange(1,1,1,11).getValues()[0]:all[0].slice(0,11);
  if(headers.join('|')!==LOSS_LEDGER_HEADERS.join('|'))throw Error('每日耗損明細表頭已變更');
  const rows=onlyDate?lossLedgerDayRows_(sh,last,onlyDate):all.slice(1);
+ return {sh,latest:lossLedgerIndex_(rows,onlyDate)};
+}
+function lossLedgerIndex_(rows,onlyDate){
+ const latest=new Map();
  for(const r of rows){if(r.every(x=>x===''))continue;const date=loss3Date_(r[0]);
  if(onlyDate&&date!==onlyDate)continue;
  const key=JSON.stringify([date,String(r[1]),String(r[2])]);
@@ -34,7 +42,7 @@ function lossLedgerReadScoped_(ss,onlyDate){
  if(r[7]==='已核對')LossCumulative.lossUnits(r[4]);
  const old=latest.get(key);if(old&&r[5]<=old.revision)throw Error('每日耗損明細版本重複或倒退');
  latest.set(key,{key,date,sheet:String(r[1]),code:String(r[2]),name:String(r[3]),total:r[4],revision:r[5],error:r[7]==='待核對'?String(r[8]||'歷史資料待核對'):'',origin:r[6]});}
- return {sh,latest};
+ return latest;
 }
 function lossLedgerRows_(changes,actor,time){return changes.map(r=>[r.date,r.sheet,r.code,r.name,r.total,r.revision+1,'耗損入帳','已核對',r.reason||'',actor,time]);}
 function lossLedgerAppend_(sh,rows){return {appendCells:{sheetId:sh.getSheetId(),rows:rows.map(r=>({values:r.map(v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v)}}))})),fields:'userEnteredValue'}};}

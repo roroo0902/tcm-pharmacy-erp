@@ -170,20 +170,31 @@ export function mountReceiptGrid({esc,fmt,ask}){
   summary();
  }
  const catalogStatus=()=>status(`${source?.name||'尚無分類'} · ${rows.filter(r=>r.name===source?.name).length} 項 · 共 ${sources.length} 個分類 · 已保留數量；單價依原表 E 欄帶入，手動修改以欄位標示為準`);
+ // Use the first matching row for display, like Array.find. The preview still
+ // checks the full list for duplicates and invalid codes before any submission.
+ const summaryRows=new Map();
+ function replaceRows(next){
+  rows=next;
+  summaryRows.clear();
+  for(const row of rows){
+   const key=receiptKey(row);
+   if(!summaryRows.has(key))summaryRows.set(key,row);
+  }
+ }
  function summary(){
   let count=0,total=0,invalid=false;
   for(const v of quantities.values()){if(v==='')continue;count++;const n=Number(v);if(!Number.isInteger(n)||n<1||n>1000000)invalid=true;else total+=n;}
   $('#receipt-summary').textContent=`已填 ${count} 項（含其他分頁） · ${invalid?'請核對數量':fmt(total)+' 瓶'}`;
   const current=[];let priceInvalid=false;
-  for(const [key,q] of quantities){const r=rows.find(x=>receiptKey(x)===key);if(!r||!Number.isInteger(Number(q))||Number(q)<1)continue;try{if(r.priceWarning&&!prices.has(key))throw Error();current.push({quantity:Number(q),unitPriceCents:priceCents(receiptPrice(r,prices))});}catch{priceInvalid=true;}}
+  for(const [key,q] of quantities){const r=summaryRows.get(key);if(!r||!Number.isInteger(Number(q))||Number(q)<1)continue;try{if(r.priceWarning&&!prices.has(key))throw Error();current.push({quantity:Number(q),unitPriceCents:priceCents(receiptPrice(r,prices))});}catch{priceInvalid=true;}}
   try{
    const cost=pricingTotal(current);
    const amount=money(cost.cents).replace(' ','\u00a0');
    $('#receipt-summary').textContent+=' · '+(priceInvalid?'請核對單價':(cost.missing?'已填單價小計 ':'進貨合計 ')+amount+(cost.missing?'（'+cost.missing+' 項未填單價）':''));
   }catch(e){$('#receipt-summary').textContent+=' · '+e.message;}
-  c.querySelectorAll('[data-amount]').forEach(el=>{const key=el.dataset.amount,q=quantities.get(key),r=rows.find(x=>receiptKey(x)===key);el.textContent='—';if(!q||!r)return;try{const cents=priceCents(receiptPrice(r,prices));el.textContent=cents===undefined?'未提供':Number.isInteger(Number(q))&&Number(q)>0?money(cents*Number(q)):'數量無效';}catch{el.textContent='單價待核對';}});
+  c.querySelectorAll('[data-amount]').forEach(el=>{const key=el.dataset.amount,q=quantities.get(key),r=summaryRows.get(key);el.textContent='—';if(!q||!r)return;try{const cents=priceCents(receiptPrice(r,prices));el.textContent=cents===undefined?'未提供':Number.isInteger(Number(q))&&Number(q)>0?money(cents*Number(q)):'數量無效';}catch{el.textContent='單價待核對';}});
   $('#receipt-submit').disabled=loading||loadFailed||!count||invalid;
-  c.querySelectorAll('[data-after]').forEach(el=>{const v=quantities.get(el.dataset.after),r=rows.find(x=>receiptKey(x)===el.dataset.after),n=Number(v);el.textContent=v==null||v===''?'—':!Number.isInteger(n)||n<1||n>1000000?'數量無效':!Number.isInteger(r?.bottles)||r.bottles<0?'待核對':fmt(r.bottles+n)+' 瓶';});
+  c.querySelectorAll('[data-after]').forEach(el=>{const v=quantities.get(el.dataset.after),r=summaryRows.get(el.dataset.after),n=Number(v);el.textContent=v==null||v===''?'—':!Number.isInteger(n)||n<1||n>1000000?'數量無效':!Number.isInteger(r?.bottles)||r.bottles<0?'待核對':fmt(r.bottles+n)+' 瓶';});
  }
  const refreshStatus=createRefreshStatus($('#receipt-refresh'));
  let catalogScreen;
@@ -206,7 +217,7 @@ export function mountReceiptGrid({esc,fmt,ask}){
    if(!alive||run!==ticket)return;
    readAt=data.readAt;
    reconcileOrderInputs(rows,data.rows,quantities,prices);
-   sources=data.sources;rows=data.rows;
+   sources=data.sources;replaceRows(data.rows.slice());
    if(!shortageSeeded){shortageHandoff=seedShortage('receive',rows,quantities,receiptKey)||null;shortageSeeded=true;}
    draw();catalogStatus();
   }
@@ -417,12 +428,19 @@ export function mountReceiptGrid({esc,fmt,ask}){
      if(!alive||activePreview!==preview||submitted)return;
      if(priorRecord!==localStorage.getItem(KEY)||separateRecord!==localStorage.getItem(SEPARATE)){returnToForm();return;}
      activePreview=null;
-     clearCurrent();rows=rows.filter(r=>!r.pendingCreate);draw();status('已放棄本次進貨草稿。');
+     clearCurrent();replaceRows(rows.filter(r=>!r.pendingCreate));draw();status('已放棄本次進貨草稿。');
     },'確認放棄','保留並返回修改',returnToForm);
    }:undefined,onDraftChange:next=>{
     if(!alive||activePreview!==preview)return;
     if(!currentOnly){Object.assign(d,next);return;}
-    for(const l of next.lines.filter(l=>l.create)){if(!rows.some(r=>r.name===l.sheet&&r.code===l.code)){const s=sources.find(s=>s.name===l.sheet);if(s)rows.push({...s,code:l.code,drug:l.name,bottles:0,pendingCreate:true,unitPriceCents:l.unitPriceCents});}}
+    for(const l of next.lines){
+     if(!l.create||rows.some(r=>r.name===l.sheet&&r.code===l.code))continue;
+     const s=sources.find(s=>s.name===l.sheet);
+     if(!s)continue;
+     const row={...s,code:l.code,drug:l.name,bottles:0,pendingCreate:true,unitPriceCents:l.unitPriceCents};
+     rows.push(row);
+     summaryRows.set(receiptKey(row),row);
+    }
     for(const l of next.lines){
      const key=receiptKey({name:l.sheet,code:l.code,drug:l.name});
      const existing=d.lines.find(old=>old.sheet===l.sheet&&old.code===l.code&&old.name===l.name);

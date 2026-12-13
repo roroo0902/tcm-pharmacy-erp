@@ -25,7 +25,8 @@ function erpDirect(operation,input,token){
  if(operation==='readShortage')return input?.view==='summary'?shortageSummary_():shortageRead_();
  if(operation==='saveShortage')return shortageSave_(input);
  if(operation==='readOrderCatalog'&&input?.supplierGrid===true)return erpSupplierInventoryCatalog_(true);
- if(operation==='readOrderCatalog')return (input?.receipt===true||input?.orderGrid===true)?erpSupplierInventoryCatalog_():erpOrderCatalog_();
+ if(operation==='readOrderCatalog'&&input?.receipt===true)return erpReceiptGrid_(false).catalog;
+ if(operation==='readOrderCatalog')return input?.orderGrid===true?erpSupplierInventoryCatalog_():erpOrderCatalog_();
  if(operation==='readLossCatalog'||operation==='readDailyLossGrid')return erpDailyLossGrid_(input);
  if(operation==='recognizeReceipt')return erpRecognizeReceipt_(input);
  if(operation==='readAll'){
@@ -60,25 +61,76 @@ function erpStaffRows_(rows){
  return {names};
 }
 
-// Private, fixed plan for the authenticated orders page. The registry remains typed.
-// Only the display grids and the staff names share the formatted request.
-function erpOrderInitialReads_(){
+// Only tab IDs are retained. Every refresh still reads both the typed registry and
+// formatted cells live. Do not accept caller-supplied ranges, IDs or URLs.
+function erpReceiptGrid_(withStaff){
+ const cacheKey='receipt-grid-ids-v1-'+ERP.inventory;
+ let cache,ids;
+ try{
+  cache=CacheService.getUserCache();
+  ids=JSON.parse(cache.get(cacheKey)||'null');
+  if(Array.isArray(ids)&&ids.length>0&&ids.length<=1000&&
+     ids.every(id=>Number.isSafeInteger(id)&&id>=0)&&new Set(ids).size===ids.length){
+   const result=erpParallelReceipt_(ids,withStaff);
+   if(result)return result;
+  }
+ }catch(error){
+  // Unsupported transport, missing tabs or partial data: use the validated native read.
+ }
+ const result=withStaff?erpGridWithStaff_():{catalog:erpSupplierInventoryCatalog_()};
+ if(cache)try{
+  cache.put(cacheKey,JSON.stringify(result.catalog.sources.map(s=>s.gid)),1800);
+ }catch(error){ /* Cache availability must never affect receipt entry. */ }
+ return result;
+}
+
+function erpParallelReceipt_(ids,withStaff){
+ const ranges=ids.flatMap(gid=>erpCatalogColumns_(false).map(([startColumnIndex,endColumnIndex])=>({
+  sheetId:gid,startColumnIndex,endColumnIndex
+ })));
+ const dataFilters=ranges.map(gridRange=>({gridRange}));
+ if(withStaff)dataFilters.unshift({a1Range:"'員工名冊'!B:B"});
+ const base='https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(ERP.inventory)+'/values';
+ const options={headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true};
+ const [registry,grid]=UrlFetchApp.fetchAll([
+  {...options,url:base+'/'+encodeURIComponent("'廠商設定'!A:E")+'?valueRenderOption=UNFORMATTED_VALUE'},
+  {...options,url:base+':batchGetByDataFilter',method:'post',contentType:'application/json',
+   payload:JSON.stringify({dataFilters,valueRenderOption:'FORMATTED_VALUE',majorDimension:'ROWS'})}
+ ]);
+ if(registry.getResponseCode()!==200||grid.getResponseCode()!==200)return;
+ const config=erpRegistryRows_(JSON.parse(registry.getContentText()).values,true);
+ const requested=new Set(ids);
+ if(config.sources.length!==ids.length||config.sources.some(s=>!requested.has(s.gid)))return;
+ const {valueRanges}=JSON.parse(grid.getContentText());
+ // Rebuild in the current registry order. The same echoed-ID, tab name and
+ // header checks apply to parallel and native reads.
+ if(withStaff)return erpGridWithStaff_(config,valueRanges);
+ return {catalog:erpSupplierInventoryCatalog_(false,live=>erpInventoryResultsById_(live,valueRanges),config)};
+}
+
+// Orders and manual receipts use the same lean grid. Keep their one-shot keys distinct.
+function erpGridInitialReads_(input){
  if(ERP.inventory!==LOSS3.inventory)return;
+ const {catalog,staff}=input.receipt?erpReceiptGrid_(true):erpGridWithStaff_();
+ const reads=[{operation:'readOrderCatalog',input,value:catalog}];
+ if(staff)reads.push({operation:'readStaff',input:null,value:staff});
+ return reads;
+}
+
+function erpGridWithStaff_(config,preloaded){
  let staff;
  const catalog=erpSupplierInventoryCatalog_(false,ranges=>{
   const a1Range="'員工名冊'!B:B";
-  const dataFilters=[{a1Range},...ranges.map(gridRange=>({gridRange}))];
-  const {valueRanges=[]}=Sheets.Spreadsheets.Values.batchGetByDataFilter({
-   dataFilters,valueRenderOption:'FORMATTED_VALUE',majorDimension:'ROWS'
-  },ERP.inventory);
+  const valueRanges=preloaded||Sheets.Spreadsheets.Values.batchGetByDataFilter({
+   dataFilters:[{a1Range},...ranges.map(gridRange=>({gridRange}))],
+   valueRenderOption:'FORMATTED_VALUE',majorDimension:'ROWS'
+  },ERP.inventory).valueRanges||[];
   const roster=valueRanges.find(r=>r.dataFilters?.length===1&&r.dataFilters[0].a1Range===a1Range);
   if(!roster||!/^('員工名冊'|員工名冊)!B1:B\d+$/.test(roster.valueRange?.range||''))throw Error('員工名冊範圍無法核對');
   staff=erpStaffRows_(roster.valueRange.values||[]);
   return erpInventoryResultsById_(ranges,valueRanges.filter(r=>r!==roster));
- });
- const reads=[{operation:'readOrderCatalog',input:{orderGrid:true},value:catalog}];
- if(staff)reads.push({operation:'readStaff',input:null,value:staff});
- return reads;
+ },config);
+ return {catalog,staff};
 }
 
 function erpDirectCanonical_(value){

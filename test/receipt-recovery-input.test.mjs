@@ -19,7 +19,7 @@ const draft=(id,quantity)=>cloudDraft({kind:'tcm-cloud',version:1,id,action:'進
 ]});
 const closeTick=()=>new Promise(setImmediate);
 
-async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer=setTimeout}={}){
+async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer=setTimeout,summaryCells=false,lookupKey=receiptKey}={}){
  const storage=new Map(initial?[[KEY,JSON.stringify(initial)]]:[]);
  const dom=new Map(),dialogs=[],warnings=[],writes=[],links=[],external=[];
  const $=sel=>{
@@ -33,7 +33,15 @@ async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer
   price.dataset.priceKey=key;price.closest=()=>({querySelector:()=>({textContent:''})});
   return {qty,price};
  });
- const host={querySelector:$,querySelectorAll:sel=>sel==='.receipt-qty'?inputs.map(i=>i.qty):sel==='.receipt-price'?inputs.map(i=>i.price):[]};
+ const host={querySelector:$,querySelectorAll:sel=>{
+  if(summaryCells&&(sel==='[data-after]'||sel==='[data-amount]')){
+   const attr=sel==='[data-after]'?'after':'amount';
+   return inputs.slice(0,10).map(({qty},i)=>{
+    const cell=$(attr+i);cell.dataset[attr]=qty.dataset.key;return cell;
+   });
+  }
+  return sel==='.receipt-qty'?inputs.map(i=>i.qty):sel==='.receipt-price'?inputs.map(i=>i.price):[];
+ }};
  const localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
  let ledger=[],stock=4,afterWrite,issued=0;
  const directLog=async()=>({text:async()=>JSON.stringify([ledgerHeader,...ledger.map(d=>[d.id,JSON.stringify({draft:d})])])});
@@ -51,7 +59,7 @@ async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer
  };
  const deps={cloudDraft,localStorage,directLog,directReview,csvRows:JSON.parse};
  const recover=new Function(...Object.keys(deps),sourceOf('pending-recovery.mjs')+'\nreturn {lookupPostedTransaction,recoverPendingTransaction}')( ...Object.values(deps));
- const mountDeps={...stockFilters,receiptEntryDialog:()=>()=>{},...deps,...recover,receiptKey,receiptLines,sortReceiptRows,receiptPrice,priceCents,money,pricingTotal,
+ const mountDeps={...stockFilters,receiptEntryDialog:()=>()=>{},...deps,...recover,receiptKey:lookupKey,receiptLines,sortReceiptRows,receiptPrice,priceCents,money,pricingTotal,
   document:{querySelector:()=>host,body:{append(){}},createElement:()=>({append(input){this.input=input;},submit(){external.push(JSON.parse(this.input.value));},remove(){}})},
   navigator:{locks:{request:async(_key,fn)=>fn()}},LOSS_ENDPOINT:'https://example.invalid',window:{addEventListener(){},removeEventListener(){}},crypto:{randomUUID:()=>issued++?oldId.slice(4):normalId.slice(4)},
   setTimeout:retryTimer,loadReceiptGridCatalog:readCatalog||(async()=>({sources:catalog,rows:catalog.map(r=>({...r,bottles:stock}))})),watchSupplierCatalog:()=>()=>{},
@@ -65,6 +73,33 @@ async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer
   qty:(v,i=0)=>{const {qty}=inputs[i];qty.value=v;qty.oninput();},price:(v,i=0)=>{const {price}=inputs[i];price.value=v;price.oninput();},links,
   submit:()=>$('#receipt-form').onsubmit({preventDefault(){}}),recover:()=>$('#receipt-process').onclick(),ledger:d=>ledger.push(d),stock:()=>stock,race:f=>{afterWrite=f}};
 }
+
+test('editing one receipt line updates amounts and stock without rescanning all rows per visible cell',async()=>{
+ const catalog=Array.from({length:100},(_,i)=>({...row,code:'ITEM-'+i,unitPriceCents:18000}));
+ let lookups=0;
+ const f=await fixture({catalog,summaryCells:true,lookupKey:r=>{lookups++;return receiptKey(r);}});
+ assert.equal(f.$('after0').textContent,'—');
+ f.qty('2');
+ lookups=0;
+ f.price('125');
+ assert.equal(f.$('after0').textContent,'6 瓶');
+ assert.match(f.$('amount0').textContent,/250/);
+ assert.ok(lookups<10,'unrelated rows should not be scanned again on input');
+ f.qty('');
+ assert.equal(f.$('amount0').textContent,'—');
+ assert.equal(f.$('after0').textContent,'—');
+});
+
+test('a draft-only item does not enter the shared live receipt catalogue',async()=>{
+ const live=[row];
+ const f=await fixture({readCatalog:async()=>({sources:[source],rows:live})});
+ f.qty('1');await f.submit();
+ const changed=draft(normalId,1);
+ changed.lines.push({sheet:source.name,code:'TEMP2',name:'補登草稿',create:true,quantity:1,unitPriceCents:5000});
+ await f.dialogs[0].post(changed,{confirm:false});
+ assert.match(f.$('#receipt-summary').textContent,/已填 2 項/);
+ assert.equal(live.length,1);
+});
 
 test('return from preview keeps revised quantities without creating pending; next confirmation posts once',async()=>{
  const f=await fixture();f.qty('5');await f.submit();

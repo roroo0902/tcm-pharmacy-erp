@@ -24,9 +24,12 @@ function erpOrderSources_(ss=SpreadsheetApp.openById(ERP.inventory),readHeaders=
 function erpSupplierHeaders_(name,rows){
  if(rows[0]?.[1]!=='編號'||rows[0]?.[3]!=='藥品名稱'||rows[0]?.[4]!=='價格'||rows[1]?.[6]!=='未拆封')throw Error(name+' 欄位格式不符，請依標準庫存表建立');
 }
-function erpSupplierInventoryCatalog_(includeVendorCodes=false,readById=null){
+function erpCatalogColumns_(includeVendorCodes){
+ return [[1,2],[3,7],[10,includeVendorCodes?13:12]];
+}
+function erpSupplierInventoryCatalog_(includeVendorCodes=false,readById=null,liveRegistry=null){
  // Standalone deployments without the overview module still discover suppliers by tab name.
- const config=typeof erpInventoryRegistry_==='function'?erpInventoryRegistry_(true):null;
+ const config=liveRegistry||(typeof erpInventoryRegistry_==='function'?erpInventoryRegistry_(true):null);
  const sources=config?config.sources:erpOrderSources_(SpreadsheetApp.openById(ERP.inventory),false);
  const sheets={},vendorEditColumns={};
  if(!sources.length)return {sources,sheets};
@@ -39,7 +42,7 @@ function erpSupplierInventoryCatalog_(includeVendorCodes=false,readById=null){
  }
  const ranges=[];
  const plans=sources.map((source,i)=>{
-  const start=ranges.length,columns=[[1,2],[3,7],[10,includeVendorCodes?13:12]];
+  const start=ranges.length,columns=erpCatalogColumns_(includeVendorCodes);
   const vendorColumns=[];
   if(includeVendorCodes){
    for(const header of vendorHeaders){

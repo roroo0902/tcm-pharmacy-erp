@@ -89,16 +89,16 @@ function erpPageStartup_(page) {
       console.warn('Interactive daily read required.');
     }
   } else if (page !== 'backup') {
-    if (page === 'orders' && typeof erpOrderInitialReads_ === 'function') {
+    const input = page === 'orders' ? {orderGrid:true} : page === 'receive' ? {receipt:true} : {supplierGrid:true};
+    if ((page === 'orders' || page === 'receive') && typeof erpGridInitialReads_ === 'function') {
       try {
-        const initial = erpOrderInitialReads_();
+        const initial = erpGridInitialReads_(input);
         if (initial) reads.push(...initial);
       } catch (error) {
         // Missing roster or mixed-filter failure must not prevent independent reads.
-        console.warn('Loading order catalog and staff separately.');
+        console.warn('Loading supplier catalog and staff separately.');
       }
     }
-    const input = page === 'orders' ? {orderGrid:true} : page === 'receive' ? {receipt:true} : {supplierGrid:true};
     if (!reads.length) read('readOrderCatalog', input);
     if (page === 'shortage') read('readShortage', {view:'summary'});
   }

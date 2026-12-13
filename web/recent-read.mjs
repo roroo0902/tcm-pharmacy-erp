@@ -23,14 +23,19 @@ export function createReadCache(ttlMs, now = Date.now, timeoutMs = 60000) {
   }).finally(() => clearTimeout(timer));
   return entry.pending;
  }
- return {read, clear: () => { current = undefined; }};
+ function peek() {
+  if (current && now() < current.expires) return current.value;
+ }
+ return {read, peek, clear: () => { current = undefined; }};
 }
 
 // Import this singleton through the same URL even when route modules are versioned.
 export const supplierCache = createReadCache(60000);
 export const receiptGridCache = createReadCache(60000);
+export const overviewCache = createReadCache(60000);
 
 export function clearCatalogReads() {
  supplierCache.clear();
  receiptGridCache.clear();
+ overviewCache.clear();
 }

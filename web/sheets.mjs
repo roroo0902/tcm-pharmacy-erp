@@ -1,11 +1,12 @@
 import {sourceCards,sourceCardStyles} from './source-cards.mjs';
 import {stockFilterStyles,filterHeading} from './stock-filters.mjs';
 import {mountOverviewPicker} from './overview-picker.mjs';
-import {clearCatalogReads} from './recent-read.mjs';
+import {clearCatalogReads,overviewCache} from './recent-read.mjs';
+import {loadOverview,previousOverview} from './overview-read.mjs';
 import {beginProcessing,isProcessing} from './processing-screen.mjs';
 import {exportInventory,filterInventory,selectInventory,inventoryLabels,matchesInventoryScope} from './inventory-export.mjs?v=overviewCards1';
 import {overviewTable} from './overview-table.mjs';
-import {directEnabled,runDirect,directPollMs} from './direct-sync.mjs?v=release20261120r1';
+import {directEnabled,hostedEnabled,runDirect,directPollMs} from './direct-sync.mjs?v=release20261120r1';
 import {SHEET_ID,SOURCES,parseSheet,sheetUrl,exportUrl} from './sheets-data.mjs?v=stockread20261119';
 import {overviewStyles} from './overview-layout.mjs';
 export function mountSheets({esc,fmt}){
@@ -119,23 +120,71 @@ export function mountSheets({esc,fmt}){
   if(busy) return showSyncDialog();
   return sync({showDialog:true});
  }
- async function sync({showDialog=false}={}){if(busy||!alive)return;busy=true;drawSources();$('#cloud-export').disabled=true;$('#cloud-export-status').textContent='正在同步，完成後即可匯出。';$('#cloud-refresh').disabled=true;$('#cloud-status').textContent='正在向 Google 讀取最新內容…';try{if(showDialog)showSyncDialog();const snapshot=directEnabled()?await runDirect('readOverviewCatalog'):null;
- if(snapshot){sources=snapshot.sources;registry=snapshot.registry??sources;}else {sources=SOURCES;registry=sources;}
- for(const gid of snapshots.keys())if(!sources.some(s=>s.gid===gid))snapshots.delete(gid);
- errors.clear();
- await Promise.all(sources.map(async s=>{try{
-  let rows;
-  if(snapshot){
-   const values=snapshot.sheets[s.name];
-   if(!values)throw Error('來源缺少 '+s.name);
-   rows=parseSheet(values,s);
-  }else{
-   const response=await fetch(exportUrl(s),{credentials:'omit',cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(25000)])});
-   if(!response.ok)throw Error('Google 回應 '+response.status);
-   if(!response.headers.get('content-type')?.includes('text/csv'))throw Error('來源需要登入或未提供資料');
-   rows=parseSheet(await response.text(),s);
+ function showCatalog({snapshot,readAt}){
+  sources=snapshot.sources;
+  registry=snapshot.registry??sources;
+  errors.clear();
+  for(const gid of snapshots.keys())if(!sources.some(s=>s.gid===gid))snapshots.delete(gid);
+  for(const source of sources){
+   try{
+    const values=snapshot.sheets[source.name];
+    if(!values)throw Error('來源缺少 '+source.name);
+    snapshots.set(source.gid,{rows:parseSheet(values,source),time:readAt});
+   }catch(error){errors.set(source.gid,error.message);}
   }
-  if(!alive)return;snapshots.set(s.gid,{rows,time:Date.now()});errors.delete(s.gid);}catch(e){if(alive)errors.set(s.gid,e.name==='TimeoutError'?'讀取逾時':e.message==='Failed to fetch'?'連線或分享權限有變，請重試':e.message);}}));}catch(e){errors.set('catalog',e.message);}finally{loadingScreen?.close();loadingScreen=null;busy=false;if(alive){$('#cloud-refresh').disabled=false;$('#cloud-status').textContent=errors.has('catalog')?'廠商設定讀取失敗：'+errors.get('catalog')+'；保留上次資料，請重新同步。':errors.size?`有 ${errors.size} 個分頁同步失敗；成功分頁已更新，舊資料已標示。`:`已同步 ${sources.length} 個分頁 · ${time(Date.now())}`;draw();}}}
+ }
+ async function sync({showDialog=false,initial,previous}={}){
+  if(busy||!alive)return;
+  busy=true;
+  $('#cloud-export').disabled=true;
+  $('#cloud-export-status').textContent='正在同步，完成後即可匯出。';
+  $('#cloud-refresh').disabled=true;
+  $('#cloud-status').textContent=previous
+   ? '顯示 '+time(previous.readAt)+' 的庫存，正在更新…'
+   : '正在向 Google 讀取最新內容…';
+  if(previous)draw();else drawSources();
+  let readAt;
+  try{
+   if(showDialog)showSyncDialog();
+   if(directEnabled()){
+    const read=()=>runDirect('readOverviewCatalog');
+    const result=hostedEnabled()?await loadOverview(read,initial):{snapshot:await read(),readAt:Date.now()};
+    if(!alive)return;
+    showCatalog(result);
+    readAt=result.readAt;
+    if(errors.size&&hostedEnabled())overviewCache.clear();
+   }else{
+    sources=SOURCES;
+    registry=sources;
+    errors.clear();
+    await Promise.all(sources.map(async source=>{
+     try{
+      const response=await fetch(exportUrl(source),{credentials:'omit',cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(25000)])});
+      if(!response.ok)throw Error('Google 回應 '+response.status);
+      if(!response.headers.get('content-type')?.includes('text/csv'))throw Error('來源需要登入或未提供資料');
+      const rows=parseSheet(await response.text(),source);
+      if(alive)snapshots.set(source.gid,{rows,time:Date.now()});
+     }catch(e){
+      if(alive)errors.set(source.gid,e.name==='TimeoutError'?'讀取逾時':e.message==='Failed to fetch'?'連線或分享權限有變，請重試':e.message);
+     }
+    }));
+    readAt=Date.now();
+   }
+  }catch(e){
+   errors.set('catalog',e.message);
+  }finally{
+   loadingScreen?.close();
+   loadingScreen=null;
+   busy=false;
+   if(alive){
+    $('#cloud-refresh').disabled=false;
+    $('#cloud-status').textContent=errors.has('catalog')?'廠商設定讀取失敗：'+errors.get('catalog')+'；保留上次資料，請重新同步。'
+     :errors.size?`有 ${errors.size} 個分頁同步失敗；成功分頁已更新，舊資料已標示。`
+     :`已同步 ${sources.length} 個分頁 · ${time(readAt)}`;
+    draw();
+   }
+  }
+ }
  const table=$('#cloud-table');
  table.onclick=event=>{
   const button=event.target.closest('button[data-sort]');
@@ -151,6 +200,14 @@ export function mountSheets({esc,fmt}){
  };
  $('#cloud-search').oninput=()=>{page=0;draw();};
  $('#cloud-prev').onclick=()=>{page--;draw();};$('#cloud-next').onclick=()=>{page++;draw();};$('#cloud-refresh').onclick=()=>{clearCatalogReads();return sync({showDialog:true});};
- const onVisible=()=>{if(!document.hidden)sync();};document.addEventListener('visibilitychange',onVisible);const timer=setInterval(()=>{if(!document.hidden)sync();},directEnabled()?directPollMs():60000);window.addEventListener('erp-synced',onSynced);draw();sync({showDialog:true});return()=>{alive=false;loadingScreen?.close();loadingScreen=null;window.removeEventListener('erp-synced',onSynced);controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
+ const onVisible=()=>{if(!document.hidden)sync();};
+ document.addEventListener('visibilitychange',onVisible);
+ const timer=setInterval(()=>{if(!document.hidden)sync();},directEnabled()?directPollMs():60000);
+ window.addEventListener('erp-synced',onSynced);
+ const initial=hostedEnabled()&&document.getElementById('erp-overview-start');
+ const previous=hostedEnabled()&&previousOverview();
+ if(previous)showCatalog(previous);else draw();
+ sync({initial,previous,showDialog:!initial&&!previous});
+ return()=>{alive=false;loadingScreen?.close();loadingScreen=null;window.removeEventListener('erp-synced',onSynced);controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
 }
 

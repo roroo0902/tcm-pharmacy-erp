@@ -51,8 +51,8 @@ test('only fixed read plans run on initial GET, behind both gates',()=>{
  assert.deepEqual(serve('orders',{erpDirect(){throw Error('retry');}}).initial.reads,[]);
 });
 
-test('ledger dates and the planning comparison use the default form inputs',()=>{
- assert.deepEqual(serve('loss').initial.reads[0].input,{date:'2026-12-13'});
+test('daily audit runs after the form mounts while planning uses default form dates',()=>{
+ assert.deepEqual(serve('loss').calls,['readStaff']);
  const first=serve('orderPlanning').initial.reads[0];
  assert.deepEqual(first.input,{sheet:'科達單方',start:'2026-12-10',end:'2026-12-13'});
  assert.deepEqual(first.value.legacy,[['','編號']]);

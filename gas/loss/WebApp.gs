@@ -65,8 +65,6 @@ function erpPageStartup_(page) {
     };
     batch(ERP.inventory, [['inventory',ERP.log,'I',9],['loss',LOSS3.log,'N',14]]);
     batch(ERP.orders, [['orders',ERP.orderLog,'I',9]]);
-  } else if (page === 'loss') {
-    read('readDailyLossGrid', {date:periodToday_()});
   } else if (page === 'orderPlanning') {
     const end = periodToday_(), start = new Date(Date.parse(end) - 3 * 86400000).toISOString().slice(0,10);
     const result = read('readLossPlanning', {sheet:'科達單方',start,end});
@@ -81,11 +79,12 @@ function erpPageStartup_(page) {
     } catch (error) {
       // The original CSV comparison is still available in the browser.
     }
-  } else if (page !== 'backup') {
+  } else if (page !== 'backup' && page !== 'loss') {
     const input = page === 'orders' ? {orderGrid:true} : page === 'receive' ? {receipt:true} : {supplierGrid:true};
     read('readOrderCatalog', input);
     if (page === 'shortage') read('readShortage', {view:'summary'});
   }
+  // Let the daily form display progress while its locked audit runs after mount.
   if (['orders','receive','items','photoReceive','loss','orderPlanning'].includes(page)) read('readStaff');
   return {page, reads, readAt:Date.now()};
 }

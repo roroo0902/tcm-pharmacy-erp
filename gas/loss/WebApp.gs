@@ -86,7 +86,7 @@ function erpPageStartup_(page) {
     read('readOrderCatalog', input);
     if (page === 'shortage') read('readShortage', {view:'summary'});
   }
-  if (['orders','receive','items','loss','orderPlanning'].includes(page)) read('readStaff');
+  if (['orders','receive','items','photoReceive','loss','orderPlanning'].includes(page)) read('readStaff');
   return {page, reads, readAt:Date.now()};
 }
 function doPost(e){loss3Actor_();const text=String(e&&e.parameter&&e.parameter.payload||'');if(text.length>300000)throw Error('清單過大');const d=JSON.parse(text);if(d.kind==='tcm-cloud'){CloudTransaction.cloudDraft(d);return HtmlService.createHtmlOutput(erpHtml_(text)).addMetaTag('viewport','width=device-width, initial-scale=1').setTitle('藥庫雲端同步確認');}loss3Draft_(text);return HtmlService.createHtmlOutput(loss3Html_(text)).addMetaTag('viewport','width=device-width, initial-scale=1').setTitle('每日耗損｜確認差額');}

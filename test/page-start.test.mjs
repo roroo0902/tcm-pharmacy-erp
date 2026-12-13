@@ -41,7 +41,7 @@ test('only fixed read plans run on initial GET, behind both gates',()=>{
   assert.equal(calls.includes('commit'),false);
   assert.equal(calls.includes('readLossPeriod'),false);
   assert.equal(calls.includes('readShortage'),page==='shortage');
-  assert.equal(calls.includes('readStaff'),['orders','receive','items'].includes(page));
+  assert.equal(calls.includes('readStaff'),['orders','receive','items','photoReceive'].includes(page));
  }
  assert.deepEqual(serve('backup').calls,[]);
  assert.equal(serve('__proto__').initial,undefined);

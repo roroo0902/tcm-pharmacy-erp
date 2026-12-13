@@ -5,6 +5,14 @@ function erpDirect(operation,input,token){
  if(!email||!allowed.includes(email.toLowerCase()))throw Error('此帳號尚未獲准使用藥庫站內同步');
  loss3Actor_();
  if(operation==='readStaff'){
+  if(typeof Sheets!=='undefined'&&Sheets.Spreadsheets?.Values?.get){
+   const rows=Sheets.Spreadsheets.Values.get(LOSS3.inventory,"'員工名冊'!B:B",{valueRenderOption:'FORMATTED_VALUE'}).values||[];
+   if(rows.length>10000)throw Error('員工名冊範圍過大');
+   if(String(rows[0]?.[0]??'').trim()!=='員工姓名')throw Error('員工名冊 B1 應為員工姓名');
+   const names=[...new Set(rows.slice(1).map(r=>String(r[0]??'').trim()).filter(Boolean))];
+   if(!names.length)throw Error('員工名冊尚未填寫姓名');
+   return {names};
+  }
   const sh=SpreadsheetApp.openById(LOSS3.inventory).getSheetByName('員工名冊');
   if(!sh)throw Error('找不到員工名冊工作表');
   const last=sh.getLastRow();if(last>10000)throw Error('員工名冊範圍過大');
@@ -71,30 +79,14 @@ function erpDailyLossGrid_(input){
  try{
   const ss=SpreadsheetApp.openById(LOSS3.inventory),sources=erpOrderSources_(ss,false),sheets={},loss=[],completion={};
   if(!sources.length)return {sources,sheets,date,loss,completion,readAt:new Date().toISOString()};
-  const ranges=sources.flatMap(({name})=>{
-   const title="'"+name.replace(/'/g,"''")+"'";
-   const last=Math.max(2,ss.getSheetByName(name).getLastRow());
-   if(last>10000)throw Error('來源範圍異常');
-   return ['B1:B'+last,'D1:D'+last,'E1','F1:G'+last].map(range=>title+'!'+range);
-  });
-  const inventory=Sheets.Spreadsheets.get(LOSS3.inventory,{ranges,fields:'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue(formulaValue),effectiveFormat(numberFormat(type))))))'});
-  const grids=new Map((inventory.sheets||[]).map(sh=>[sh.properties.sheetId,sh.data]));
+  const grids=periodInventoryGrids_(ss,sources,{daily:true});
   const ledger=lossLedgerReadScoped_(ss,date),latestStatus=new Map();
   let completionError='';
   try{for(const r of periodStatusRows_(ss).rows)if(loss3Date_(r[0])===date)latestStatus.set(r[1],r);}
   catch(e){completionError=e.message;}
   for(const source of sources){
-   const grid=grids.get(source.gid),byColumn=new Map((grid||[]).filter(g=>!g.startRow).map(g=>[g.startColumn,g.rowData||[]]));
-   if([1,3,4,5].some(c=>!byColumn.has(c)))throw Error(source.name+' 庫存品項來源未完整讀取');
-   const count=Math.max(...[...byColumn.values()].map(rows=>rows.length));
-   if(count>10000)throw Error('來源範圍異常');
-   const cell=(row,col,offset=0)=>byColumn.get(col)[row]?.values?.[offset];
-   const display=c=>c?.formattedValue??'';
-   const raw=c=>c?.effectiveValue?.stringValue??c?.effectiveValue?.numberValue??c?.effectiveValue?.boolValue??display(c);
+   const {values,rows,cell}=grids.get(source.gid),count=values.length;
    const stock=c=>['DATE','TIME','DATE_TIME'].includes(c?.effectiveFormat?.numberFormat?.type)?null:c?.effectiveValue?.numberValue;
-   const values=Array.from({length:count},(_,i)=>['',raw(cell(i,1)),'',raw(cell(i,3))]);
-   const rows=Array.from({length:count},(_,i)=>['',display(cell(i,1)),'',display(cell(i,3)),display(cell(i,4)),'',display(cell(i,5,1))]);
-   erpSupplierHeaders_(source.name,rows);
    const snap=lossLedgerSnapshotRows_(values,source,[date],ledger);
    completion[source.name]={date,sheet:source.name,...(completionError?{error:completionError}:periodCompletionState_(snap,date,latestStatus.get(source.name)))};
    sheets[source.name]=rows;
@@ -116,8 +108,9 @@ function lossLedgerPlanning_(input){
  const start=loss3Date_(input?.start),end=loss3Date_(input?.end),days=(Date.parse(end)-Date.parse(start))/86400000+1;
  if(!Number.isInteger(days)||days<1||days>63||end>periodToday_())throw Error('請選擇不超過今天的 1 至 63 天期間');
  const lock=LockService.getScriptLock();if(!lock.tryLock(30000))throw Error('其他交易處理中');
- try{const ss=SpreadsheetApp.openById(LOSS3.inventory),source=erpOrderSources_().find(s=>s.name===input.sheet);if(!source)throw Error('廠商分類不存在');
- const dates=Array.from({length:days},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)),ledger=lossLedgerRead_(ss),snap=lossLedgerSnapshot_(ss,source,dates,ledger),sh=ss.getSheetByName(source.name),grid=sh.getRange(1,1,Math.max(2,sh.getLastRow()),13).getDisplayValues();
+ try{const ss=SpreadsheetApp.openById(LOSS3.inventory),sources=erpOrderSources_(ss,false),source=sources.find(s=>s.name===input.sheet);if(!source)throw Error('廠商分類不存在');
+ const inventory=periodInventoryGrids_(ss,sources,{sheet:source.name});
+ const dates=Array.from({length:days},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)),ledger=lossLedgerRead_(ss),snap=lossLedgerSnapshotRows_(inventory.get(source.gid).values,source,dates,ledger),sh=ss.getSheetByName(source.name),grid=sh.getRange(1,1,Math.max(2,sh.getLastRow()),13).getDisplayValues();
  grid[0].push(...dates);grid[1].push(...dates.map(d=>'日一二三四五六'[new Date(d).getUTCDay()]));let i=0;
  for(const row of grid.slice(2)){if(!String(row[3]||'').trim()){row.push(...dates.map(()=>''));continue;}const r=snap.rows[i++];row.push(...dates.map(d=>r.errors[d]?'待核對':r.values[d]??''));}
  return {values:grid,source:'每日耗損明細'};

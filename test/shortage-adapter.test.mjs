@@ -14,7 +14,9 @@ function harness(){
  const book=id=>({getSheetByName:name=>{const s=state[id].find(s=>s.name===name);return s?sheet(s):null;},getSheets:()=>state[id].map(sheet)});
  const ctx=vm.createContext({console,ERP:{inventory:'inventory',orders:'orders',log:'藥庫_同步紀錄',orderLog:'藥庫_訂貨紀錄'},Session:{getActiveUser:()=>({getEmail:()=> 'fixture@example.invalid'})},erpOrderSources_:()=>[{name:item.sheet}],SpreadsheetApp:{openById:book},LockService:{getScriptLock:()=>({tryLock:()=>lockAvailable,releaseLock:()=>released++})},Sheets:{Spreadsheets:{Values:{batchGet:(id,{ranges})=>({valueRanges:ranges.map(range=>{
   const name=range.slice(1,-5).replaceAll("''","'");
-  return {values:copy(state[id].find(sheet=>sheet.name===name).values)};
+  const source=state[id].find(sheet=>sheet.name===name);
+  if(!source)throw Error('Unable to parse range: '+range);
+  return {values:copy(source.values)};
  })})},batchUpdate:({requests},id)=>{
   if(fail)throw Error('fixture batch rejected');const next=copy(state);batches.push(copy({requests,id}));
   for(const r of requests){if(r.addSheet){const p=r.addSheet.properties;if(next[id].some(s=>s.id===p.sheetId||s.name===p.title))throw Error('duplicate sheet');next[id].push({id:p.sheetId,name:p.title,values:[]});continue;}
@@ -47,4 +49,32 @@ test('summary matches full progress for embedded and manual allocations, includi
  assert.deepEqual(summary().progress[id],{ordered:0,received:2,outstanding:0,toOrder:8,progress:'partial',invalidAllocations:1});
  assert.deepEqual(Object.keys(summary()).sort(),['progress','records','substitutions']);
  assert.equal(h.read().events.filter(e=>e.allocation).length,2);
+});
+
+test('a configured shortage summary reads both workbooks without enumerating their tabs',()=>{
+ const h=harness();
+ h.save(request('open'));
+ h.save(request('alt',{id:'SU-12345678-1234-1234-1234-123456789abc',revision:0,from:item,to:{...item,code:'QA2',name:'測試藥二'},priority:1,note:'',status:'pending',actor:'隔離測試員'},'substitution'));
+ for(const [kind,action] of [['order','訂貨'],['receipt','進貨']])h.log(kind,{draft:{id:'ERP-'+kind,action,lines:[{...item,quantity:3}]}});
+ const reads=[],api=h.ctx.Sheets.Spreadsheets.Values,batchGet=api.batchGet;
+ api.batchGet=(id,args)=>{reads.push([id,args.ranges.length]);return batchGet(id,args);};
+ h.ctx.SpreadsheetApp.openById=()=>assert.fail('unexpected metadata scan');
+ const summary=h.ctx.shortageSummary_();
+ assert.equal(summary.records.length,1);
+ assert.equal(summary.substitutions.length,1);
+ assert.deepEqual(reads,[['inventory',4],['orders',1]]);
+});
+
+test('absent shortage tabs are empty, but rejected, incomplete and invalid reads surface errors',()=>{
+ const h=harness(),api=h.ctx.Sheets.Spreadsheets.Values;
+ assert.deepEqual(structuredClone(h.ctx.shortageSummary_()),{records:[],substitutions:[],progress:{}});
+ h.save(request('open'));
+ assert.equal(h.ctx.shortageSummary_().records.length,1);
+ h.ctx.SpreadsheetApp.openById=()=>assert.fail('only missing ranges need a metadata scan');
+ api.batchGet=()=>{throw Error('Permission denied');};
+ assert.throws(()=>h.ctx.shortageSummary_(),/Permission denied/);
+ api.batchGet=()=>({valueRanges:[]});
+ assert.throws(()=>h.ctx.shortageSummary_(),/未完整讀取/);
+ api.batchGet=()=>({valueRanges:[{values:[['bad header']]}]});
+ assert.throws(()=>h.ctx.shortageReadTables_('orders',['藥庫_訂貨紀錄']),/表頭不符/);
 });

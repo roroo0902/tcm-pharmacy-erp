@@ -10,6 +10,7 @@ import {mountOrderGrid} from './order-grid.mjs?v=orderLabel20261128';
 import {installStaffSelectors} from './staff.mjs?v=allstaff20261030';
 import {setupDirect} from './direct-sync.mjs?v=release20261120r1';
 import {mountGoogleEntry,restoreGooglePage} from './google-entry.mjs?v=readspeed20261127';
+import {installPageReads,clearPageReads} from './initial-reads.mjs';
 import {mountReceiptGrid} from './receive-grid.mjs?v=receiptLabel20261128';
 import {mountCloudEntry,mountCloudHistory} from './cloud-entry.mjs?v=orderLabel20261128';
 import {mountPhotoReceive} from './photo-receive.mjs?v=photoCatalogInline20261212';
@@ -93,6 +94,17 @@ window.addEventListener('hashchange',()=>{
  render();
 });
 window.addEventListener('beforeunload',e=>{if(cloudCleanup.hasUnsavedChanges?.()){e.preventDefault();e.returnValue='';}});window.addEventListener('storage',e=>{if(e.key===KEY&&ready&&!isProcessing()&&!cloudCleanup.hasUnsavedChanges?.()){try{read();render();message('已載入其他分頁的最新資料');}catch(err){message(err.message,true);}}});
-async function start(){mountReleasePolish();const orderRequest=await restoreGooglePage(globalThis.google,location);const setEntryConnected=mountGoogleEntry();setupDirect(setEntryConnected);installStaffSelectors();const loaded=loadLegacy(()=>localStorage,KEY);data=loaded.data;ledger=loaded.ledger;ready=true;render();if(orderRequest)resumeOrderOutput(orderRequest);if(loaded.error)message('舊本機資料無法讀取，已保留原資料；雲端功能仍可使用。請由備份頁保留原始資料後再處理。',true);}
+async function start(){
+ mountReleasePolish();
+ const page=globalThis.google?.script?.run && installPageReads(document.getElementById('erp-page-start'));
+ let orderRequest;
+ if(page&&Object.hasOwn(titles,page))location.hash=page;
+ else {clearPageReads();orderRequest=await restoreGooglePage(globalThis.google,location);}
+ const setEntryConnected=mountGoogleEntry();setupDirect(setEntryConnected);installStaffSelectors();
+ const loaded=loadLegacy(()=>localStorage,KEY);data=loaded.data;ledger=loaded.ledger;ready=true;
+ try{render();}finally{setTimeout(clearPageReads,0);}
+ if(orderRequest)resumeOrderOutput(orderRequest);
+ if(loaded.error)message('舊本機資料無法讀取，已保留原資料；雲端功能仍可使用。請由備份頁保留原始資料後再處理。',true);
+}
 start().catch(e=>message(e.message,true));
 

@@ -43,7 +43,7 @@ async function client(t){
  t.after(()=>{for(const [k,v] of Object.entries(saved))if(v===undefined)delete globalThis[k];else globalThis[k]=v;});
  globalThis.google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:o=>({requestAccessToken:()=>queueMicrotask(()=>o.callback({access_token:'test-only',expires_in:3600}))})}}};
  globalThis.document={querySelectorAll:()=>[],querySelector:()=>null};globalThis.window={dispatchEvent:()=>{}};
- const source=fs.readFileSync('web/direct-sync.mjs','utf8').replace("'../src/order-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/src/order-label.mjs').href)).replace("'./receipt-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-label.mjs').href)).replace("'./catalog-events.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/catalog-events.mjs').href)).replace("'./order-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-add.mjs').href)).replace("'./receipt-review-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-review-add.mjs').href)).replace("'./order-print.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-print.mjs').href)).replace("'./loss-unified.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/loss-unified.mjs').href)).replace("'./processing-screen.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/processing-screen.mjs').href)).replace("import {DIRECT} from './direct-config.mjs';","const DIRECT={enabled:true,clientId:'test-client',deploymentId:'api-deployment',pollMs:15000};");
+ const source=fs.readFileSync('web/direct-sync.mjs','utf8').replace("'../src/order-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/src/order-label.mjs').href)).replace("'./receipt-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-label.mjs').href)).replace("'./initial-reads.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/initial-reads.mjs').href)).replace("'./catalog-events.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/catalog-events.mjs').href)).replace("'./order-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-add.mjs').href)).replace("'./receipt-review-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-review-add.mjs').href)).replace("'./order-print.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-print.mjs').href)).replace("'./loss-unified.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/loss-unified.mjs').href)).replace("'./processing-screen.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/processing-screen.mjs').href)).replace("import {DIRECT} from './direct-config.mjs';","const DIRECT={enabled:true,clientId:'test-client',deploymentId:'api-deployment',pollMs:15000};");
  const mod=await import('data:text/javascript;base64,'+Buffer.from(source+'\n//'+serial++).toString('base64'));
  return mod;
 }
@@ -187,6 +187,17 @@ test('API snapshot stays stable when transport reorders nested object keys',()=>
  c.erpDirect('commit',b,c.erpDirect('preview',a).token);
  b.lines[0].total=2;
  assert.throws(()=>c.erpDirect('commit',b,c.erpDirect('preview',a).token));
+});
+
+test('staff lookup takes a single formatted column read when available',()=>{
+ const {c}=server();
+ let values=[['員工姓名'],[' 甲 '],[],['乙'],['乙']];
+ c.Sheets={Spreadsheets:{Values:{get(id,range){
+  assert.equal(id,'stock');assert.equal(range,"'員工名冊'!B:B");return {values};
+ }}}};
+ assert.deepEqual(Array.from(c.erpDirect('readStaff').names),['甲','乙']);
+ values=[['bad']];assert.throws(()=>c.erpDirect('readStaff'),/B1/);
+ values=[['員工姓名']];assert.throws(()=>c.erpDirect('readStaff'),/尚未填寫/);
 });
 
 test('staff RPC reads only B names, trims blanks, deduplicates and checks header',()=>{

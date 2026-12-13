@@ -7,6 +7,7 @@ import {orderHistoryOutputLink} from './order-print.mjs';
 import {lossCompletionPreview,assertLossCompletion} from './loss-unified.mjs';
 import {beginProcessing,isProcessing} from './processing-screen.mjs';
 import {DIRECT} from './direct-config.mjs';
+import {takePageRead} from './initial-reads.mjs';
 export const hostedEnabled=()=>!!globalThis.google?.script?.run;
 export const directEnabled=()=>hostedEnabled()||(DIRECT.enabled&&!!DIRECT.clientId&&!!DIRECT.deploymentId);
 const scopes=['https://www.googleapis.com/auth/spreadsheets','https://www.googleapis.com/auth/script.container.ui','https://www.googleapis.com/auth/userinfo.email'];
@@ -60,6 +61,10 @@ export function authorize(){
 }
 export async function runDirect(operation,draft,previewToken){
  if(hostedEnabled()){
+  if(operation.startsWith('read')){
+   const initial=takePageRead(operation,draft);
+   if(initial)return initial;
+  }
   if(operation==='readOverviewCatalog')return new Promise((resolve,reject)=>google.script.run.withSuccessHandler(resolve).withFailureHandler(e=>reject(Error(e.message||'庫存讀取失敗'))).erpOverviewCatalog());
   const call=(op)=>new Promise((resolve,reject)=>google.script.run.withSuccessHandler(resolve).withFailureHandler(e=>reject(Error(e.message||'同步失敗，請重新核對同一筆資料'))).erpHosted(op,draft??null,previewToken??null));
   // Separate executions avoid SpreadsheetApp stale caches after adding a date column.

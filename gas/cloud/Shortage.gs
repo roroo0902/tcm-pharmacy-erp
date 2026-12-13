@@ -53,12 +53,22 @@ function shortageRead_(){const ss=SpreadsheetApp.openById(ERP.inventory),orders=
 // The initial checklist needs exact progress across all dates, but not transaction
 // payloads or historical notes. Read the append-only tables once per workbook.
 function shortageReadTables_(bookId,titles){
- const names=new Set(SpreadsheetApp.openById(bookId).getSheets().map(sheet=>sheet.getName()));
- const present=titles.filter(title=>names.has(title));
  const tables=Object.fromEntries(titles.map(title=>[title,[]]));
- if(!present.length)return tables;
- const ranges=present.map(title=>"'"+title.replace(/'/g,"''")+"'!A:C");
- const response=Sheets.Spreadsheets.Values.batchGet(bookId,{ranges,valueRenderOption:'UNFORMATTED_VALUE'});
+ if(!titles.length)return tables;
+ const read=names=>{
+  const ranges=names.map(title=>"'"+title.replace(/'/g,"''")+"'!A:C");
+  return Sheets.Spreadsheets.Values.batchGet(bookId,{ranges,valueRenderOption:'UNFORMATTED_VALUE'});
+ };
+ let present=titles,response;
+ try{response=read(titles);}catch(error){
+  // Tabs are created on first write. Only probe for missing tabs on a range error.
+  if(!/Unable to parse range|無法(?:剖析|解析)範圍/i.test(String(error?.message||error)))throw error;
+  const names=new Set(SpreadsheetApp.openById(bookId).getSheets().map(sheet=>sheet.getName()));
+  present=titles.filter(title=>names.has(title));
+  if(present.length===titles.length)throw error;
+  if(!present.length)return tables;
+  response=read(present);
+ }
  if(response.valueRanges?.length!==present.length)throw Error('缺藥資料未完整讀取，請重新讀取');
  present.forEach((title,index)=>{
   const values=response.valueRanges[index].values||[];

@@ -335,6 +335,20 @@ function erpWeeklyVerify_(ss,changes){
 
 // Read only: identify standard supplier sheets; optional registry pins IDs across renames.
 function erpOrderSources_(ss=SpreadsheetApp.openById(ERP.inventory),readHeaders=true){
+ // Period and daily reads validate the headers in their grid batch. Resolve all IDs once.
+ if(!readHeaders&&typeof erpInventoryRegistry_==='function'){
+  const config=erpInventoryRegistry_(true);
+  if(config){
+   const metadata=Sheets.Spreadsheets.get(ERP.inventory,{fields:'sheets(properties(sheetId,title))'});
+   const titles=new Map(metadata.sheets.map(({properties:p})=>[p.sheetId,p.title]));
+   return config.sources.map(source=>{
+    const name=titles.get(source.gid);
+    if(!name)throw Error('廠商設定的工作表ID不存在');
+    if(!/^.+(?:單方|複方|OTC)$/.test(name))throw Error('廠商名稱或分類無效');
+    return {...source,name};
+   });
+  }
+ }
  const config=ss.getSheetByName('廠商設定'),tabs=ss.getSheets();let candidates;
  if(config){
   const v=config.getDataRange().getValues();if(v.length>1000||v[0].slice(0,5).join('|')!=='啟用|廠商|類別|工作表ID|顯示順序')throw Error('廠商設定欄位應為：啟用、廠商、類別、工作表ID、顯示順序');
@@ -346,35 +360,46 @@ function erpSupplierHeaders_(name,rows){
  if(rows[0]?.[1]!=='編號'||rows[0]?.[3]!=='藥品名稱'||rows[0]?.[4]!=='價格'||rows[1]?.[6]!=='未拆封')throw Error(name+' 欄位格式不符，請依標準庫存表建立');
 }
 function erpSupplierInventoryCatalog_(includeVendorCodes=false){
- const ss=SpreadsheetApp.openById(ERP.inventory),sources=erpOrderSources_(ss,false),sheets={};
+ // Standalone deployments without the overview module still discover suppliers by tab name.
+ const config=typeof erpInventoryRegistry_==='function'?erpInventoryRegistry_(true):null;
+ const sources=config?config.sources:erpOrderSources_(SpreadsheetApp.openById(ERP.inventory),false);
+ const sheets={},vendorEditColumns={};
  if(!sources.length)return {sources,sheets};
- const titles=sources.map(({name})=>"'"+name.replace(/'/g,"''")+"'!");
+ const title=name=>"'"+name.replace(/'/g,"''")+"'!";
  const vendorHeaders=['廠商品號（補登）','建檔廠商品號'];
- const vendorEditColumns={};
- const headers=includeVendorCodes?erpBatchInventoryRanges_(titles.map(title=>title+'1:1')):[];
+ let headers=[];
+ if(includeVendorCodes){
+  headers=config?erpInventoryRangesById_(sources.map(({gid})=>({sheetId:gid,startRowIndex:0,endRowIndex:1})))
+   :erpBatchInventoryRanges_(sources.map(({name})=>title(name)+'1:1'));
+ }
  const ranges=[];
- const plans=sources.map(({name},i)=>{
-  const start=ranges.length,columns=['B:B','D:G',includeVendorCodes?'K:M':'K:L'];
+ const plans=sources.map((source,i)=>{
+  const start=ranges.length,columns=[[1,2],[3,7],[10,includeVendorCodes?13:12]];
   const vendorColumns=[];
   if(includeVendorCodes){
    for(const header of vendorHeaders){
     const position=(headers[i].values?.[0]||[]).indexOf(header);
     if(position<0)continue;
-    const letter=erpCatalogColumn_(position+1);
-    if(header===vendorHeaders[0])vendorEditColumns[name]=letter;
-    vendorColumns.push(header);
-    columns.push(letter+':'+letter);
+    vendorColumns.push({header,position});
+    columns.push([position,position+1]);
    }
   }
-  ranges.push(...columns.map(range=>titles[i]+range));
-  return {name,start,vendorColumns};
+  for(const [first,last] of columns){
+   ranges.push(config?{sheetId:source.gid,startColumnIndex:first,endColumnIndex:last}
+    :title(source.name)+erpCatalogColumn_(first+1)+':'+erpCatalogColumn_(last));
+  }
+  return {source,start,vendorColumns};
  });
- const values=erpBatchInventoryRanges_(ranges);
- for(const {name,start,vendorColumns} of plans){
+ const values=config?erpInventoryRangesById_(ranges):erpBatchInventoryRanges_(ranges);
+ for(const {source,start,vendorColumns} of plans){
+  if(config)source.name=values[start].name;
+  const name=source.name;
+  if(!/^.+(?:單方|複方|OTC)$/.test(name))throw Error('廠商名稱或分類無效');
   const [codes,details,shortages]=values.slice(start,start+3).map(range=>range.values||[]);
-  const vendors=vendorColumns.map((header,i)=>{
+  const vendors=vendorColumns.map(({header,position},i)=>{
    const col=values[start+3+i].values||[];
    if(col[0]?.[0]!==header)throw Error(name+' 廠商品號欄位已變更，請重新讀取');
+   if(header===vendorHeaders[0])vendorEditColumns[name]=erpCatalogColumn_(position+1);
    return col;
   });
   // Retain the real row numbers, but pack far-right vendor codes directly after M.

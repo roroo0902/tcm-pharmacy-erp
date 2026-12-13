@@ -22,7 +22,43 @@ function periodLegacySnapshot_(ss,source,dates,events){
  const fingerprints={};for(const d of dates)fingerprints[d]=loss3Hash_([source.gid,d,columns[d]||[],rows.map(r=>[r.code,r.name,r.values[d],r.errors[d]||'',events.get(JSON.stringify([d,source.name,r.code]))?.revision||0])]);
  return {rows,fingerprints};
 }
-function periodSnapshot_(ss,source,dates,ledger){return lossLedgerSnapshot_(ss,source,dates,ledger);}
+// Read supplier identity columns and validate every enabled header in one request.
+// A daily grid also needs the formatted values and the date/stock formula guards.
+function periodInventoryGrids_(ss,sources,{daily=false,sheet}={}){
+ const result=new Map();
+ if(!sources.length)return result;
+ const ranges=sources.flatMap(({name})=>{
+  const prefix="'"+name.replace(/'/g,"''")+"'!",headersOnly=sheet&&name!==sheet;
+  return [headersOnly?'B1':'B:B',headersOnly?'D1':'D:D','E1',daily?'F:G':'F1:G2'].map(range=>prefix+range);
+ });
+ const fields='sheets(properties(sheetId,gridProperties(rowCount)),data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,'+(daily?'userEnteredValue(formulaValue),':'')+'effectiveFormat(numberFormat(type))))))';
+ const inventory=Sheets.Spreadsheets.get(LOSS3.inventory,{ranges,fields});
+ const grids=new Map((inventory.sheets||[]).map(sh=>[sh.properties.sheetId,sh]));
+ for(const source of sources){
+  const grid=grids.get(source.gid),byColumn=new Map((grid?.data||[]).filter(g=>!g.startRow).map(g=>[g.startColumn,g.rowData||[]]));
+  if([1,3,4,5].some(c=>!byColumn.has(c)))throw Error(source.name+' 庫存品項來源未完整讀取');
+  let count=Math.max(...[...byColumn.values()].map(rows=>rows.length));
+  if((!sheet||source.name===sheet)&&grid.properties.gridProperties?.rowCount>10000){
+   const last=ss.getSheetByName(source.name).getLastRow();
+   if(last>10000)throw Error('來源範圍異常');
+   count=Math.min(count,Math.max(2,last));
+  }
+  if(count>10000)throw Error('來源範圍異常');
+  const cell=(row,col,offset=0)=>byColumn.get(col)[row]?.values?.[offset];
+  const display=c=>c?.formattedValue??'';
+  const raw=c=>c?.effectiveValue?.stringValue??c?.effectiveValue?.numberValue??c?.effectiveValue?.boolValue??display(c);
+  const rows=Array.from({length:daily?count:2},(_,i)=>['',display(cell(i,1)),'',display(cell(i,3)),display(cell(i,4)),'',display(cell(i,5,1))]);
+  erpSupplierHeaders_(source.name,rows);
+  if(sheet&&source.name!==sheet)continue;
+  // Preserve SpreadsheetApp's Date objects for unusual date-formatted item IDs.
+  const hasDates=!daily&&[1,3].some(col=>byColumn.get(col).some(row=>['DATE','TIME','DATE_TIME'].includes(row?.values?.[0]?.effectiveFormat?.numberFormat?.type)));
+  const values=hasDates?ss.getSheetByName(source.name).getRange(1,1,count,4).getValues():
+   Array.from({length:count},(_,i)=>['',raw(cell(i,1)),'',raw(cell(i,3))]);
+  result.set(source.gid,{values,rows,cell});
+ }
+ return result;
+}
+function periodSnapshot_(ss,source,dates,ledger,values){return values?lossLedgerSnapshotRows_(values,source,dates,ledger):lossLedgerSnapshot_(ss,source,dates,ledger);}
 // Identity exceptions remain unresolved; only eligible items may be confirmed.
 function periodCompletionState_(snap,date,prior){
  const pending=snap.rows.filter(r=>r.errors[date]==='編號缺少或重複');
@@ -34,9 +70,10 @@ function periodCompletionState_(snap,date,prior){
 }
 function periodRead_(input){const lock=LockService.getScriptLock();if(!lock.tryLock(30000))throw Error('其他交易處理中，請稍後更新統計');try{return periodReadUnlocked_(input);}finally{lock.releaseLock();}}
 function periodReadUnlocked_(input){
- const ss=SpreadsheetApp.openById(LOSS3.inventory),settings=periodSettings_(ss),period=LossPeriod.lossPeriod(input||settings,periodToday_()),sources=erpOrderSources_(),events=lossLedgerRead_(ss),status=periodStatusRows_(ss),latest=new Map();
+ const ss=SpreadsheetApp.openById(LOSS3.inventory),settings=periodSettings_(ss),period=LossPeriod.lossPeriod(input||settings,periodToday_()),sources=erpOrderSources_(ss,false);
+ const inventory=periodInventoryGrids_(ss,sources),events=lossLedgerRead_(ss),status=periodStatusRows_(ss),latest=new Map();
  for(const r of status.rows)latest.set(JSON.stringify([loss3Date_(r[0]),r[1]]),r);
- const rows=[],completion={};for(const source of sources){const snap=periodSnapshot_(ss,source,period.dates,events),completed=[];completion[source.name]=period.dates.map(date=>{const state=periodCompletionState_(snap,date,latest.get(JSON.stringify([date,source.name])));if(state.eligibleComplete)completed.push(date);return {date,...state};});rows.push(...LossPeriod.summarizeLossPeriod({dates:period.dates,rows:snap.rows,completedDates:completed}).map(({sheet,code,name,total,complete,error})=>({sheet,code,name,total,complete,error})));}
+ const rows=[],completion={};for(const source of sources){const snap=periodSnapshot_(ss,source,period.dates,events,inventory.get(source.gid).values),completed=[];completion[source.name]=period.dates.map(date=>{const state=periodCompletionState_(snap,date,latest.get(JSON.stringify([date,source.name])));if(state.eligibleComplete)completed.push(date);return {date,...state};});rows.push(...LossPeriod.summarizeLossPeriod({dates:period.dates,rows:snap.rows,completedDates:completed}).map(({sheet,code,name,total,complete,error})=>({sheet,code,name,total,complete,error})));}
  return {settings,period,rows,completion,readAt:new Date().toISOString()};
 }
 function periodSaveSettings_(input){if(input&&(input.start!==undefined||input.end!==undefined))throw Error("固定日期僅供本次查詢，共用預設請使用近幾天");const period=LossPeriod.lossPeriod(input,periodToday_()),lock=LockService.getScriptLock();if(!lock.tryLock(30000))throw Error('其他操作處理中');try{const ss=SpreadsheetApp.openById(LOSS3.inventory);periodSettings_(ss);const sh=ss.getSheetByName(PERIOD_SETTINGS);sh.getRange('B2:B3').setValues([[period.days],[period.includeToday]]);SpreadsheetApp.flush();const saved=periodSettings_(ss);if(saved.days!==period.days||saved.includeToday!==period.includeToday)throw Error('設定讀回不一致');return saved;}finally{lock.releaseLock();}}

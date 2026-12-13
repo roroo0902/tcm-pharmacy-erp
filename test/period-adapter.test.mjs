@@ -35,7 +35,7 @@ test('failed atomic batch changes neither stock nor completion; same preview can
 });
 function harness(legacy = true) {
   const headers = Array(17).fill(''), weekdays = Array(17).fill('');
-  headers[1] = '編號'; headers[3] = '藥品名稱'; weekdays[6] = '未拆封';
+  headers[1] = '編號'; headers[3] = '藥品名稱'; headers[4] = '價格'; weekdays[6] = '未拆封';
   headers[13] = new Date('2026-10-31T16:00:00Z'); weekdays[13] = '日';
   headers[14] = new Date('2026-11-01T16:00:00Z'); weekdays[14] = '一';
   headers[15] = new Date('2026-11-02T16:00:00Z'); weekdays[15] = '本周耗損合計';
@@ -88,6 +88,28 @@ function harness(legacy = true) {
       } else throw Error('fixture unhandled request');
     }
   };
+  const reads=[];
+  function readGrids(id,{ranges,fields}){
+    reads.push({id,ranges:[...ranges],fields});
+    const sheets=[];
+    for(const s of states){
+      const prefix="'"+s.name.replace(/'/g,"''")+"'!";
+      const data=ranges.filter(r=>r.startsWith(prefix)).map(range=>{
+        const [,start,,end,last]=range.slice(prefix.length).match(/^([A-Z])(1)?(?::([A-Z])(\d+)?)?$/);
+        const startColumn=start.charCodeAt(0)-65,endColumn=(end||start).charCodeAt(0)-64;
+        return {startColumn,rowData:s.values.slice(0,last?Number(last):end?undefined:1).map((row,i)=>({
+          values:Array.from({length:endColumn-startColumn},(_,j)=>{
+            const c=startColumn+j,v=row[c]??'',formulaValue=s.formulas?.[i]?.[c];
+            if(v instanceof Date)return {formattedValue:dateString(v),effectiveValue:{numberValue:v.getTime()/86400000+25569},effectiveFormat:{numberFormat:{type:'DATE'}}};
+            return {formattedValue:String(v),effectiveValue:typeof v==='number'?{numberValue:v}:{stringValue:v},
+              ...(formulaValue?{userEnteredValue:{formulaValue}}:{})};
+          })
+        }))};
+      });
+      if(data.length)sheets.push({properties:{sheetId:s.id,gridProperties:{rowCount:Math.max(100,s.values.length)}},data:data.reverse()});
+    }
+    return {sheets:sheets.reverse()};
+  }
   const ctx = vm.createContext({Date, console, LOSS3: {inventory: 'inventory', log: '耗損V3_更正紀錄'},
     SpreadsheetApp: {openById: () => book, flush() {}},
     Utilities: {formatDate: dateString}, erpOrderSources_: () => [source],
@@ -97,14 +119,16 @@ function harness(legacy = true) {
       return value;
     }, loss3Hash_: hash,
     LockService: {getScriptLock: () => ({tryLock: () => available, waitLock:()=>{if(!available)throw Error("locked");}, releaseLock: () => released++})},
-    Sheets: {Spreadsheets: {batchUpdate: apply}}
+    Sheets: {Spreadsheets: {batchUpdate: apply,get:readGrids}}
   });
   vm.runInContext(fs.readFileSync('gas/loss/Code.gs','utf8').replaceAll('\r\n','\n'), ctx);
   ctx.loss3Hash_=hash;ctx.loss3Date_=value=>{if(value instanceof Date)return dateString(value);if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw Error('日期格式錯誤');return String(value);};ctx.loss3Actor_=()=> 'fixture';ctx.loss3RefreshPosted_=()=>{};
   vm.runInContext(fs.readFileSync('gas/cloud/Period.gs','utf8').replaceAll('\r\n','\n'), ctx);
+  vm.runInContext(fs.readFileSync('gas/cloud/order-catalog.gs','utf8'),ctx);
+  ctx.erpOrderSources_=()=>[source];
   if(legacy){ctx.lossLedgerRead_=ss=>ctx.periodEvents_(ss,null);ctx.periodSnapshot_=ctx.periodLegacySnapshot_;}
   ctx.periodToday_ = () => dates[2];
-  return {ctx, state, book, batches, apply, hash, released: () => released, setLock: value => available = value, setReject: value => rejectBatch = value,
+  return {ctx, state, states, reads, book, batches, apply, hash, released: () => released, setLock: value => available = value, setReject: value => rejectBatch = value,
     read: input => ctx.periodRead_(input), day: date => ctx.periodDay_({date, sheet: source.name}),
     complete: date => { const day = ctx.periodDay_({date, sheet: source.name}); return ctx.periodComplete_({...day, actor: '隔離測試員', confirmBlankZero: true}); },
     event: (date, total, revision = 1, code = 'QA1', name = '測試藥一') => state('耗損V3_更正紀錄').values.push(['revision-' + revision, JSON.stringify({date, sheet: source.name, code, name, total, revision})])};
@@ -269,28 +293,61 @@ test('generated period backend exactly matches the pure core and adapter sources
  test('migration is idempotent, excludes weekly totals, retains formula errors and never changes source',()=>{
  const h=harness(false);h.state('每日耗損明細').name='old fixture';h.state(source.name).formulas[2]=[];h.state(source.name).formulas[2][16]='=2';const before=copy(h.state(source.name));const result=h.ctx.lossLedgerMigrate();assert.equal(result.sourceUnchanged,true);assert.deepEqual(h.state(source.name),before);assert.equal(h.ctx.lossLedgerMigrate().alreadyMigrated,true);assert.equal(h.batches.length,1);assert.equal(h.read().rows[0].total,null);assert.ok(h.state('耗損明細移轉核對').values.some(r=>String(r[3]).includes('公式')));
  });
- test('daily catalog batches the required cells, validates formulas, and returns same-date completion',()=>{
- const h=harness(false),state=h.state(source.name);
- state.values[0][4]='價格';
- const get=h.ctx.Sheets.Spreadsheets;
- let reads=0;
- get.get=(id,{ranges,fields})=>{
-  reads++;
-  assert.equal(id,vm.runInContext('LOSS3.inventory',h.ctx));
-  assert.deepEqual([...ranges],['B1:B'+state.values.length,'D1:D'+state.values.length,'E1','F1:G'+state.values.length].map(range=>"'驗收單方'!"+range));
-  assert.match(fields,/formulaValue/);
-  assert.equal([...fields].filter(c=>c==='(').length,[...fields].filter(c=>c===')').length);
-  return {sheets:[{properties:{sheetId:source.gid},data:[[5,2],[4,1],[1,1],[3,1]].map(([startColumn,width])=>({
-   startColumn,rowData:state.values.slice(0,startColumn===4?1:undefined).map((row,i)=>({values:Array.from({length:width},(_,j)=>{
-    const v=row[startColumn+j]??'',formulaValue=state.formulas[i]?.[startColumn+j];
-    return {formattedValue:String(v),effectiveValue:typeof v==='number'?{numberValue:v}:{stringValue:v},...(formulaValue?{userEnteredValue:{formulaValue}}:{})};
-   })}))
-  }))}]};
+test('period and planning read inventory in one batch across suppliers and preserve row and completion identity',()=>{
+ const h=harness(false);
+ const second={name:"另一'複方",brand:"另一'",category:'複方',gid:409};
+ const secondState=copy(h.state(source.name));
+ secondState.id=second.gid;
+ secondState.name=second.name;
+ secondState.values[2][1]='009';
+ secondState.values[2][3]='第二組';
+ h.states.push(secondState);
+ h.ctx.erpOrderSources_=(ss,checkHeaders)=>{
+  assert.equal(ss,h.book);
+  assert.equal(checkHeaders,false);
+  return [source,second];
  };
- vm.runInContext(fs.readFileSync('gas/cloud/order-catalog.gs','utf8'),h.ctx);h.ctx.erpOrderSources_=()=>[source];
+ const period=h.read();
+ assert.equal(h.reads.length,1);
+ assert.equal(h.reads[0].ranges.length,8);
+ assert.equal(period.rows.length,4);
+ assert.equal(period.rows[0].total,10);
+ assert.equal(period.rows[2].code,'009');
+ assert.equal(period.rows[2].sheet,second.name);
+ const snap=h.ctx.lossLedgerSnapshot_(h.book,source,dates,h.ctx.lossLedgerRead_(h.book));
+ assert.equal(period.completion[source.name][0].fingerprint,snap.fingerprints[dates[0]]);
+ vm.runInContext(fs.readFileSync('gas/cloud/Direct.gs','utf8'),h.ctx);
+ const plan=()=>h.ctx.lossLedgerPlanning_({sheet:source.name,start:dates[0],end:dates[2]});
+ assert.deepEqual([...plan().values[2].slice(13)],[3,5,2]);
+ assert.equal(h.reads.length,2);
+ assert.deepEqual(h.reads[1].ranges.slice(4),['B1','D1','E1','F1:G2'].map(range=>"'另一''複方'!"+range));
+ secondState.values[0][1]='變更';
+ assert.throws(plan,/欄位格式/);
+ assert.throws(()=>h.read(),/欄位格式/);
+ assert.equal(h.released(),4);
+ assert.equal(h.batches.length,0);
+});
+test('batched period rows keep raw dates and reject missing or oversized supplier data',()=>{
+ const h=harness(false),state=h.state(source.name);
+ state.values[3][1]=new Date('2026-10-31T16:00:00Z');
+ assert.equal(h.read().rows[1].code,String(state.values[3][1]));
+ state.values[10000]=['beyond limit'];
+ assert.throws(()=>h.read(),/來源範圍異常/);
+ h.ctx.Sheets.Spreadsheets.get=()=>({sheets:[]});
+ assert.throws(()=>h.read(),/未完整讀取/);
+ assert.equal(h.released(),3);
+ assert.equal(h.batches.length,0);
+});
+test('daily catalog batches the required cells, validates formulas, and returns same-date completion',()=>{
+ const h=harness(false),state=h.state(source.name);
  vm.runInContext(fs.readFileSync('gas/cloud/Direct.gs','utf8'),h.ctx);
  state.formulas[2]=[];state.formulas[2][16]='=999';
  const day=h.ctx.erpDailyLossGrid_({date:dates[2]});
+ const {id,ranges,fields}=h.reads[0];
+ assert.equal(id,vm.runInContext('LOSS3.inventory',h.ctx));
+ assert.deepEqual(ranges,['B:B','D:D','E1','F:G'].map(range=>"'驗收單方'!"+range));
+ assert.match(fields,/formulaValue/);
+ assert.equal([...fields].filter(c=>c==='(').length,[...fields].filter(c=>c===')').length);
  assert.equal(day.loss[0].posted,2);assert.equal(day.loss[0].stock,50);
  assert.equal(day.completion[source.name].fingerprint,h.day(dates[2]).fingerprint);
  assert.equal(h.ctx.erpDailyLossGrid_({date:dates[1]}).loss[0].posted,5);
@@ -298,7 +355,7 @@ test('generated period backend exactly matches the pure core and adapter sources
  assert.match(h.ctx.erpDailyLossGrid_({date:dates[2]}).loss[0].error,/庫存或更新日期/);
  state.values[2][1]='';
  const r=h.ctx.erpDailyLossGrid_({date:dates[2]}).loss[0];assert.equal(r.posted,null);assert.match(r.error,/編號/);
- assert.equal(reads,4);assert.equal(h.batches.length,0);
+ assert.equal(h.reads.length,4);assert.equal(h.batches.length,0);
 });
  test('planning projection uses ledger only and preserves source while enforcing range bounds',()=>{
  const h=harness(false),s=h.state(source.name);s.values[2][16]=999;vm.runInContext(fs.readFileSync('gas/cloud/Direct.gs','utf8').replaceAll('\r\n','\n'),h.ctx);const r=h.ctx.lossLedgerPlanning_({sheet:source.name,start:dates[0],end:dates[2]});assert.deepEqual(Array.from(r.values[2].slice(13)),[3,5,2]);assert.equal(s.values[2][16],999);assert.equal(h.batches.length,0);assert.throws(()=>h.ctx.lossLedgerPlanning_({sheet:source.name,start:dates[0],end:'2026-11-04'}),/63/);

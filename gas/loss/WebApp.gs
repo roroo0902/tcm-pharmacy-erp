@@ -89,11 +89,21 @@ function erpPageStartup_(page) {
       console.warn('Interactive daily read required.');
     }
   } else if (page !== 'backup') {
+    if (page === 'orders' && typeof erpOrderInitialReads_ === 'function') {
+      try {
+        const initial = erpOrderInitialReads_();
+        if (initial) reads.push(...initial);
+      } catch (error) {
+        // Missing roster or mixed-filter failure must not prevent independent reads.
+        console.warn('Loading order catalog and staff separately.');
+      }
+    }
     const input = page === 'orders' ? {orderGrid:true} : page === 'receive' ? {receipt:true} : {supplierGrid:true};
-    read('readOrderCatalog', input);
+    if (!reads.length) read('readOrderCatalog', input);
     if (page === 'shortage') read('readShortage', {view:'summary'});
   }
-  if (['orders','receive','items','photoReceive','loss','orderPlanning'].includes(page)) read('readStaff');
+  if (['orders','receive','items','photoReceive','loss','orderPlanning'].includes(page)
+      && !reads.some(entry => entry.operation === 'readStaff')) read('readStaff');
   return {page, reads, readAt:Date.now()};
 }
 function doPost(e){loss3Actor_();const text=String(e&&e.parameter&&e.parameter.payload||'');if(text.length>300000)throw Error('清單過大');const d=JSON.parse(text);if(d.kind==='tcm-cloud'){CloudTransaction.cloudDraft(d);return HtmlService.createHtmlOutput(erpHtml_(text)).addMetaTag('viewport','width=device-width, initial-scale=1').setTitle('藥庫雲端同步確認');}loss3Draft_(text);return HtmlService.createHtmlOutput(loss3Html_(text)).addMetaTag('viewport','width=device-width, initial-scale=1').setTitle('每日耗損｜確認差額');}

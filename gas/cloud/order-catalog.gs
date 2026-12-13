@@ -24,7 +24,7 @@ function erpOrderSources_(ss=SpreadsheetApp.openById(ERP.inventory),readHeaders=
 function erpSupplierHeaders_(name,rows){
  if(rows[0]?.[1]!=='編號'||rows[0]?.[3]!=='藥品名稱'||rows[0]?.[4]!=='價格'||rows[1]?.[6]!=='未拆封')throw Error(name+' 欄位格式不符，請依標準庫存表建立');
 }
-function erpSupplierInventoryCatalog_(includeVendorCodes=false){
+function erpSupplierInventoryCatalog_(includeVendorCodes=false,readById=null){
  // Standalone deployments without the overview module still discover suppliers by tab name.
  const config=typeof erpInventoryRegistry_==='function'?erpInventoryRegistry_(true):null;
  const sources=config?config.sources:erpOrderSources_(SpreadsheetApp.openById(ERP.inventory),false);
@@ -55,7 +55,7 @@ function erpSupplierInventoryCatalog_(includeVendorCodes=false){
   }
   return {source,start,vendorColumns};
  });
- const values=config?erpInventoryRangesById_(ranges):erpBatchInventoryRanges_(ranges);
+ const values=config?(readById||erpInventoryRangesById_)(ranges):erpBatchInventoryRanges_(ranges);
  for(const {source,start,vendorColumns} of plans){
   if(config)source.name=values[start].name;
   const name=source.name;

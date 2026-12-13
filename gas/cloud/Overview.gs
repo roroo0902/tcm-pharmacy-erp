@@ -63,6 +63,10 @@ function erpInventoryRangesById_(ranges, valueRenderOption='FORMATTED_VALUE', da
     dataFilters, valueRenderOption, majorDimension:'ROWS',
     ...(valueRenderOption==='UNFORMATTED_VALUE'?{dateTimeRenderOption}:{})
   }, ERP.inventory);
+  return erpInventoryResultsById_(ranges, valueRanges);
+}
+
+function erpInventoryResultsById_(ranges, valueRanges) {
   const incomplete = '庫存品項來源未完整讀取';
   if (valueRanges.length !== ranges.length) throw Error(incomplete);
   const key = grid => [grid.sheetId, grid.startColumnIndex || 0, grid.endColumnIndex, grid.startRowIndex || 0, grid.endRowIndex].join(':');

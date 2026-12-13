@@ -7,11 +7,7 @@ function erpDirect(operation,input,token){
  if(operation==='readStaff'){
   if(typeof Sheets!=='undefined'&&Sheets.Spreadsheets?.Values?.get){
    const rows=Sheets.Spreadsheets.Values.get(LOSS3.inventory,"'員工名冊'!B:B",{valueRenderOption:'FORMATTED_VALUE'}).values||[];
-   if(rows.length>10000)throw Error('員工名冊範圍過大');
-   if(String(rows[0]?.[0]??'').trim()!=='員工姓名')throw Error('員工名冊 B1 應為員工姓名');
-   const names=[...new Set(rows.slice(1).map(r=>String(r[0]??'').trim()).filter(Boolean))];
-   if(!names.length)throw Error('員工名冊尚未填寫姓名');
-   return {names};
+   return erpStaffRows_(rows);
   }
   const sh=SpreadsheetApp.openById(LOSS3.inventory).getSheetByName('員工名冊');
   if(!sh)throw Error('找不到員工名冊工作表');
@@ -56,6 +52,35 @@ function erpDirect(operation,input,token){
  if(input.kind==='tcm-cloud'&&operation!=='prepareLoss')return operation==='preview'?erpPreview(input):erpCommit(input,token);
  throw Error('交易種類無效');
 }
+function erpStaffRows_(rows){
+ if(rows.length>10000)throw Error('員工名冊範圍過大');
+ if(String(rows[0]?.[0]??'').trim()!=='員工姓名')throw Error('員工名冊 B1 應為員工姓名');
+ const names=[...new Set(rows.slice(1).map(r=>String(r[0]??'').trim()).filter(Boolean))];
+ if(!names.length)throw Error('員工名冊尚未填寫姓名');
+ return {names};
+}
+
+// Private, fixed plan for the authenticated orders page. The registry remains typed.
+// Only the display grids and the staff names share the formatted request.
+function erpOrderInitialReads_(){
+ if(ERP.inventory!==LOSS3.inventory)return;
+ let staff;
+ const catalog=erpSupplierInventoryCatalog_(false,ranges=>{
+  const a1Range="'員工名冊'!B:B";
+  const dataFilters=[{a1Range},...ranges.map(gridRange=>({gridRange}))];
+  const {valueRanges=[]}=Sheets.Spreadsheets.Values.batchGetByDataFilter({
+   dataFilters,valueRenderOption:'FORMATTED_VALUE',majorDimension:'ROWS'
+  },ERP.inventory);
+  const roster=valueRanges.find(r=>r.dataFilters?.length===1&&r.dataFilters[0].a1Range===a1Range);
+  if(!roster||!/^('員工名冊'|員工名冊)!B1:B\d+$/.test(roster.valueRange?.range||''))throw Error('員工名冊範圍無法核對');
+  staff=erpStaffRows_(roster.valueRange.values||[]);
+  return erpInventoryResultsById_(ranges,valueRanges.filter(r=>r!==roster));
+ });
+ const reads=[{operation:'readOrderCatalog',input:{orderGrid:true},value:catalog}];
+ if(staff)reads.push({operation:'readStaff',input:null,value:staff});
+ return reads;
+}
+
 function erpDirectCanonical_(value){
  if(Array.isArray(value))return value.map(erpDirectCanonical_);
  if(value&&typeof value==='object')return Object.keys(value).sort().reduce((out,key)=>{out[key]=erpDirectCanonical_(value[key]);return out;},{});

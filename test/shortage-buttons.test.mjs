@@ -53,7 +53,7 @@ test('closed, cancelled and deferred follow-ups keep the counts without urging a
  try{
   for(const status of ['closed','cancelled','deferred']){
    state.records=[{...record,status,note:'校正測試',eta:'2026-12-31'}];
-   await fixture(({node})=>{
+   await fixture(({node,buttons,location})=>{
     node('#sh-filter').oninput({target:{value:'all'}});
     const html=node('#sh-list').innerHTML;
     assert.match(html,/已訂 1.*已到 0/);
@@ -61,7 +61,13 @@ test('closed, cancelled and deferred follow-ups keep the counts without urging a
     if(status!=='deferred'){
      assert.match(html,/原需補 2/);
      assert.doesNotMatch(html,/待到 1 瓶|預計到貨 2026|登錄實際到貨/);
-    }else assert.match(html,/待到 1 瓶/);
+    }else{
+     assert.match(html,/待到 1 瓶/);
+     assert.doesNotMatch(html,/登錄實際到貨/);
+     assert.match(html,/恢復追蹤/);
+     buttons.receive.onclick();
+     assert.equal(location.hash,'shortage');
+    }
    });
   }
  }finally{state.records=prior;}

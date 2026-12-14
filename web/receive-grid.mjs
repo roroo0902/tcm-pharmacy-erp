@@ -9,7 +9,6 @@ import {lookupPostedTransaction,recoverPendingTransaction} from './pending-recov
 import {chooseReceiptMode} from './receipt-choice.mjs';
 import {seedShortage,shortageLinks,clearShortage} from './shortage-handoff.mjs?v=release20261120r1';
 import {watchSupplierCatalog} from './catalog-events.mjs';
-import {reconcileOrderInputs} from './order-refresh.mjs';
 import {loadReceiptGridCatalog,supplierSelection} from './supplier-catalog.mjs?v=receiptread20261119';
 import {priceCents,money,pricingTotal} from './receipt-pricing.mjs?v=compact20261030';
 import {quantitySteppers} from './quantity-stepper.mjs?v=stepper20261029';
@@ -199,6 +198,30 @@ export function mountReceiptGrid({esc,fmt,ask}){
  const refreshStatus=createRefreshStatus($('#receipt-refresh'));
  let catalogScreen;
  const closeCatalogScreen=()=>{catalogScreen?.close();catalogScreen=null;};
+ // Never carry a receipt quantity or price to another drug on a catalog refresh.
+ // Rows created inside the preview belong to this form until the receipt posts.
+ function refreshedReceiptRows(data){
+  const next=data.rows.slice(),removed=[];
+  if(!quantities.size&&!prices.size)return next;
+  const liveKeys=new Set(data.rows.map(receiptKey));
+  for(const row of rows){
+   const key=receiptKey(row);
+   if(!quantities.has(key)&&!prices.has(key))continue;
+   const label=row.name+' '+row.code+' '+row.drug;
+   if(!row.pendingCreate){
+    if(!liveKeys.has(key))throw Error(label+' 的資料已變更，請清除原輸入並核對品項');
+    continue;
+   }
+   if(!quantities.has(key)){removed.push(key);continue;}
+   if(!data.sources.some(s=>s.name===row.name&&s.gid===row.gid))throw Error(label+' 的廠商分類已變更，請先核對');
+   if(next.some(r=>r.name===row.name&&(r.code===row.code||r.drug===row.drug))){
+    throw Error(label+' 的編號或藥名已存在，請清除該筆數量後重新核對');
+   }
+   next.push(row);
+  }
+  for(const key of removed)prices.delete(key);
+  return next;
+ }
  async function load(refresh=false,{showDialog=false,compact=true,fresh=false,retryTransient=false}={}){
   closeCatalogScreen();
   let readAt;const run=++ticket;loading=true;refreshStatus.start();loadFailed=false;status('正在讀取 '+(brand+category||'共用廠商與品項')+'…');$('#receipt-submit').disabled=true;
@@ -216,8 +239,8 @@ export function mountReceiptGrid({esc,fmt,ask}){
    }
    if(!alive||run!==ticket)return;
    readAt=data.readAt;
-   reconcileOrderInputs(rows,data.rows,quantities,prices);
-   sources=data.sources;replaceRows(data.rows.slice());
+   const next=refreshedReceiptRows(data);
+   sources=data.sources;replaceRows(next);
    if(!shortageSeeded){shortageHandoff=seedShortage('receive',rows,quantities,receiptKey)||null;shortageSeeded=true;}
    draw();catalogStatus();
   }

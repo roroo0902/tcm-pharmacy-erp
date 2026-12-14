@@ -66,7 +66,7 @@ async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer
   supplierSelection:(_sources,brand)=>{const selected=catalog.find(r=>r.brand===brand)||catalog[0];return {source:selected,brand:selected.brand,category:selected.category,brands:catalog.map(r=>r.brand),categories:[selected.category]};},
   beginProcessing:()=>({close(){}}),isProcessing:()=>false,showReceiptReviewWarning:x=>warnings.push(x),createRefreshStatus:()=>({start(){},finish(){}}),
   supplyLayout:'',protectDraft:(fn,dirty)=>Object.assign(fn,{hasUnsavedChanges:dirty}),operationResult:()=>'',quantitySteppers(){},sheetUrl:()=> '#',
-  seedShortage:()=>null,shortageLinks:()=>links.slice(),clearShortage:()=>links.splice(0),reconcileOrderInputs(){},today:()=> '2026-01-19',directEnabled:()=>direct};
+  seedShortage:()=>null,shortageLinks:()=>links.slice(),clearShortage:()=>links.splice(0),today:()=> '2026-01-19',directEnabled:()=>direct};
  const mount=new Function(...Object.keys(mountDeps),sourceOf('receive-grid.mjs')+'\nreturn mountReceiptGrid;')(...Object.values(mountDeps));
  const prompts=[];const close=mount({esc:String,fmt:String,ask:(...args)=>prompts.push(args)});await closeTick();
  return {storage,dialogs,prompts,close,warnings,writes,$,external,
@@ -99,6 +99,44 @@ test('a draft-only item does not enter the shared live receipt catalogue',async(
  await f.dialogs[0].post(changed,{confirm:false});
  assert.match(f.$('#receipt-summary').textContent,/已填 2 項/);
  assert.equal(live.length,1);
+ await f.submit();
+ assert.equal(f.dialogs.length,2);
+ assert.deepEqual(f.dialogs[1].initial.lines[1],changed.lines[1]);
+ assert.equal(live.length,1);
+ assert.equal(f.writes.length,0);
+});
+
+test('freshly registered codes and names cannot capture a new receipt line or its price',async()=>{
+ for(const [code,drug] of [['TEMP2','新藥'],['TEMP9','補登草稿'],['TEMP2','補登草稿']]){
+  const live=[row];
+  const f=await fixture({readCatalog:async()=>({sources:[source],rows:live})});
+  f.qty('1');await f.submit();
+  const changed=draft(normalId,1);
+  changed.lines.push({sheet:source.name,code:'TEMP2',name:'補登草稿',create:true,quantity:3,unitPriceCents:5000});
+  await f.dialogs[0].post(changed,{confirm:false});
+  live.push({...row,code,drug});
+  await f.submit();
+  assert.equal(f.dialogs.length,1,'must stop before previewing a different drug');
+  assert.match(f.$('#receipt-state').textContent,/TEMP2.*補登草稿.*已存在/);
+  assert.match(f.$('#receipt-summary').textContent,/已填 2 項.*4 瓶/);
+  assert.equal(f.writes.length,0);
+  f.$('#receipt-clear').onclick();
+  await f.$('#receipt-refresh').onclick();
+  await closeTick();
+  f.qty('2');await f.submit();
+  assert.deepEqual(f.dialogs[1].initial.lines,[{sheet:source.name,code:row.code,name:row.drug,quantity:2}]);
+ }
+});
+
+test('existing receipt quantities never follow a different drug under the same code',async()=>{
+ const live=[row];
+ const f=await fixture({readCatalog:async()=>({sources:[source],rows:live.slice()})});
+ f.qty('3');f.price('50');
+ live[0]={...row,drug:'另一藥品'};
+ await f.submit();
+ assert.equal(f.dialogs.length,0);
+ assert.match(f.$('#receipt-state').textContent,/SYNTH-1.*已變/);
+ assert.equal(f.writes.length,0);
 });
 
 test('return from preview keeps revised quantities without creating pending; next confirmation posts once',async()=>{

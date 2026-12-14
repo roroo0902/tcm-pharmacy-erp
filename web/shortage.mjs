@@ -110,7 +110,8 @@ export function mountShortage({esc,ask}){
   if(find('#sh-retry'))find('#sh-retry').onclick=()=>save(null,null,null,true);
   find('#sh-new').onclick=()=>recordTab?edit():substitute();
   find('#sh-reload').onclick=()=>load({fresh:true});find('#sh-reload').disabled=readState==='loading';find('#sh-new').disabled=!ready;
-  const canOrder=({record,p,open})=>open&&record.status!=='deferred'&&p.toOrder>0;
+  const canLinkNewTransaction=({record,open})=>open&&record.status!=='deferred';
+  const canOrder=entry=>canLinkNewTransaction(entry)&&entry.p.toOrder>0;
   const orderableRecords=records.filter(canOrder);
   if(ready)for(const id of selectedIds)if(!orderableRecords.some(x=>x.record.id===id))selectedIds.delete(id);
   function updateBatch(){
@@ -151,7 +152,7 @@ export function mountShortage({esc,ask}){
   function recordRow(entry){
    const {record:r,row,p,open}=entry,id=esc(r.id);
    const button=(action,label)=>`<button type="button" data-${action}="${id}">${label}</button>`;
-   const order=canOrder(entry),receive=open&&p.outstanding>0;
+   const order=canOrder(entry),waiting=open&&p.outstanding>0,receive=waiting&&canLinkNewTransaction(entry);
    const primary=(order?button('order','加入訂貨草稿'):'')+(receive?button('receive','登錄實際到貨'):'');
    const update=button('edit','更新追蹤');
    return `<tr><td class="sh-drug"><div class="sh-select-drug">
@@ -161,7 +162,8 @@ export function mountShortage({esc,ask}){
     <td class="sh-qty"><span class="sh-mobile-label">未拆封 </span><b>${row?.bottles==null?'待核對':esc(row.bottles)+' 瓶'}</b></td>
     <td class="sh-followup"><small>${esc(labels[r.status])} · ${esc(labels[r.supply])}</small>
      <small>${open?'需補':'原需補'} ${r.need}　已訂 ${p.ordered}　已到 ${p.received}</small>
-     ${order?`<strong>尚需訂 ${p.toOrder} 瓶</strong>`:''}${receive?`<strong>待到 ${p.outstanding} 瓶</strong>`:''}
+     ${order?`<strong>尚需訂 ${p.toOrder} 瓶</strong>`:''}${waiting?`<strong>待到 ${p.outstanding} 瓶</strong>`:''}
+     ${waiting&&!receive?'<small>要登錄到貨，請先按「更新追蹤」恢復追蹤。</small>':''}
      ${open&&r.eta?`<small>預計到貨 ${esc(r.eta)}</small>`:''}${p.invalidAllocations?'<small>關聯交易待核對，請查看歷程。</small>':''}
     </td>
     <td class="sh-row-actions">${primary||update}<details class="sh-more"><summary>更多操作</summary><div>${primary?update:''}${button('link-order','連結已有訂貨單')}${button('link-receipt','連結已有進貨單')}${button('alternatives','查看替代候選')}${button('history','查看歷程')}</div></details></td></tr>`;
@@ -192,7 +194,9 @@ export function mountShortage({esc,ask}){
     for(const kind of ['order','receipt'])all('[data-link-'+kind+']').forEach(b=>b.onclick=()=>showDetail(state.records.find(r=>r.id===b.getAttribute('data-link-'+kind)),(record,detail)=>link(record,kind,detail)));
     all('[data-selected]').forEach(e=>e.onchange=()=>{if(e.checked)selectedIds.add(e.dataset.selected);else selectedIds.delete(e.dataset.selected);updateBatch();});
     for(const action of ['order','receive'])all('[data-'+action+']').forEach(b=>b.onclick=()=>{
-     const {record,p}=records.find(x=>x.record.id===b.getAttribute('data-'+action));
+     const entry=records.find(x=>x.record.id===b.getAttribute('data-'+action));
+     if(!entry||!canLinkNewTransaction(entry))return status('請先核對缺藥狀態並恢復追蹤。');
+     const {record,p}=entry;
      if(action==='order'&&isOperationalOrderQa(record.sheet,record.code))return status('驗收專用品項不會加入營運訂貨草稿');
      const quantity=action==='order'?p.toOrder:p.outstanding;
      if(quantity>0)handoff(action,[{...record,quantity}]);

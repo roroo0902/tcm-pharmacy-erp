@@ -1,6 +1,6 @@
 import {stockFilterStyles,filterHeading,sign,categoryButton} from './stock-filters.mjs';
 import {orderLabel,transactionLabel} from '../src/order-label.mjs';
-import {orderCancelFields,bindOrderCancelReason,unspecifiedCancelActor} from './order-cancel-reason.mjs';
+import {orderCancelFields,bindOrderCancelReason} from './order-cancel-reason.mjs?v=round120261215c';
 import {registrationKey,preserveLegacyRegistration,parkedRegistrations,parkRegistration,restoreRegistration,saveRegistration,reserveRegistration,registrationLock,checkRegistration,finishRegistration} from './registration-pending.mjs';
 import {bindOrderPrint} from './order-print.mjs';
 import {exportHistory} from './history-export.mjs?v=release20261120r1';
@@ -186,10 +186,13 @@ export function mountCloudHistory({esc,ask}){
   }catch(e){status(e.message);return;}
   const isOrder=event.draft.action==='訂貨';
   let readReason;
-  ask((isOrder?'<h3>刪除本筆訂單</h3><p>訂單編號：'+esc(orderLabel(event.time))+'</p>':'')+(isOrder?orderCancelFields():'<form><label>經手人<select id="cloud-reverse-actor" data-staff required disabled><option value="">正在讀取員工名冊…</option></select></label><label>原因<input id="cloud-reverse-note" required maxlength="500" pattern=".*\\S.*"></label></form>'),async()=>{
+  const actorField='<label>經手人<select id="cloud-reverse-actor" data-staff required disabled><option value="">正在讀取員工名冊…</option></select></label>';
+  const fields=isOrder?'<h3>取消本筆訂貨</h3><p>訂單編號：'+esc(orderLabel(event.time))+'</p><p>原交易會保留，取消不異動庫存。</p>'+orderCancelFields(actorField):
+   '<form>'+actorField+'<label>原因<input id="cloud-reverse-note" required maxlength="500" pattern=".*\\S.*"></label></form>';
+  ask(fields,async()=>{
    try{
     ensureSaved(saved);
-    const d=cloudDraft({...event.draft,id:'ERP-'+crypto.randomUUID(),action:event.draft.action==='訂貨'?'取消訂貨':'沖銷',reverses:event.draft.id,date:new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Taipei'}),actor:isOrder?unspecifiedCancelActor:document.querySelector('#cloud-reverse-actor').value,note:isOrder?readReason():document.querySelector('#cloud-reverse-note').value});
+    const d=cloudDraft({...event.draft,id:'ERP-'+crypto.randomUUID(),action:isOrder?'取消訂貨':'沖銷',reverses:event.draft.id,date:new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Taipei'}),actor:document.querySelector('#cloud-reverse-actor').value,note:isOrder?readReason():document.querySelector('#cloud-reverse-note').value});
     let pendingRaw;
     const persist=reviewed=>{
      ensureSaved(saved);

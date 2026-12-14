@@ -75,7 +75,19 @@ function cloudPlan(d,rows,events=[]) {
   if(events.some(e=>e.draft.reverses===d.reverses))throw Error('原交易已更正');
   if(JSON.stringify(d.lines)!==JSON.stringify(original.draft.lines))throw Error('沖銷品項須與原交易相同');
  }
- if(d.action==='取消訂貨')return {duplicate:false,lines:original.lines};
+ if(d.action==='取消訂貨'){
+  // The original order is historical. Rebuild its display from the current
+  // catalog and let the weekly planner attach only this cancellation's edits.
+  const lines=d.lines.map(l=>{
+   const matches=rows.filter(r=>r.sheet===l.sheet&&r.code===l.code);
+   const row=!l.manual&&matches.length===1&&matches[0].name===l.name?matches[0]:null;
+   const stock=l.manual?'未建檔':row&&Number.isInteger(row.stock)&&row.stock>=0&&!row.formula?row.stock:'待核對';
+   return {...l,before:stock,after:stock,
+    ...(l.unitPriceCents===undefined?{}:{amountCents:l.unitPriceCents*l.quantity}),
+    ...(row?{row:row.row,sheetId:row.sheetId}:{})};
+  });
+  return {duplicate:false,lines};
+ }
  const lines=d.lines.map(l=>{
   if(l.manual){
    if(rows.some(r=>r.sheet===l.sheet&&((l.code&&r.code===l.code)||r.name.normalize('NFKC').replace(/\s/g,'')===l.name.normalize('NFKC').replace(/\s/g,''))))throw Error(l.name+' 已有庫存品項，請重新同步並使用原品項');

@@ -120,9 +120,25 @@ test('order review describes same, updated and blank weekly quantities',async t=
   const action=orderAfter===''?'取消訂貨':'訂貨';
   await m.directReview({kind:'tcm-cloud',version:2,action,lines:[item]},html=>markup=html,async()=>{},()=>{});
   assert.ok(markup?.includes('<strong>科達單方｜牡蠣</strong><br>'+ (action==='訂貨'?'本周訂貨：2 瓶｜到貨後預計庫存：2 瓶':'本周訂貨量：'+description)));
-  assert.ok(markup.includes(action==='訂貨'?'入帳後預計庫存':'入帳後庫存'));
+  assert.ok(markup.includes(action==='訂貨'?'入帳後預計庫存':'取消後庫存'));
  }
 });
+test('order cancellation identifies the acting staff, reason and stock on both preview and receipt',async t=>{
+ const m=await client(t),dialogs=[];
+ const line={sheet:'廠商單方',code:'A',name:'核對品',quantity:5,before:14,after:14,orderBefore:5,orderAfter:''};
+ globalThis.fetch=async()=>response({token:'p',lines:[line]});
+ const draft={kind:'tcm-cloud',action:'取消訂貨',actor:'本次經手人',note:'測試完畢',lines:[line]};
+ await m.directReview(draft,(html,fn)=>dialogs.push({html,fn}),async()=>{},()=>{});
+ assert.match(dialogs[0].html,/本次經手人/);
+ assert.match(dialogs[0].html,/取消原因：測試完畢/);
+ assert.match(dialogs[0].html,/取消後庫存/);
+ assert.match(dialogs[0].html,/不異動庫存/);
+ await dialogs[0].fn();
+ assert.match(dialogs[1].html,/訂單已取消/);
+ assert.match(dialogs[1].html,/本次經手人/);
+ assert.match(dialogs[1].html,/目前庫存">14/);
+});
+
 test('client needs login, uses authenticated API deployment, and coalesces six sheet reads',async t=>{
  const m=await client(t);let calls=0;
  globalThis.fetch=async(url,init)=>{calls++;assert.ok(url.endsWith('/api-deployment:run'));assert.equal(init.headers.Authorization,'Bearer test-only');assert.equal(JSON.parse(init.body).devMode,false);return response({sheets:{A:[['x,y','"z"']]}});};

@@ -1,10 +1,11 @@
 const reasons = ['重複訂貨', '訂錯廠商', '訂錯品項', '訂貨數量有誤', '庫存足夠，暫不訂購', '廠商缺貨，無法供貨'];
 
-// The shared transaction format requires an actor even when nobody is selected.
+// Kept for older cached clients that still import this named export.
 export const unspecifiedCancelActor = '未指定';
 
-export function orderCancelFields() {
+export function orderCancelFields(actorField = '') {
   return `<form data-order-cancel-form>
+    ${actorField}
     <label>取消原因<select name="reason" required>
       <option value="">請選擇取消原因</option>
       ${reasons.map(reason => `<option>${reason}</option>`).join('')}

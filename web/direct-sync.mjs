@@ -59,9 +59,9 @@ export function authorize(){
   },error_callback:fail});client.requestAccessToken({prompt:''});
  });return signing;
 }
-export async function runDirect(operation,draft,previewToken){
+export async function runDirect(operation,draft,previewToken,{fresh=false}={}){
  if(hostedEnabled()){
-  if(operation.startsWith('read')){
+  if(!fresh&&operation.startsWith('read')){
    const initial=takePageRead(operation,draft);
    if(initial)return initial;
   }
@@ -139,6 +139,7 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
   const preview=await runDirect('preview',reviewed);
   if(sequence!==reviewSequence)return;
   if(options.requireUnposted&&preview.duplicate)throw Error(reviewed.action==='訂貨'?'上一筆已同步。請再查一次同步結果。':'上一筆已入帳。請再查一次入帳結果。');
+  if(options.requirePosted&&!preview.duplicate)throw Error('無法再次確認原交易已入帳，請核對工作表。未重複送出。');
   if(reviewed.completionSheets)assertLossCompletion(reviewed,preview.completion,false);
   if(reviewed.version===2&&reviewed.kind==='tcm-cloud')for(const l of reviewed.lines){const p=preview.lines.find(p=>p.sheet===l.sheet&&p.code===l.code&&p.name===l.name);if(!p||p.quantity!==l.quantity||p.unitPriceCents!==l.unitPriceCents||(l.unitPriceCents!==undefined&&p.amountCents!==l.unitPriceCents*l.quantity))throw Error('單價預覽不一致，請重新載入最新版再核對，尚未入帳');}
   readingScreen.close();readingScreen=null;
@@ -237,5 +238,5 @@ export async function directSheet(source,signal){
  if(signal?.aborted)throw Error('已取消讀取');
  return csvResponse(values);
 }
-export async function directLog(log){return csvResponse((await runDirect('readLog',{log})).values);}
+export async function directLog(log,options){return csvResponse((await runDirect('readLog',{log},undefined,options)).values);}
 function csvResponse(values){return new Response(values.map(row=>row.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n'),{headers:{'Content-Type':'text/csv'}});}

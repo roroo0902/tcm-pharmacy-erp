@@ -198,6 +198,7 @@ export function mountReceiptGrid({esc,fmt,ask}){
  const refreshStatus=createRefreshStatus($('#receipt-refresh'));
  let catalogScreen;
  const closeCatalogScreen=()=>{catalogScreen?.close();catalogScreen=null;};
+ let readError='';
  // Never carry a receipt quantity or price to another drug on a catalog refresh.
  // Rows created inside the preview belong to this form until the receipt posts.
  function refreshedReceiptRows(data){
@@ -241,10 +242,19 @@ export function mountReceiptGrid({esc,fmt,ask}){
    readAt=data.readAt;
    const next=refreshedReceiptRows(data);
    sources=data.sources;replaceRows(next);
+   if(readError&&$('#receipt-pending-status').textContent===readError)pendingStatus('');
+   readError='';
    if(!shortageSeeded){shortageHandoff=seedShortage('receive',rows,quantities,receiptKey)||null;shortageSeeded=true;}
    draw();catalogStatus();
   }
-  catch(e){if(alive&&run===ticket){loadFailed=true;status(e.message+'；已填數量仍保留，請重新讀取工作表重試');}}
+  catch(e){
+   if(alive&&run===ticket){
+    loadFailed=true;
+    readError=e.message+'。原輸入已保留，核對後請按「重新讀取工作表」再試。';
+    status(readError);
+    if(quantities.size||prices.size)pendingStatus(readError);
+   }
+  }
   finally{if(alive&&run===ticket){closeCatalogScreen();loading=false;refreshStatus.finish(!loadFailed,readAt);summary();$('#receipt-submit').disabled=loadFailed||$('#receipt-submit').disabled;}}
  }
  const processButton=$('#receipt-process');
@@ -558,6 +568,7 @@ export function mountReceiptGrid({esc,fmt,ask}){
    // Inherited prices and stock are always refreshed before building a new receipt.
    if(directEnabled()&&quantities.size){
     await load(false,{showDialog:true,fresh:true});
+    if(alive&&loadFailed&&readError)$('#receipt-pending-status').scrollIntoView?.({block:'nearest'});
     if(!alive||loadFailed||loading)return;
    }
    const previousRecord=localStorage.getItem(KEY),separateRecord=localStorage.getItem(SEPARATE);

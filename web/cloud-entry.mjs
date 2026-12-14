@@ -1,7 +1,7 @@
 import {stockFilterStyles,filterHeading,sign,categoryButton} from './stock-filters.mjs';
 import {orderLabel,transactionLabel} from '../src/order-label.mjs';
 import {orderCancelFields,bindOrderCancelReason,unspecifiedCancelActor} from './order-cancel-reason.mjs';
-import {registrationKey,preserveLegacyRegistration,parkedRegistrations,parkRegistration,restoreRegistration,saveRegistration,reserveRegistration} from './registration-pending.mjs';
+import {registrationKey,preserveLegacyRegistration,parkedRegistrations,parkRegistration,restoreRegistration,saveRegistration,reserveRegistration,registrationLock,checkRegistration,finishRegistration} from './registration-pending.mjs';
 import {bindOrderPrint} from './order-print.mjs';
 import {exportHistory} from './history-export.mjs?v=release20261120r1';
 import {historyEntries,renderHistory,filterHistoryEntries} from './history-display.mjs?v=release20261120r1';
@@ -10,7 +10,7 @@ import {loadSupplierCatalog,supplierSelection} from './supplier-catalog.mjs?v=go
 import {itemRegistration,customSupplier} from './item-registration.mjs';
 import {notifySupplierCatalogChanged,watchSupplierCatalog} from './catalog-events.mjs';
 import {findPostedTransaction} from '../src/pending-transaction.mjs';
-import {directEnabled,directReview,directLog} from './direct-sync.mjs?v=release20261120r1';
+import {directEnabled,directReview,directLog,runDirect} from './direct-sync.mjs?v=release20261120r1';
 import {SHEET_ID,csvRows} from './sheets-data.mjs?v=compact20261030';
 import {cloudDraft} from '../src/cloud-transaction.mjs?v=compact20261030';
 import {LOSS_ENDPOINT} from './loss-cloud.mjs';
@@ -19,7 +19,6 @@ export const ORDER_SHEET='1YcO7XRhN4T8wrL6wn-jD45lqif--rYQF4HCuBE-Nju8';
 export function mountCloudEntry({esc,route,ask}){
  const c=document.querySelector('#content');let alive=true,rows=[],sources=[],source=null,brand='',category='',loading=false,generation=0,other=false,selected='',pending,reuseId='',basket=[];const abort=new AbortController();
  const action={items:'建檔',receive:'進貨',orders:'訂貨'}[route],today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Taipei'});
- preserveLegacyRegistration(localStorage);
  const KEY=action==='建檔'?registrationKey:'tcm-cloud-pending-v1';
  const registration=action==='建檔';
  let editSnapshot='';
@@ -40,25 +39,48 @@ export function mountCloudEntry({esc,route,ask}){
  $('#entry-categories').innerHTML=selection.categories.map(k=>categoryButton(k,category,esc)).join('');
  $('#entry-source').textContent=source?`將寫入：${source.name} · 已有 ${rows.filter(r=>r.name===source.name).length} 項藥品；建帳後訂貨、進貨、每日耗損同步更新。`:other?'請填寫廠商名稱；確認入帳時會建立新廠商分類。':'尚未讀到可用廠商分類';
  if(action==='建檔')return;const q=$('#entry-search').value.toLowerCase();const list=rows.filter(r=>r.name===source?.name&&[r.code,r.drug].join(' ').toLowerCase().includes(q));$('#entry-item').innerHTML='<option value="">請選擇藥品</option>'+list.map(r=>`<option value="${esc(r.id)}" ${r.id===selected?'selected':''}>${esc(r.code)} ${esc(r.drug)} · ${r.bottles===null?'庫存待核對':r.bottles+'瓶'}</option>`).join('');}
- const registrationLock=work=>globalThis.navigator?.locks?navigator.locks.request(registrationKey,work):work();
  const report=text=>{if(alive)$('#entry-status').textContent=text;};
- function send(d){
+ preserveLegacyRegistration(localStorage)?.then(moved=>{if(moved&&alive)showPending();},e=>report(e.message));
+ const registrationForm=()=>JSON.stringify([source?.name,other,category,...['date','actor','custom-brand','code','name','quantity','note'].map(id=>$('#entry-'+id).value)]);
+ const readRegistrationLog=async()=>{
+  if(directEnabled())return csvRows(await (await directLog('inventory',{fresh:true})).text());
+  const response=await fetch(`https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=904291001&range=A1:I5000`,{cache:'no-store',credentials:'omit',signal:abort.signal});
+  if(!response.ok||!response.headers.get('content-type')?.includes('text/csv'))throw Error('尚未讀到交易紀錄，請先完成 Google 確認。');
+  return csvRows(await response.text());
+ };
+ async function checkEntry(raw){
+  report('正在讀回建檔交易紀錄…');
+  try{
+   const message=await checkRegistration(localStorage,raw,{
+    read:readRegistrationLog,preview:d=>runDirect('preview',d),active:()=>alive
+   });
+   if(!alive)return;
+   showPending();
+   report(message);
+  }catch(e){if(alive){showPending();report(e.message);}}
+ }
+ function send(d,ownedForm){
   if(directEnabled()){
    let expected=localStorage.getItem(KEY);
    if(registration&&JSON.stringify(d)!==expected){showPending();report('建檔狀態已變動，請重新核對。');return;}
-   const options=registration?{beforeCommit:()=>registrationLock(()=>{
+   const options=registration?{
+    ...(d.inventoryPosted?{requirePosted:true,reviewLabel:'核對並補齊對應分頁',reviewIntro:()=>'<p>此筆庫存已入帳。確認只核對原交易並補齊訂貨與列印分頁。</p>'}:{}),
+    beforeCommit:()=>registrationLock(()=>{
     if(!alive)throw Error('本頁已離開，請重新核對。');
     expected=reserveRegistration(localStorage,expected);
     showPending();
    })}:{};
    const draft=registration?cloudDraft(d):d;
    return directReview(draft,ask,async({time}={})=>{
-    if(localStorage.getItem(KEY)===expected)localStorage.setItem(KEY,JSON.stringify({...draft,verified:true,orderTime:time}));
+    if(registration)await registrationLock(()=>finishRegistration(localStorage,expected,draft,time));
+    else if(localStorage.getItem(KEY)===expected)localStorage.setItem(KEY,JSON.stringify({...draft,verified:true,orderTime:time}));
     reuseId='';
     if(alive){
      basket=[];drawBasket();
      if(registration){
-      for(const id of ['#entry-code','#entry-name','#entry-quantity','#entry-note'])$(id).value='';
+      if(ownedForm===registrationForm()){
+       for(const id of ['#entry-code','#entry-name','#entry-quantity','#entry-note'])$(id).value='';
+      }
       notifySupplierCatalogChanged();
      }
      showPending();await load();
@@ -77,7 +99,7 @@ export function mountCloudEntry({esc,route,ask}){
    park.disabled=true;
    try{
     report('正在核對原建檔是否已入帳…');
-    const records=csvRows(await (await directLog('inventory')).text());
+    const records=await readRegistrationLog();
     if(!alive)return;
     await registrationLock(()=>{if(alive)parkRegistration(localStorage,raw,records);});
     if(!alive)return;
@@ -94,7 +116,7 @@ export function mountCloudEntry({esc,route,ask}){
    report('已取回原交易。按「修改尚未入帳內容」可將草稿帶回表單。');
   }catch(e){if(alive){showPending();report(e.message);}}
  };
- if($('#entry-check'))$('#entry-check').onclick=checkPending;
+ if($('#entry-check'))$('#entry-check').onclick=pending?.action==='建檔'?()=>checkEntry(raw):checkPending;
  if($('#entry-resume'))$('#entry-resume').onclick=()=>send(pending);
  if($('#entry-hide'))$('#entry-hide').onclick=()=>{localStorage.setItem(HIDDEN_RESULT,pending.id);showPending();};
  if($('#entry-edit')){
@@ -133,10 +155,11 @@ export function mountCloudEntry({esc,route,ask}){
  if(action!=='建檔'){$('#entry-search').oninput=draw;$('#entry-item').onchange=()=>selected=$('#entry-item').value;}
  $('#entry-refresh').onclick=()=>load({fresh:true});
  $('#cloud-entry').onsubmit=async e=>{e.preventDefault();if(loading)return;try{if(action==='進貨'&&basket.length&&$('#entry-quantity').value!=='')throw Error('目前輸入的瓶數尚未加入清單，請先加入或清空');const prior=JSON.parse(localStorage.getItem(KEY)||'null');if(prior&&!prior.verified&&reuseId!==prior.id)throw Error('上一筆尚未核對，請先查詢同步結果，避免重複入帳');const r=rows.find(r=>r.id===$('#entry-item')?.value);const line=action==='建檔'?itemRegistration(other?customSupplier($('#entry-custom-brand').value,category,sources):source,$('#entry-code').value,$('#entry-name').value,$('#entry-quantity').value,rows):{sheet:source?.name,code:r?.code,name:r?.drug,quantity:Number($('#entry-quantity').value)};const d=cloudDraft({kind:'tcm-cloud',version:1,id:reuseId||'ERP-'+crypto.randomUUID(),action,date:$('#entry-date').value,actor:$('#entry-actor').value,note:$('#entry-note').value,lines:action==='進貨'&&basket.length?basket:[line]});if(registration){
-   const editId=reuseId,snapshot=editSnapshot;
+   const editId=reuseId,snapshot=editSnapshot,ownedForm=registrationForm();
    await registrationLock(()=>{if(alive)saveRegistration(localStorage,d,editId,snapshot);});
    if(!alive)return;
    if(editId)editSnapshot=JSON.stringify(d);
+   showPending();return send(d,ownedForm);
   }else localStorage.setItem(KEY,JSON.stringify(d));
   showPending();send(d);}catch(err){$('#entry-status').textContent=err.message;}};
  if(directEnabled()){$('#entry-submit').textContent='確認並預覽';const info=c.querySelector('#entry-pending + p');if(info)info.textContent='核對視窗按確認入帳後直接同步 Google Sheets。登入過期請重新連線；失敗時沿用原交易編號。';}const stopCatalogWatch=watchSupplierCatalog(load);draw();showPending();window.addEventListener('erp-synced',load);load();return()=>{alive=false;generation++;stopCatalogWatch();window.removeEventListener('erp-synced',load);abort.abort();};

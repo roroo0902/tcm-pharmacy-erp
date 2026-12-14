@@ -46,7 +46,7 @@ async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer
  let ledger=[],stock=4,afterWrite,issued=0;
  const directLog=async()=>({text:async()=>JSON.stringify([ledgerHeader,...ledger.map(d=>[d.id,JSON.stringify({draft:d})])])});
  const directReview=async(d,ask,verified,status,opts)=>{
-  dialogs.push({initial:d,discard:opts.onDiscard,back:opts.onReturn,post:async(next,{confirm=true,fail=false}={})=>{
+  dialogs.push({initial:d,options:opts,discard:opts.onDiscard,back:opts.onReturn,post:async(next,{confirm=true,fail=false}={})=>{
    if(next)opts.onDraftChange?.(next);
    if(!confirm)return;
    opts.beforeCommit?.(d);
@@ -118,6 +118,7 @@ test('freshly registered codes and names cannot capture a new receipt line or it
   await f.submit();
   assert.equal(f.dialogs.length,1,'must stop before previewing a different drug');
   assert.match(f.$('#receipt-state').textContent,/TEMP2.*補登草稿.*已存在/);
+  assert.match(f.$('#receipt-pending-status').textContent,/TEMP2.*補登草稿.*已存在.*重新讀取工作表/);
   assert.match(f.$('#receipt-summary').textContent,/已填 2 項.*4 瓶/);
   assert.equal(f.writes.length,0);
   f.$('#receipt-clear').onclick();
@@ -136,6 +137,19 @@ test('existing receipt quantities never follow a different drug under the same c
  await f.submit();
  assert.equal(f.dialogs.length,0);
  assert.match(f.$('#receipt-state').textContent,/SYNTH-1.*已變/);
+ assert.equal(f.writes.length,0);
+});
+
+test('a receipt creating a drug must also finish the order and print sheets after a lost response',async()=>{
+ const initial=draft(oldId,1);
+ initial.lines.push({sheet:source.name,code:'TEMP2',name:'補登草稿',quantity:1,create:true});
+ const f=await fixture({initial});f.ledger(initial);
+ await f.recover();
+ assert.equal(f.dialogs.length,1);
+ assert.equal(f.dialogs[0].initial.id,initial.id);
+ assert.equal(f.dialogs[0].options.requirePosted,true);
+ assert.equal(f.dialogs[0].options.onDraftChange,undefined);
+ assert.notEqual(JSON.parse(f.storage.get(KEY)).verified,true);
  assert.equal(f.writes.length,0);
 });
 

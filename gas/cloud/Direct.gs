@@ -240,6 +240,7 @@ function erpDailyValueGrids_(sources){
    // A formula-derived code or name can mask a date serial. Resolve its
    // real identity in the native grid instead of matching display text.
    if([0,2].some(k=>(formula[k]??'')!==(item[k]??'')))return;
+   if([4,5].some(k=>typeof item[k]==='string'&&item[k].startsWith('=')&&item[k]===formula[k]))return;
    const guard=formula.slice(4,6).some(v=>typeof v==='string'&&v.startsWith('='));
    if(!guard&&typeof item[5]==='number'&&item[5]!==formula[5])return;
    rows.push(['',code,'',name,n===0?price:'','',bottles]);
@@ -312,19 +313,75 @@ function loss3StoredGrid_(ranges,fields){
  if(response.getResponseCode()===200)return JSON.parse(response.getContentText());
 }
 
+// Cover both the full-grid receipt and the calculated fallback. A preview
+// alone cannot prove the operator, timestamp, reason or invalidation rows.
+function loss3VerifyWrites_(s,requests,result){
+ if(!requests.length)return;
+ const fail=()=>{throw Error('寫後讀回與送出內容不符，請核對原交易');};
+ const groups=new Map(),names=new Map(s.sources.map(v=>[v.gid,v.name]));
+ const records=[LOSS3.log,LOSS_LEDGER,PERIOD_STATUS],nextRow=new Map();
+ const ids=[s.log?.getSheetId()??LOSS3.logId,s.ledger.sh.getSheetId(),s.status?.sh?.getSheetId()];
+ ids.forEach((id,i)=>{
+  if(id===undefined)return;
+  names.set(id,records[i]);nextRow.set(id,s.recordCounts[i]);
+ });
+ for(const {appendCells:a,updateCells:u} of requests){
+  if(!a&&!u)continue;
+  const id=a?a.sheetId:u.start.sheetId;
+  const row=a?nextRow.get(id):u.start.rowIndex,col=a?0:u.start.columnIndex;
+  if(!names.has(id)||!Number.isInteger(row))fail();
+  const rows=(a||u).rows;
+  if(a)nextRow.set(id,row+rows.length);
+  const group=groups.get(id)||{top:row,bottom:row,left:col,right:col,cells:[]};
+  group.top=Math.min(group.top,row);group.bottom=Math.max(group.bottom,row+rows.length-1);
+  group.left=Math.min(group.left,col);
+  for(const [j,r] of rows.entries()){
+   group.right=Math.max(group.right,col+r.values.length-1);
+   group.cells.push({row:row+j,col,values:r.values});
+  }
+  groups.set(id,group);
+ }
+ if(!result){
+  // Keep one small rectangle per changed sheet, including legacy journals.
+  const at=(row,col)=>String.fromCharCode(65+col)+(row+1);
+  const ranges=[...groups].map(([id,g])=>"'"+names.get(id).replace(/'/g,"''")+"'!"+at(g.top,g.left)+':'+at(g.bottom,g.right));
+  result=Sheets.Spreadsheets.get(LOSS3.inventory,{
+   ranges,fields:'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(userEnteredValue))))'
+  });
+ }
+ const tabs=new Map((result.sheets||[]).map(sh=>[sh.properties.sheetId,sh]));
+ const value=v=>v?.stringValue??v?.numberValue??v?.boolValue??'';
+ for(const [id,{cells}] of groups){
+  const tab=tabs.get(id),grid=tab?.data?.[0];
+  if(tab?.data?.length!==1||!grid?.rowData)fail();
+  for(const {row,col,values} of cells){
+   const stored=grid.rowData[row-(grid.startRow||0)]?.values;
+   if(!stored)fail();
+   for(const [i,expected] of values.entries()){
+    const actual=stored[col+i-(grid.startColumn||0)]?.userEnteredValue;
+    if(actual?.formulaValue||value(actual)!==value(expected.userEnteredValue))fail();
+   }
+  }
+ }
+}
+
 // Confirm the persisted cells with one independent Sheets API read under the
 // write lock. Requesting calculated values here waits for every historical
 // display formula. Only plain data can use this path; a formula, typed date
 // or nonstandard grid falls back to the separate calculated preview and grid.
 function loss3CommitReadback_(s,requests){
- if(typeof erpRegistryRows_!=='function'||s.sources.length>50||s.recordCounts.some(n=>n>5000))return;
+ if(s.ss||typeof erpRegistryRows_!=='function'||s.sources.length>50||s.recordCounts.some(n=>n>5000)){
+  loss3VerifyWrites_(s,requests);
+  return;
+ }
  const {sources,draft,recordCounts}=s,records=[LOSS3.log,LOSS_LEDGER,PERIOD_STATUS];
  const books=[...records,'廠商設定',...sources.map(v=>v.name)];
  const ranges=books.map((name,i)=>"'"+name.replace(/'/g,"''")+"'!"+(['A:N','A:K','A:F','A:E'][i]||'B:G'));
  const fields='sheets(properties(title,sheetId,gridProperties(rowCount)),data(startRow,startColumn,rowData(values(userEnteredValue,userEnteredFormat(numberFormat(type))))))';
  let result;
  try{result=loss3StoredGrid_(ranges,fields);}
- catch(error){return;} // A failed read may use the original readback, never another write.
+ catch(error){/* Only the read may be retried via the advanced service. */}
+ loss3VerifyWrites_(s,requests,result);
  if(!result)return;
  const fail=()=>{throw Error('寫後讀回與送出內容不符，請核對原交易');};
  const tabs=new Map((result.sheets||[]).map(sh=>[sh.properties.title,sh]));
@@ -361,23 +418,12 @@ function loss3CommitReadback_(s,requests){
  }
  const enabled=erpRegistryRows_(tables[3],true).sources;
  if(enabled.length!==sources.length||enabled.some((v,i)=>['gid','brand','category'].some(k=>sources[i][k]!==v[k])))fail();
- // Compare every appended cell, including the operator, reason, timestamp,
- // correction JSON and both status records. Blank strings may be omitted.
+ // In addition to checking the written cells, reject extra rows and tab swaps.
  for(const [i,tab] of [s.log,s.ledger.sh,s.status.sh].entries()){
   const id=tab.getSheetId();
   if(ref(records[i]).getSheetId()!==id)fail();
   const expected=requests.flatMap(r=>r.appendCells?.sheetId===id?r.appendCells.rows:[]);
-  const rows=tables[i];
-  if(rows.length!==recordCounts[i]+expected.length)fail();
-  for(const [j,row] of expected.entries()){
-   const stored=rows[recordCounts[i]+j];
-   if(row.values.some((c,k)=>value(c.userEnteredValue)!==(stored[k]??'')))fail();
-  }
- }
- for(const {updateCells:u} of requests){
-  if(!u)continue;
-  const {sheetId,rowIndex,columnIndex}=u.start;
-  if(grids.get(sheetId)?.values[rowIndex]?.[columnIndex]!==value(u.rows[0].values[0].userEnteredValue))fail();
+  if(tables[i].length!==recordCounts[i]+expected.length)fail();
  }
  const inputs=loss3Records_(tables,sheets,ref);
  if(!inputs)return;

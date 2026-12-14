@@ -109,11 +109,12 @@ function harness(legacy = true) {
     for(const s of states){
       const prefix="'"+s.name.replace(/'/g,"''")+"'!";
       const data=ranges.filter(r=>r.startsWith(prefix)).map(range=>{
-        const [,start,,end,last]=range.slice(prefix.length).match(/^([A-Z])(1)?(?::([A-Z])(\d+)?)?$/);
+        const [,start,first,end,last]=range.slice(prefix.length).match(/^([A-Z])(\d+)?(?::([A-Z])(\d+)?)?$/);
         const startColumn=start.charCodeAt(0)-65,endColumn=(end||start).charCodeAt(0)-64;
-        return {startColumn,rowData:s.values.slice(0,last?Number(last):end?undefined:1).map((row,i)=>({
+        const startRow=Number(first||1)-1;
+        return {startRow,startColumn,rowData:s.values.slice(startRow,last?Number(last):end?undefined:1).map((row,i)=>({
           values:Array.from({length:endColumn-startColumn},(_,j)=>{
-            const c=startColumn+j,v=row[c]??'',formulaValue=s.formulas?.[i]?.[c];
+            const c=startColumn+j,v=row[c]??'',formulaValue=s.formulas?.[startRow+i]?.[c];
             if(fields.includes('userEnteredValue')&&!fields.includes('effectiveValue')){
               return {userEnteredValue:formulaValue?{formulaValue}:v===''?{}:typeof v==='number'?{numberValue:v}:typeof v==='boolean'?{boolValue:v}:{stringValue:v}};
             }
@@ -482,6 +483,89 @@ test('later stock issues do not rewrite a completed past day or remove a recorde
  assert.equal(h.read({start:d.date,end:d.date}).rows[0].total,2);
 });
 
+test('historical changes retain confirmed blanks and agree with the next preview, day and order statistics',()=>{
+ for(const fast of [false,true]){
+  const h=periodBatchHarness(),blank=unifiedDraft(),d=dailyChange();
+  if(fast)h.enable();
+  h.ctx.lossV3Commit(blank,h.ctx.lossV3Preview(blank).token,true);
+  h.ctx.periodToday_=()=> '2026-11-04';
+  h.state(source.name).values[3][6]='';
+  const p=h.ctx.lossV3Preview(d),state=p.completion[0];
+  assert.equal(state.pendingCount,0);assert.equal(state.blankZeroCount,1);
+  h.ctx.lossV3Commit(d,p.token,true);
+  assert.equal(h.state(source.name).values[2][6],48);
+  const day=h.day(d.date),next=h.ctx.lossV3Preview(d).completion[0];
+  assert.equal(day.complete,true);assert.equal(day.fingerprint,state.afterFingerprint);
+  assert.equal(next.eligibleComplete,true);assert.equal(next.blankZeroCount,1);
+  const period=h.stats({start:d.date,end:d.date});
+  assert.equal(period.rows[0].total,4);assert.equal(period.rows[1].total,0);
+  assert.equal(period.completion[source.name][0].complete,true);
+ }
+});
+test('a changed past entry does not turn an unconfirmed missing stock into a zero',()=>{
+ const h=periodBatchHarness(),d=dailyChange();
+ h.ctx.periodToday_=()=> '2026-11-04';
+ h.state(source.name).values[3][6]='';
+ const p=h.ctx.lossV3Preview(d);
+ assert.equal(p.completion[0].pendingCount,1);
+ h.ctx.lossV3Commit(d,p.token,true);
+ assert.equal(h.day(d.date).partial,true);
+ assert.equal(h.day(d.date).fingerprint,p.completion[0].afterFingerprint);
+});
+test('literal equals text and formulas agree across daily, completion and order reads',()=>{
+ for(const formula of [false,true]){
+  const h=periodBatchHarness(),d=unifiedDraft(),tab=h.state(source.name);
+  tab.values[3][5]='=literal';
+  if(formula)tab.formulas[3]={5:'="=literal"'};
+  h.enable();
+  const p=h.ctx.lossV3Preview(d),expected=Number(formula);
+  assert.equal(p.completion[0].pendingCount,expected);
+  h.ctx.lossV3Commit(d,p.token,true);
+  assert.equal(h.ctx.erpDailyLossGrid_({date:d.date}).completion[source.name].pendingCount,expected);
+  assert.equal(h.stats({start:d.date,end:d.date}).completion[source.name][0].pendingCount,expected);
+ }
+});
+test('correction rejects overflow before any stock or journal writes',()=>{
+ const h=fastLoss(),d=dailyChange();
+ d.lines[0].total=0;h.state(source.name).values[2][6]=1000000;
+ assert.throws(()=>h.ctx.lossV3Preview(d),/瓶數|上限/);
+ h.state(source.name).values[2][6]=999998;
+ assert.equal(h.ctx.lossV3Preview(d).lines[0].stockAfter,1000000);
+ assert.equal(h.batches.length,0);
+});
+test('stored grid transport and parse errors fall back to the Sheets service and verify persisted cells without retrying writes',()=>{
+ for(const fetch of [()=>{throw Error('fixture transport');},()=>({getResponseCode:()=>200,getContentText:()=>'{bad'}),()=>({getResponseCode:()=>429})]){
+  const h=fastLoss(),d=dailyChange();
+  h.ctx.UrlFetchApp.fetch=fetch;
+  const p=h.ctx.lossV3Preview(d);
+  assert.equal(h.reads.length,1);
+  const result=h.ctx.lossV3Commit(d,p.token,true);
+  assert.equal(result.readback,undefined);
+  assert.equal(h.batches.length,1);
+  assert.ok(h.reads.at(-1).ranges.includes("'驗收單方'!F3:G3"));
+  assert.ok(h.reads.at(-1).ranges.includes("'耗損登錄狀態'!A2:F3"));
+ }
+});
+test('fallback verifies new journal, ledger, status, date and stock cells even when a different supplier uses formulas',()=>{
+ for(const mode of ['formula','transport','native']){
+  for(const damage of [
+   h=>h.state('耗損V3_更正紀錄').values.pop(),
+   h=>{h.state('每日耗損明細').values.at(-1)[9]='錯誤經手人';},
+   h=>{h.state('每日耗損明細').values.at(-1)[8]='錯誤原因';},
+   h=>{h.state('耗損登錄狀態').values.at(-1)[3]='錯誤經手人';},
+   h=>{h.state(source.name).values[2][5]='1900-01-01';},
+   h=>{h.state(source.name).formulas[2]={6:'=48'};}
+  ]){
+   const h=mode==='native'?periodBatchHarness():fastLoss(),d=dailyChange();
+   if(mode==='formula')h.state(h.other.name).formulas[2]={6:'=50'};
+   if(mode==='transport')h.ctx.UrlFetchApp.fetch=()=>({getResponseCode:()=>503});
+   const p=h.ctx.lossV3Preview(d);
+   h.ctx.Sheets.Spreadsheets.batchUpdate=req=>{h.apply(req);damage(h);};
+   assert.throws(()=>h.ctx.lossV3Commit(d,p.token,true),/讀回|核對/,mode);
+   assert.equal(h.batches.length,1);assert.equal(h.state(source.name).values[2][6],48);
+  }
+ }
+});
 test('the hosted receipt reads back actual stored values after the batch, including untouched suppliers and partial completion',()=>{
  const h=fastLoss(),d=dailyChange();
  h.state(source.name).values.push(['','','','缺編號']);

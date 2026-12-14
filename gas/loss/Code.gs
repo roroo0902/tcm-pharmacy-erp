@@ -2,7 +2,7 @@
 const LossCumulative = (function () {
 // Pure V3 accounting. Daily loss is counted in whole jars; never round submitted values.
 function lossUnits(value) {
-  if (!Number.isInteger(value) || value < 0 || value > 1000000) throw Error('瓶數須為 0 或正整數，不接受小數；既有小數資料請先核對');
+  if (!Number.isInteger(value) || value < 0 || value > 1000000) throw Error('瓶數須為 0 或正整數，上限為 100 萬瓶，不接受小數；既有小數資料請先核對');
   return value;
 }
 function planCumulative(rows, reason = '') {
@@ -15,7 +15,7 @@ function planCumulative(rows, reason = '') {
     const explanation = String(row.reason || reason).trim();
     if ((delta < 0 || after === 0) && (!explanation || /^其他原因[：:\s]*$/.test(explanation))) throw Error(row.name + '：調低累計或歸零須填寫更正原因');
     if (stock - delta < 0) throw Error(row.name + '：庫存不足，請先核對庫存');
-    return {...row, delta, stockAfter: stock - delta, reason: explanation};
+    return {...row, delta, stockAfter: lossUnits(stock - delta), reason: explanation};
   });
 }
 
@@ -50,10 +50,11 @@ function loss3BatchInputs_(draft,sources){
  const ranges=[...records.map(name=>a1(name,'A1')),...names.map(name=>a1(name,'B:G'))];
  const fields='sheets(properties(title,sheetId,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(effectiveValue,userEnteredValue(formulaValue),effectiveFormat(numberFormat(type))))))';
  let result;
- try{
-  if(typeof loss3StoredGrid_==='function'&&typeof UrlFetchApp!=='undefined')result=loss3StoredGrid_(ranges,fields);
-  if(!result)result=api.get(LOSS3.inventory,{ranges,fields});
+ if(typeof loss3StoredGrid_==='function'&&typeof UrlFetchApp!=='undefined'){
+  try{result=loss3StoredGrid_(ranges,fields);}
+  catch(error){/* The same typed request can use the advanced service. */}
  }
+ try{if(!result)result=api.get(LOSS3.inventory,{ranges,fields});}
  catch(error){
   // Workbooks without the optional journal or status tab still use the
   // existing native creation/validation path. Do not mask service failures.
@@ -145,7 +146,7 @@ function loss3Plan_(draft,sources,inputs){
  const plan=LossCumulative.planCumulative(rows,draft.reason);
  const completion=draft.completionSheets?periodLossCompletion_(ss,ledger,draft,plan,sources,inputs):null;
  return {ss,log,ledger,draft,plan,completion,status,sources,recordCounts:inputs.recordCounts,
-  token:loss3Hash_({draft,rows,...(completion?{completion:completion.states.map(r=>[r.sheet,r.fingerprint])}:{})})};
+  token:loss3Hash_({draft,rows,...(completion?{completion:completion.states.map(r=>[r.sheet,r.fingerprint,r.afterFingerprint])}:{})})};
 }
 function lossV3Preview(input){const s=loss3Read_(input);return {token:s.token,lines:s.plan,count:s.plan.filter(r=>r.delta!==0).length,completion:s.completion?.states||[]};}
 function lossV3Commit(input,token,withReadback=false){
@@ -159,6 +160,13 @@ function lossV3Commit(input,token,withReadback=false){
  }
  // Completion and stock/ledger changes succeed or fail in the same Sheets batch.
  if(s.completion)requests.push(...periodLossCompletionRequests_(s.completion,s.draft.actor,time));
+ const verify=withReadback&&typeof loss3CommitReadback_==='function';
+ if(verify&&requests.length&&!s.recordCounts){
+  const status=s.completion?.sh||s.ss.getSheetByName(PERIOD_STATUS);
+  s.status={sh:status};
+  // A newly created journal has one header row before its first append.
+  s.recordCounts=[s.log?.getLastRow()||1,s.ledger.sh.getLastRow(),status?.getLastRow()||0];
+ }
  if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},LOSS3.inventory);
  let warning='';
  if(changes.length)try{
@@ -167,7 +175,7 @@ function lossV3Commit(input,token,withReadback=false){
   for(const r of changes)posted.set(r.key,{name:r.name,total:r.total});
   loss3RefreshPosted_(s.draft.date,[...new Set(changes.map(r=>r.sheet))],posted);
  }catch(e){warning='耗損表顯示尚未更新，請按「載入已入帳耗損」。';}
- const readback=withReadback&&s.recordCounts&&typeof loss3CommitReadback_==='function'?loss3CommitReadback_(s,requests):null;
+ const readback=verify?loss3CommitReadback_(s,requests):null;
  return {count:changes.length,message:(changes.length?'已完成 '+changes.length+' 項差額入帳。':'累計相同，沒有重複扣庫。')+(s.completion?'正常品項已一併完成登錄；待核對品項保留。':''),warning,...(readback?{readback}:{})};
  }catch(e){throw Error(e.message+'；若連線中斷，請重新預覽核對，勿手動重扣。');}finally{lock.releaseLock();}
 }

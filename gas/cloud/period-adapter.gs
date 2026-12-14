@@ -88,7 +88,7 @@ function periodSnapshot_(ss,source,dates,ledger,values,stock){return values?loss
 function periodCheckStock_(snap,date,prior){
  if(!snap.unavailable?.length)return;
  if(snap.blocked?.has(date))return snap.blocked.get(date);
- if(prior?.[5]===snap.fingerprints[date]&&date<periodToday_())return;
+ if(['已完成','部分完成'].includes(prior?.[2])&&prior[5]===snap.fingerprints[date]&&date<periodToday_())return;
  const excluded=snap.unavailable.filter(i=>!snap.rows[i].errors[date]&&snap.rows[i].values[date]===null);
  if(!excluded.length)return;
  for(const i of excluded)snap.rows[i].errors[date]='庫存或更新日期無法核對';
@@ -161,6 +161,9 @@ function periodBulkInputs_(sheet){
   if(formulas){
    const f=formulas[i];
    if(f.name!==name||f.values.length>values.length||values.some((r,j)=>[0,2].some(k=>(r[k]??'')!==(f.values[j]?.[k]??''))))return;
+   // FORMULA also returns literal strings beginning with '='. Use typed
+   // cells to distinguish those from real formulas when the values match.
+   if(values.some((r,j)=>[4,5].some(k=>typeof r[k]==='string'&&r[k].startsWith('=')&&r[k]===f.values[j]?.[k])))return;
    stock=values.map((r,j)=>({bottles:r[5],guard:!!f.values[j]?.slice(4,6).some(v=>typeof v==='string'&&v.startsWith('='))}));
   }
   inventory.set(source.gid,{values:values.map(row=>['',row[0]??'','',row[2]??'']),stock});
@@ -229,7 +232,10 @@ function periodLossCompletion_(ss,ledger,draft,plan,sources=erpOrderSources_(),i
   const snap=snapshot(ledger),prior=status.rows.filter(r=>loss3Date_(r[0])===date&&r[1]===name).pop(),state=periodCompletionState_(snap,date,prior);
   if(state.error)throw Error(name+'：'+state.error);
   const after=snapshot(projected),edited=new Set(plan.filter(r=>r.sheet===name).map(r=>r.code));
-  periodCheckStock_(after,date,prior);
+  // An edit cannot change a disabled row. Carry only the exclusions that
+  // were actually present in this preview. A different item's revision
+  // must not invalidate an already confirmed historical zero.
+  if(snap.blocked?.has(date))periodCheckStock_(after,date);
   return {sheet:name,date,...state,afterFingerprint:after.fingerprints[date],blankZeroCount:snap.rows.filter(r=>!r.errors[date]&&!edited.has(r.code)&&r.values[date]===null).length,retainedCount:snap.rows.filter(r=>!r.errors[date]&&!edited.has(r.code)&&r.values[date]!==null).length};
  });
  return {sh:status.sh,states};

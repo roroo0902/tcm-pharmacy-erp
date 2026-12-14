@@ -6,9 +6,9 @@ import {loadSupplierCatalog} from './supplier-catalog.mjs?v=googlesync20261114';
 import {shortageProgress,normalizeShortage,normalizeSubstitution} from '../src/shortage.mjs?v=release20261120r1';
 import {queueShortage} from './shortage-handoff.mjs?v=release20261120r1';
 import {shortageStyle} from './shortage-style.mjs?v=shortageCards3';
+import {shortageLabels as labels,shortageHistoryItem} from './shortage-history.mjs?v=round120261215d';
 export function mountShortage({esc,ask}){
  const c=document.querySelector('#content');let alive=true,busy=false,readState='loading',readError='',state={records:[],substitutions:[],events:[],orders:[],receipts:[]},rows=[],tab='records',filter='',query='',brand='',category='',alternativeSource=null,returnFilters=null;const selectedIds=new Set();
- const labels={pending:'待確認缺藥',confirmed:'已確認缺藥',sufficient:'開封中足夠',closed:'已結案',cancelled:'取消補貨',deferred:'暫不補貨',unknown:'待回覆',available:'可供貨',unavailable:'廠商缺貨'};
  const key=r=>r.sheet+'|'+r.code,allocations=()=>state.events.filter(e=>e.allocation).map(e=>e.allocation),progress=r=>state.progress?.[r.id]??shortageProgress(r,allocations(),state.orders,state.receipts);
  const status=t=>{const e=c.querySelector('#sh-state');if(e)e.textContent=t;};
  const itemOptions=(value='')=>rows.filter(r=>r.code&&!r.warning?.includes('編號')).map(r=>`<option value="${esc(r.name+'|'+r.code)}" ${value===r.name+'|'+r.code?'selected':''}>${esc(r.brand+' '+r.category+' · '+r.code+' '+r.drug)}（${r.bottles??'待核對'}瓶）</option>`).join('');
@@ -58,7 +58,18 @@ export function mountShortage({esc,ask}){
   finally{busy=false;}
  }
  function link(r,kind,detail){const events=kind==='order'?detail.orders:detail.receipts,action=kind==='order'?'訂貨':'進貨',reversed=new Set(events.map(e=>e.draft?.reverses));const choices=events.filter(e=>e.draft?.action===action&&!reversed.has(e.draft.id)&&e.draft.lines.some(l=>l.sheet===r.sheet&&l.code===r.code));ask(`<form id="allocation-edit"><h3>關聯已確認${action}紀錄</h3><p>只關聯已入帳的交易，不會再次變更庫存。請確認這筆數量屬於本次補貨。</p><label>交易<select name="transactionId" required><option value="">請選擇</option>${choices.map(e=>`<option value="${esc(e.draft.id)}">${esc(e.draft.date+' '+e.draft.actor+' '+transactionLabel(e.draft,e.time)+' · '+e.draft.lines.find(l=>l.sheet===r.sheet&&l.code===r.code).quantity+'瓶')}</option>`).join('')}</select></label>${field('quantity','本次關聯瓶數','','number','min="1" max="1000000" required')}${actor()}</form>`,()=>{const f=new FormData(document.querySelector('#allocation-edit'));save('allocation',{shortageId:r.id,kind,transactionId:f.get('transactionId'),sheet:r.sheet,code:r.code,quantity:Number(f.get('quantity'))},f.get('actor'));},'確認關聯');}
- function history(r,detail){const logs=detail.events.filter(e=>e.targetId===r.id);ask(`<h3>追蹤歷程</h3>${logs.map(e=>`<p>${esc(e.time)} · ${esc(e.actor)} · ${esc(e.kind==='allocation'?'關聯交易': '更新設定')}</p><details><summary>內容</summary><pre style="white-space:pre-wrap">${esc(e.request)}</pre></details>`).join('')||'<p>尚無紀錄</p>'}`,()=>{},'關閉');}
+ function history(r,detail){
+  const logs=detail.events.filter(e=>e.targetId===r.id);
+  const entries=logs.map(e=>{
+   const {time,actor,action,note}=shortageHistoryItem(e);
+   const raw=typeof e.request==='string'?e.request:JSON.stringify(e.request??{});
+   return `<section><p><strong>${esc(action)}</strong><br>${esc(time)} · ${esc(actor)}</p>${note?'<p style="overflow-wrap:anywhere">'+esc(note)+'</p>':''}<details><summary>原始內容</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(raw)}</pre></details></section>`;
+  }).join('');
+  const item=detail.records?.find(row=>row.id===r.id);
+  const pair=detail.substitutions?.find(row=>row.id===r.id);
+  const title=item?[item.name,item.code]:pair?[pair.from?.name+' → '+pair.to?.name]:[];
+  ask(`<h3>追蹤歷程</h3><p>${[...title,'台北時間'].filter(Boolean).map(esc).join(' · ')}</p>${entries||'<p>尚無紀錄</p>'}`,()=>{},'關閉',null);
+ }
  const closedSections=new Set();
  const metricNames={pending:'待確認缺藥',low:'低庫存待補',arrival:'已訂待到貨',unavailable:'廠商缺貨'};
  function draw(){

@@ -139,6 +139,29 @@ test('order cancellation identifies the acting staff, reason and stock on both p
  assert.match(dialogs[1].html,/目前庫存">14/);
 });
 
+test('a receipt reversal labels historical amounts and displays restored price from the committed result',async t=>{
+ const m=await client(t),dialogs=[];
+ const line={sheet:'本次單方',code:'A',name:'測試',quantity:1,unitPriceCents:13500,amountCents:13500,before:15,after:14,priceBefore:135,priceAfter:120};
+ globalThis.fetch=async(_url,init)=>{
+  const op=JSON.parse(init.body).parameters[0];
+  return response(op==='commit'?{message:'已讀回',lines:[line]}:{token:'p',lines:[line]});
+ };
+ const draft={kind:'tcm-cloud',version:2,action:'沖銷',actor:'負責人',note:'盤點更正',lines:[line]};
+ await m.directReview(draft,(html,fn,label,cancel)=>dialogs.push({html,fn,label,cancel}),async()=>{},()=>{});
+ assert.equal(dialogs[0].label,'確認沖銷這筆進貨');
+ assert.equal(dialogs[0].cancel,undefined);
+ assert.match(dialogs[0].html,/沖銷原因：盤點更正/);assert.match(dialogs[0].html,/沖銷後庫存/);
+ await dialogs[0].fn();
+ assert.match(dialogs[1].html,/進貨已沖銷/);assert.match(dialogs[1].html,/已還原/);
+ assert.match(dialogs[1].html,/單價 135 → 120/);
+ assert.equal(dialogs[1].label,'完成');
+ assert.equal(dialogs[1].cancel,null,'posted receipts must not offer to return and edit');
+ for(const {html} of dialogs){
+  assert.match(html,/原進貨金額合計：NT\$ 135/);
+  assert.match(html,/原單價（元／瓶）/);assert.doesNotMatch(html,/訂貨不增加庫存/);
+ }
+});
+
 test('client needs login, uses authenticated API deployment, and coalesces six sheet reads',async t=>{
  const m=await client(t);let calls=0;
  globalThis.fetch=async(url,init)=>{calls++;assert.ok(url.endsWith('/api-deployment:run'));assert.equal(init.headers.Authorization,'Bearer test-only');assert.equal(JSON.parse(init.body).devMode,false);return response({sheets:{A:[['x,y','"z"']]}});};
@@ -254,7 +277,10 @@ test('commit lock ignores a second confirmation while the first request is pendi
 test('ambiguous commit displays a visible pending result and never retries automatically',async t=>{
  const m=await client(t);let confirm,writes=0,success=0;const dialogs=[];
  globalThis.fetch=async(u,init)=>{if(JSON.parse(init.body).parameters[0]==='commit'){writes++;throw Error('<network lost>');}return response({token:'p',lines:[]});};
- await m.directReview({kind:'tcm-cloud',lines:[]},(h,fn)=>{dialogs.push(h);confirm=fn;},async()=>success++,()=>{});await confirm();assert.equal(writes,1);assert.equal(success,0);assert.match(dialogs.at(-1),/結果尚待核對/);assert.match(dialogs.at(-1),/&lt;network lost&gt;/);assert.ok(!dialogs.at(-1).includes('同步完成'));
+ let buttons;
+ await m.directReview({kind:'tcm-cloud',lines:[]},(h,fn,label,cancel)=>{dialogs.push(h);confirm=fn;buttons=[label,cancel];},async()=>success++,()=>{});
+ await confirm();assert.equal(writes,1);assert.equal(success,0);assert.match(dialogs.at(-1),/結果尚待核對/);assert.match(dialogs.at(-1),/&lt;network lost&gt;/);assert.ok(!dialogs.at(-1).includes('同步完成'));
+ assert.deepEqual(buttons,['返回核對',null]);
 });
 
 

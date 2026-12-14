@@ -88,7 +88,7 @@ test('actual app positive button plus direct-review path checks pending immediat
   start(original);
   assert.equal($('#commit').textContent,'預覽雲端異動');
   await $('#commit').onclick();assert.deepEqual(calls.map(x=>x.op),['preview']);assert.equal(raw,null);
-  assert.equal($('#commit').textContent,'確認入帳');
+  assert.equal($('#commit').textContent,'確認沖銷這筆進貨');
   if(raced)raw=pending;
   await $('#commit').onclick();
   if(raced){

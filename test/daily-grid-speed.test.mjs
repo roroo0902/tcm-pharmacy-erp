@@ -65,7 +65,9 @@ test('daily bulk reads enforce formula, date, duplicate and stock guards and pre
  assert.equal(rows[0].posted,5);
  for(const row of rows.slice(1))assert.equal(row.posted,null,row.drug);
  assert.equal(rows[6].bottles,null);
- assert.equal(data.completion[sheet].pendingCount,1);
+ assert.equal(data.completion[sheet].pendingCount,6);
+ assert.equal(data.completion[sheet].eligibleCount,1);
+ assert.deepEqual(Array.from(data.completion[sheet].pendingItems,x=>x.name),['乙藥','丙藥','丁藥','戊藥','己藥','庚藥']);
  assert.equal(data.completion[sheet].status,'待重新確認');
  assert.equal(h.released(),1);
  assert.ok(h.calls.includes('FORMULA'));
@@ -73,7 +75,10 @@ test('daily bulk reads enforce formula, date, duplicate and stock guards and pre
  assert.ok(h.calls.length<=6);
  h.raw[3][0]='A1';
  h.formulas[3][0]='A1';
- assert.equal(h.read().completion[sheet].pendingCount,3);
+ const duplicate=h.read().completion[sheet];
+ assert.equal(duplicate.pendingCount,7);
+ assert.equal(duplicate.pendingItems.filter(x=>x.reason==='編號缺少或重複').length,3);
+ assert.match(duplicate.error,/沒有可完成/);
 });
 
 test('an empty day skips ledger detail but rechecks the sheet on the next read',()=>{

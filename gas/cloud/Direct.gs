@@ -47,8 +47,9 @@ function erpDirect(operation,input,token){
   const serialized=JSON.stringify(input);
   if(operation==='prepareLoss')return lossV3PrepareDate(serialized);
   if(operation==='preview')return lossV3Preview(serialized);
-  // Read back in a separate API execution to avoid stale SpreadsheetApp caches.
-  return lossV3Commit(serialized,token);
+  // A new Sheets API request bypasses the SpreadsheetApp cache. When a
+  // calculated cell is needed, the client still makes a separate execution.
+  return lossV3Commit(serialized,token,true);
  }
  if(input.kind==='tcm-cloud'&&operation!=='prepareLoss')return operation==='preview'?erpPreview(input):erpCommit(input,token);
  throw Error('交易種類無效');
@@ -262,9 +263,7 @@ function erpDailyTyped_(date){
  return {sources,grids,ledger,latestStatus,completionError};
 }
 function erpDailyStock_(cell,i){
- const c=cell(i,5,1);
- const bottles=['DATE','TIME','DATE_TIME'].includes(c?.effectiveFormat?.numberFormat?.type)?null:c?.effectiveValue?.numberValue;
- return {bottles,guard:!!(c?.userEnteredValue?.formulaValue||cell(i,5)?.userEnteredValue?.formulaValue)};
+ return periodStockCell_(cell,i);
 }
 
 // Read only: current inventory and the requested day's cumulative audit and status.
@@ -278,11 +277,14 @@ function erpDailyLossGrid_(input,initial=false){
  try{
   const data=erpDailyBulk_(date);
   if(!data&&initial)return;
-  const {sources,grids,ledger,latestStatus,completionError}=data||erpDailyTyped_(date);
+  return erpDailyResult_(date,data||erpDailyTyped_(date));
+ }finally{lock.releaseLock();}
+}
+function erpDailyResult_(date,{sources,grids,ledger,latestStatus,completionError}){
   const sheets={},loss=[],completion={};
   for(const source of sources){
    const {values,rows,cell,stock}=grids.get(source.gid),count=values.length;
-   const snap=lossLedgerSnapshotRows_(values,source,[date],ledger);
+   const snap=lossLedgerSnapshotRows_(values,source,[date],ledger,stock);
    completion[source.name]={date,sheet:source.name,...(completionError?{error:completionError}:periodCompletionState_(snap,date,latestStatus.get(source.name)))};
    sheets[source.name]=rows;
    let ri=0;
@@ -290,12 +292,100 @@ function erpDailyLossGrid_(input,initial=false){
     if(!String(values[i][3]||'').trim())continue;
     const row=snap.rows[ri++],{bottles,guard}=stock?stock[i]:erpDailyStock_(cell,i);
     let error=row.errors[date]||'';
-    if(guard||!Number.isInteger(bottles)||bottles<0)error=error||'庫存或更新日期無法核對';
+    if(!lossStockAvailable_({bottles,guard}))error=error||'庫存或更新日期無法核對';
     loss.push({sheet:source.name,code:row.code,name:row.name,row:i+1,stock:Number.isInteger(bottles)?bottles:null,posted:error?null:row.values[date]??0,error});
    }
   }
   return {sources,sheets,date,loss,completion,readAt:new Date().toISOString()};
- }finally{lock.releaseLock();}
+}
+
+// The Sheets advanced service wraps individual cells. Parse one JSON response
+// so large supplier grids do not require service calls for individual cells.
+function loss3StoredGrid_(ranges,fields){
+ const url='https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(LOSS3.inventory)+
+  ':getByDataFilter?fields='+encodeURIComponent(fields);
+ const response=UrlFetchApp.fetch(url,{
+  method:'post',contentType:'application/json',followRedirects:false,muteHttpExceptions:true,
+  headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},
+  payload:JSON.stringify({dataFilters:ranges.map(a1Range=>({a1Range}))})
+ });
+ if(response.getResponseCode()===200)return JSON.parse(response.getContentText());
+}
+
+// Confirm the persisted cells with one independent Sheets API read under the
+// write lock. Requesting calculated values here waits for every historical
+// display formula. Only plain data can use this path; a formula, typed date
+// or nonstandard grid falls back to the separate calculated preview and grid.
+function loss3CommitReadback_(s,requests){
+ if(typeof erpRegistryRows_!=='function'||s.sources.length>50||s.recordCounts.some(n=>n>5000))return;
+ const {sources,draft,recordCounts}=s,records=[LOSS3.log,LOSS_LEDGER,PERIOD_STATUS];
+ const books=[...records,'廠商設定',...sources.map(v=>v.name)];
+ const ranges=books.map((name,i)=>"'"+name.replace(/'/g,"''")+"'!"+(['A:N','A:K','A:F','A:E'][i]||'B:G'));
+ const fields='sheets(properties(title,sheetId,gridProperties(rowCount)),data(startRow,startColumn,rowData(values(userEnteredValue,userEnteredFormat(numberFormat(type))))))';
+ let result;
+ try{result=loss3StoredGrid_(ranges,fields);}
+ catch(error){return;} // A failed read may use the original readback, never another write.
+ if(!result)return;
+ const fail=()=>{throw Error('寫後讀回與送出內容不符，請核對原交易');};
+ const tabs=new Map((result.sheets||[]).map(sh=>[sh.properties.title,sh]));
+ const ref=name=>({getSheetId:()=>tabs.get(name).properties.sheetId});
+ const value=v=>v?.stringValue??v?.numberValue??v?.boolValue??'';
+ const grids=new Map(),sheets=new Map(),tables=[];
+ if(tabs.size!==books.length)fail();
+ for(const [i,name] of books.entries()){
+  const sh=tabs.get(name),g=sh?.data?.[0],inventory=i>=4;
+  if(!sh||sh.data?.length!==1||g.startRow||(g.startColumn||0)!==(inventory?1:0)||!g.rowData)fail();
+  if(sh.properties.gridProperties.rowCount>10000)return;
+  const rows=[];
+  for(const {values:cells=[]} of g.rowData){
+   const r=inventory?['']:[];
+   for(const cell of cells){
+    if(cell.userEnteredValue?.formulaValue)return;
+    const v=value(cell.userEnteredValue);
+    if(typeof v==='number'&&(!inventory||[1,3,6].includes(r.length))&&
+       ['DATE','DATE_TIME','TIME'].includes(cell.userEnteredFormat?.numberFormat?.type))return;
+    r.push(v);
+   }
+   if(inventory&&(typeof r[1]==='number'||typeof r[3]==='number'))return;
+   rows.push(r);
+  }
+  // A formatted but empty tail is returned by grid data, unlike Values.batchGet.
+  while(rows.length&&rows[rows.length-1].every(v=>v===''))rows.pop();
+  if(!inventory){tables.push(rows);continue;}
+  const {gid}=sources[i-4];
+  if(sh.properties.sheetId!==gid)fail();
+  erpSupplierHeaders_(name,rows);
+  sheets.set(name,{tab:ref(name),values:rows,formulas:[]});
+  const shown=rows.map((r,n)=>['',String(r[1]??''),'',String(r[3]??''),n?'':r[4],'',String(r[6]??'')]);
+  grids.set(gid,{values:rows,rows:shown,stock:rows.map(r=>({bottles:r[6],guard:false}))});
+ }
+ const enabled=erpRegistryRows_(tables[3],true).sources;
+ if(enabled.length!==sources.length||enabled.some((v,i)=>['gid','brand','category'].some(k=>sources[i][k]!==v[k])))fail();
+ // Compare every appended cell, including the operator, reason, timestamp,
+ // correction JSON and both status records. Blank strings may be omitted.
+ for(const [i,tab] of [s.log,s.ledger.sh,s.status.sh].entries()){
+  const id=tab.getSheetId();
+  if(ref(records[i]).getSheetId()!==id)fail();
+  const expected=requests.flatMap(r=>r.appendCells?.sheetId===id?r.appendCells.rows:[]);
+  const rows=tables[i];
+  if(rows.length!==recordCounts[i]+expected.length)fail();
+  for(const [j,row] of expected.entries()){
+   const stored=rows[recordCounts[i]+j];
+   if(row.values.some((c,k)=>value(c.userEnteredValue)!==(stored[k]??'')))fail();
+  }
+ }
+ for(const {updateCells:u} of requests){
+  if(!u)continue;
+  const {sheetId,rowIndex,columnIndex}=u.start;
+  if(grids.get(sheetId)?.values[rowIndex]?.[columnIndex]!==value(u.rows[0].values[0].userEnteredValue))fail();
+ }
+ const inputs=loss3Records_(tables,sheets,ref);
+ if(!inputs)return;
+ const current=loss3Plan_(draft,sources,inputs);
+ const latestStatus=new Map();
+ for(const row of inputs.status.rows)if(loss3Date_(row[0])===draft.date)latestStatus.set(row[1],row);
+ const grid=erpDailyResult_(draft.date,{sources,grids,ledger:inputs.ledger,latestStatus});
+ return {lines:current.plan,completion:current.completion?.states||[],grid};
 }
 
 function lossPlanningNative_(sheet){

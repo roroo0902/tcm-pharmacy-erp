@@ -41,16 +41,16 @@ test('multi-item receipt plans every item together and rejects a bad line before
  assert.throws(()=>cloudPlan(draft,[rows[0],{...rows[1],stock:null}]));
  assert.throws(()=>cloudDraft({...draft,lines:[lines[0],{...lines[1],quantity:1.5}]}));
 });
-test('hosted RPC uses existing session; prepares loss in a separate execution and never writes on preview',async t=>{
+test('hosted preview uses one read-only RPC once losses are stored in the independent ledger',async t=>{
  const old=globalThis.google,calls=[];t.after(()=>{globalThis.google=old;});
  const runner={withSuccessHandler(fn){this.ok=fn;return this;},withFailureHandler(fn){this.fail=fn;return this;},erpHosted(op,d,token){calls.push([op,d,token]);this.ok({lines:[],token:'review'});}};
  globalThis.google={script:{run:runner}};
  const m=await import('../web/direct-sync.mjs?hosted-test');
  assert.equal(m.hostedEnabled(),true);await m.authorize();
- await m.runDirect('preview',{kind:'tcm-loss-cumulative'});
- assert.deepEqual(calls.map(c=>c[0]),['prepareLoss','preview']);
+ await m.runDirect('preview',{kind:'tcm-loss-cumulative',version:3});
+ assert.deepEqual(calls.map(c=>c[0]),['preview']);
  await m.runDirect('commit',{kind:'tcm-cloud',id:'ERP-same'},'review');
- assert.equal(calls[2][2],'review');assert.equal(calls[2][1].id,'ERP-same');
+ assert.equal(calls[1][2],'review');assert.equal(calls[1][1].id,'ERP-same');
 });
 test('hosted artifact embeds executable app and keeps hash navigation inside the page',()=>{
  const html=fs.readFileSync('gas/cloud/App.html','utf8');

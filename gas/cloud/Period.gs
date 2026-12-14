@@ -104,10 +104,10 @@ function periodInventoryGrids_(ss,sources,{daily=false,sheet}={}){
  const ranges=sources.flatMap(({name},i)=>{
   const last=bounds?.[i],headersOnly=sheet&&name!==sheet;
   const columns=daily?['B1:B'+last,'D1:D'+last,'E1','F1:G'+last]:
-   [headersOnly?'B1':'B:B',headersOnly?'D1':'D:D','E1','F1:G2'];
+   [headersOnly?'B1':'B:B',headersOnly?'D1':'D:D','E1',sheet?'F1:G2':'F:G'];
   return columns.map(range=>titles[i]+range);
  });
- const fields='sheets(properties(sheetId,gridProperties(rowCount)),data(startRow,startColumn,rowData(values(formattedValue,effectiveValue'+(daily?',userEnteredValue(formulaValue),effectiveFormat(numberFormat(type))':'')+'))))';
+ const fields='sheets(properties(sheetId,gridProperties(rowCount)),data(startRow,startColumn,rowData(values(formattedValue,effectiveValue'+(!sheet?',userEnteredValue(formulaValue),effectiveFormat(numberFormat(type))':'')+'))))';
  const inventory=Sheets.Spreadsheets.get(LOSS3.inventory,{ranges,fields});
  const grids=new Map((inventory.sheets||[]).map(sh=>[sh.properties.sheetId,sh]));
  for(const source of sources){
@@ -131,15 +131,36 @@ function periodInventoryGrids_(ss,sources,{daily=false,sheet}={}){
   const numeric=!daily&&[1,3].some(col=>byColumn.get(col).some(row=>row?.values?.[0]?.effectiveValue?.numberValue!==undefined));
   const values=numeric?ss.getSheetByName(source.name).getRange(1,1,count,4).getValues():
    Array.from({length:count},(_,i)=>['',raw(cell(i,1)),'',raw(cell(i,3))]);
-  result.set(source.gid,{values,rows,cell});
+  const stock=sheet?undefined:Array.from({length:count},(_,i)=>periodStockCell_(cell,i));
+  result.set(source.gid,{values,rows,cell,stock});
  }
  return result;
 }
-function periodSnapshot_(ss,source,dates,ledger,values){return values?lossLedgerSnapshotRows_(values,source,dates,ledger):lossLedgerSnapshot_(ss,source,dates,ledger);}
-// Identity exceptions remain unresolved; only eligible items may be confirmed.
+function periodStockCell_(cell,i){
+ const c=cell(i,5,1);
+ const bottles=['DATE','TIME','DATE_TIME'].includes(c?.effectiveFormat?.numberFormat?.type)?null:c?.effectiveValue?.numberValue;
+ return {bottles,guard:!!(c?.userEnteredValue?.formulaValue||cell(i,5)?.userEnteredValue?.formulaValue)};
+}
+function periodSnapshot_(ss,source,dates,ledger,values,stock){return values?lossLedgerSnapshotRows_(values,source,dates,ledger,stock):lossLedgerSnapshot_(ss,source,dates,ledger);}
+// Never turn a disabled, unrecorded input into a confirmed zero. Bind the
+// exclusion to the completion fingerprint, not to the changing bottle count.
+// An already confirmed past day and an actual recorded amount keep their meaning.
+function periodCheckStock_(snap,date,prior){
+ if(!snap.unavailable?.length)return;
+ if(snap.blocked?.has(date))return snap.blocked.get(date);
+ if(prior?.[5]===snap.fingerprints[date]&&date<periodToday_())return;
+ const excluded=snap.unavailable.filter(i=>!snap.rows[i].errors[date]&&snap.rows[i].values[date]===null);
+ if(!excluded.length)return;
+ for(const i of excluded)snap.rows[i].errors[date]='庫存或更新日期無法核對';
+ snap.fingerprints[date]=loss3Hash_(['ledger-stock-v1',snap.fingerprints[date],excluded]);
+ if(!snap.blocked)snap.blocked=new Map();
+ snap.blocked.set(date,new Set(excluded));
+ return snap.blocked.get(date);
+}
 function periodCompletionState_(snap,date,prior){
- const pending=snap.rows.filter(r=>r.errors[date]==='編號缺少或重複');
- const eligible=snap.rows.filter(r=>r.errors[date]!=='編號缺少或重複');
+ const blocked=periodCheckStock_(snap,date,prior);
+ const skip=(r,i)=>r.errors[date]==='編號缺少或重複'||blocked?.has(i);
+ const pending=snap.rows.filter(skip),eligible=snap.rows.filter((r,i)=>!skip(r,i));
  const error=!eligible.length?'全部品項待核對，沒有可完成的品項':eligible.find(r=>r.errors[date])?.errors[date]||'';
  const status=pending.length?'部分完成':'已完成';
  const eligibleComplete=!error&&!!prior&&prior[2]===status&&prior[5]===snap.fingerprints[date];
@@ -185,7 +206,8 @@ function periodBulkInputs_(sheet){
  // Resolve current tab names by immutable ID and validate every header before
  // selecting a tab. B/D must retain their original row positions and types.
  const byId=sources.map(({gid})=>({sheetId:gid,startColumnIndex:1,endColumnIndex:7}));
- const raw=erpInventoryRangesById_(byId,'UNFORMATTED_VALUE','SERIAL_NUMBER');
+ const raw=erpInventoryRangesById_(byId,'UNFORMATTED_VALUE',planning?'SERIAL_NUMBER':'FORMATTED_STRING');
+ const formulas=planning?null:erpInventoryRangesById_(byId,'FORMULA');
  const inventory=new Map();
  for(const [i,source] of sources.entries()){
   const {name,values,range}=raw[i];
@@ -195,7 +217,13 @@ function periodBulkInputs_(sheet){
   if(planning&&sheet!==name)continue;
   if(values.length>10000||Number(range.match(/:G(\d+)$/)?.[1])>10000)return;
   if(values.some(row=>[0,2].some(k=>typeof (row[k]??'')!=='string')))return;
-  inventory.set(source.gid,{values:values.map(row=>['',row[0]??'','',row[2]??''])});
+  let stock;
+  if(formulas){
+   const f=formulas[i];
+   if(f.name!==name||f.values.length>values.length||values.some((r,j)=>[0,2].some(k=>(r[k]??'')!==(f.values[j]?.[k]??''))))return;
+   stock=values.map((r,j)=>({bottles:r[5],guard:!!f.values[j]?.slice(4,6).some(v=>typeof v==='string'&&v.startsWith('='))}));
+  }
+  inventory.set(source.gid,{values:values.map(row=>['',row[0]??'','',row[2]??'']),stock});
  }
  if(!planning)return {inventory,sources,ledger,settings,status};
  const source=sources.find(s=>s.name===sheet);
@@ -220,7 +248,7 @@ function periodReadUnlocked_(input){
  const inventory=inputs?.inventory??periodInventoryGrids_(ss,sources);
  const events=inputs?.ledger??lossLedgerRead_(ss),status=inputs?.status??periodStatusRows_(ss),latest=new Map();
  for(const r of status.rows)latest.set(JSON.stringify([loss3Date_(r[0]),r[1]]),r);
- const rows=[],completion={};for(const source of sources){const snap=periodSnapshot_(ss,source,period.dates,events,inventory.get(source.gid).values),completed=[];completion[source.name]=period.dates.map(date=>{const state=periodCompletionState_(snap,date,latest.get(JSON.stringify([date,source.name])));if(state.eligibleComplete)completed.push(date);return {date,...state};});rows.push(...LossPeriod.summarizeLossPeriod({dates:period.dates,rows:snap.rows,completedDates:completed}).map(({sheet,code,name,total,complete,error})=>({sheet,code,name,total,complete,error})));}
+ const rows=[],completion={};for(const source of sources){const snap=periodSnapshot_(ss,source,period.dates,events,inventory.get(source.gid).values,inventory.get(source.gid).stock),completed=[];completion[source.name]=period.dates.map(date=>{const state=periodCompletionState_(snap,date,latest.get(JSON.stringify([date,source.name])));if(state.eligibleComplete)completed.push(date);return {date,...state};});rows.push(...LossPeriod.summarizeLossPeriod({dates:period.dates,rows:snap.rows,completedDates:completed}).map(({sheet,code,name,total,complete,error})=>({sheet,code,name,total,complete,error})));}
  return {settings,period,rows,completion,readAt:new Date().toISOString()};
 }
 function periodSaveSettings_(input){if(input&&(input.start!==undefined||input.end!==undefined))throw Error("固定日期僅供本次查詢，共用預設請使用近幾天");const period=LossPeriod.lossPeriod(input,periodToday_()),lock=LockService.getScriptLock();if(!lock.tryLock(30000))throw Error('其他操作處理中');try{const ss=SpreadsheetApp.openById(LOSS3.inventory);periodSettings_(ss);const sh=ss.getSheetByName(PERIOD_SETTINGS);sh.getRange('B2:B3').setValues([[period.days],[period.includeToday]]);SpreadsheetApp.flush();const saved=periodSettings_(ss);if(saved.days!==period.days||saved.includeToday!==period.includeToday)throw Error('設定讀回不一致');return saved;}finally{lock.releaseLock();}}
@@ -240,18 +268,28 @@ function periodComplete_(input){
 }
 function periodDay_(input){const date=loss3Date_(input?.date);if(date>periodToday_())throw Error('不能讀取未來日期');const lock=LockService.getScriptLock();if(!lock.tryLock(30000))throw Error('其他交易處理中');try{const ss=SpreadsheetApp.openById(LOSS3.inventory),source=erpOrderSources_().find(s=>s.name===input.sheet);if(!source)throw Error('廠商分類不存在');const snap=periodSnapshot_(ss,source,[date],lossLedgerRead_(ss)),{rows}=periodStatusRows_(ss),prior=rows.filter(r=>loss3Date_(r[0])===date&&r[1]===source.name).pop();return {date,sheet:source.name,...periodCompletionState_(snap,date,prior)};}finally{lock.releaseLock();}}
 // Called from the existing atomic loss batch. No-op retries do not invalidate completion.
-function periodInvalidations_(ss,changes,actor,time){const sh=ss.getSheetByName(PERIOD_STATUS);if(!sh)return [];periodStatusRows_(ss);const seen=new Set(),rows=[];for(const r of changes){const key=JSON.stringify([r.date,r.sheet]);if(seen.has(key))continue;seen.add(key);rows.push([r.date,r.sheet,'待重新確認',actor,time,'']);}return rows.length?[periodAppend_(sh,rows)]:[];}
+function periodInvalidations_(ss,changes,actor,time,status){
+ const sh=status?.sh||ss.getSheetByName(PERIOD_STATUS);if(!sh)return [];
+ if(!status)periodStatusRows_(ss);
+ const seen=new Set(),rows=[];
+ for(const r of changes){const key=JSON.stringify([r.date,r.sheet]);if(seen.has(key))continue;seen.add(key);rows.push([r.date,r.sheet,'待重新確認',actor,time,'']);}
+ return rows.length?[periodAppend_(sh,rows)]:[];
+}
 
 // Preview the full classification, including untouched items. Predict the fingerprint
 // from the exact ledger revisions in this batch, never from a later unreviewed read.
-function periodLossCompletion_(ss,ledger,draft,plan,sources=erpOrderSources_()){
- const date=draft.date,status=periodStatusRows_(ss),projected={...ledger,latest:new Map(ledger.latest)};
+function periodLossCompletion_(ss,ledger,draft,plan,sources=erpOrderSources_(),inputs={}){
+ const date=draft.date,status=inputs.status||periodStatusRows_(ss),projected={...ledger,latest:new Map(ledger.latest)};
  for(const r of plan.filter(r=>r.delta!==0))projected.latest.set(r.key,{...r,revision:r.revision+1,error:''});
  const states=draft.completionSheets.map(name=>{
   const source=sources.find(s=>s.name===name);if(!source)throw Error('廠商分類不存在');
-  const snap=periodSnapshot_(ss,source,[date],ledger),prior=status.rows.filter(r=>loss3Date_(r[0])===date&&r[1]===name).pop(),state=periodCompletionState_(snap,date,prior);
+  const tab=inputs.status?inputs.sheets.get(name):undefined;
+  const stock=tab&&lossStockRows_(tab.values,tab.formulas);
+  const snapshot=index=>tab?lossLedgerSnapshotRows_(tab.values,source,[date],index,stock):periodSnapshot_(ss,source,[date],index);
+  const snap=snapshot(ledger),prior=status.rows.filter(r=>loss3Date_(r[0])===date&&r[1]===name).pop(),state=periodCompletionState_(snap,date,prior);
   if(state.error)throw Error(name+'：'+state.error);
-  const after=periodSnapshot_(ss,source,[date],projected),edited=new Set(plan.filter(r=>r.sheet===name).map(r=>r.code));
+  const after=snapshot(projected),edited=new Set(plan.filter(r=>r.sheet===name).map(r=>r.code));
+  periodCheckStock_(after,date,prior);
   return {sheet:name,date,...state,afterFingerprint:after.fingerprints[date],blankZeroCount:snap.rows.filter(r=>!r.errors[date]&&!edited.has(r.code)&&r.values[date]===null).length,retainedCount:snap.rows.filter(r=>!r.errors[date]&&!edited.has(r.code)&&r.values[date]!==null).length};
  });
  return {sh:status.sh,states};

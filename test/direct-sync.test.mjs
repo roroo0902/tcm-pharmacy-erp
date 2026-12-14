@@ -185,12 +185,63 @@ test('expired authorization and ambiguous transport failures never auto-retry a 
  await assert.rejects(m.runDirect('commit',{},'token'),/connection lost/);assert.equal(calls,2);
 });
 
-test('loss confirms success only after a separate fresh readback and rejects a nonzero delta',async t=>{
- const m=await client(t);let confirm,success=0,status='',readbacks=0;const ops=[];
- globalThis.fetch=async(url,init)=>{const op=JSON.parse(init.body).parameters[0];ops.push(op);return response(op==='commit'?{message:'ok'}:{token:'snapshot',lines:[{delta:op==='preview'&&ops.at(-3)==='commit'?readbacks:1}]});};
- const review=()=>m.directReview({kind:'tcm-loss-cumulative',lines:[{total:1}]},(html,fn)=>confirm=fn,async()=>success++,s=>status=s);
- await review();await confirm();assert.deepEqual(ops,['prepareLoss','preview','commit','prepareLoss','preview']);assert.equal(success,1);
- readbacks=1;await review();await confirm();assert.equal(success,1);assert.match(status,/入帳後資料又有變動/);
+const lossItem={sheet:'測試單方',code:'QA',name:'測試藥',total:1};
+const lossDraft={kind:'tcm-loss-cumulative',version:3,date:'2026-11-03',lines:[lossItem]};
+const previewLine={...lossItem,key:'k',sheetId:12,row:2,revision:7,before:0,stock:10,delta:1,stockAfter:9};
+const postedLine={...previewLine,revision:8,before:1,stock:9,delta:0};
+test('loss delta labels disambiguate equal codes belonging to different suppliers',async t=>{
+ const m=await client(t),other={...lossItem,sheet:'另一單方',name:'乙藥',total:2};
+ let html;
+ globalThis.fetch=async()=>response({token:'s',lines:[previewLine,{...previewLine,...other,delta:2}]});
+ await m.directReview({...lossDraft,lines:[lossItem,other]},v=>html=v,()=>{},()=>{});
+ assert.match(html,/測試單方 QA 測試藥：本次差額 1 瓶/);
+ assert.match(html,/另一單方 QA 乙藥：本次差額 2 瓶/);
+});
+test('one preview and one commit still require an independent read before showing the loss receipt',async t=>{
+ const m=await client(t),ops=[];let confirm,success=0,refreshAt;
+ globalThis.fetch=async(url,init)=>{
+  const [op,draft,token]=JSON.parse(init.body).parameters;ops.push(op);
+  assert.deepEqual(draft,lossDraft);
+  if(op==='commit'){assert.equal(token,'snapshot');return response({message:'ok'});}
+  return response({token:'snapshot',lines:[ops.includes('commit')?postedLine:previewLine]});
+ };
+ await m.directReview(lossDraft,(html,fn)=>confirm=fn,async()=>success++,()=>{},{onReadback:()=>{refreshAt=[...ops];}});
+ assert.equal(success,0);await confirm();
+ assert.deepEqual(ops,['preview','commit','preview']);assert.equal(success,1);
+ assert.deepEqual(refreshAt,['preview','commit']);
+});
+test('a verified batch readback replaces both refresh calls and must match the reviewed inventory',async t=>{
+ const m=await client(t);
+ for(const bad of [false,true]){
+  let success=0,confirm;const ops=[];
+  globalThis.fetch=async(_url,init)=>{
+   const [op]=JSON.parse(init.body).parameters;ops.push(op);
+   if(op==='preview')return response({token:'snapshot',lines:[previewLine]});
+   const item={...lossItem,stock:bad?12:9,posted:1,row:3};
+   return response({message:'ok',readback:{lines:[postedLine],completion:[],grid:{date:lossDraft.date,loss:[item]}}});
+  };
+  await m.directReview(lossDraft,(_html,fn)=>confirm=fn,r=>{success++;assert.equal(r.readback.grid.loss[0].stock,9);},()=>{},{onReadback:()=>assert.fail('duplicate grid read')});
+  await confirm();
+  assert.deepEqual(ops,['preview','commit']);assert.equal(success,bad?0:1);
+ }
+});
+test('a missing line or changed stock, identity, revision, cumulative amount or completion cannot produce a success receipt',async t=>{
+ const m=await client(t),draft={...lossDraft,completionSheets:[lossItem.sheet]};
+ const state={sheet:lossItem.sheet,date:draft.date,eligibleComplete:true,eligibleCount:1,pendingCount:0,afterFingerprint:'after',fingerprint:'after'};
+ for(const mismatch of [{delta:1},{stock:8},{stockAfter:8},{code:'other'},{revision:9},{before:0},{total:3},'missing','extra','fingerprint','incomplete']){
+  const dialogs=[];let writes=0,success=0;
+  globalThis.fetch=async(url,init)=>{
+   const [op]=JSON.parse(init.body).parameters;
+   if(op==='commit'){writes++;return response({message:'ok'});}
+   if(!writes)return response({token:'snapshot',lines:[previewLine],completion:[state]});
+   const lines=mismatch==='missing'?[]:mismatch==='extra'?[postedLine,postedLine]:[{...postedLine,...mismatch}];
+   return response({lines,completion:[{...state,eligibleComplete:mismatch!=='incomplete',fingerprint:mismatch==='fingerprint'?'different':'after'}]});
+  };
+  await m.directReview(draft,(html,fn)=>dialogs.push({html,fn}),()=>success++,()=>{});
+  await dialogs[0].fn();
+  assert.equal(writes,1);assert.equal(success,0,JSON.stringify(mismatch));
+  assert.match(dialogs.at(-1).html,/結果尚待核對/);
+ }
 });
 
 test('a verified loss shows a separate display warning on the receipt, without inviting a second posting',async t=>{
@@ -202,9 +253,9 @@ test('a verified loss shows a separate display warning on the receipt, without i
    writes++;
    return response({message:'已完成 1 項差額入帳。',warning:'耗損表顯示尚未更新，請按「載入已入帳耗損」。<b>甲</b>'});
   }
-  return response({token:'snapshot',lines:[{delta:writes?0:1,total:1,stockAfter:9}]});
+  return response({token:'snapshot',lines:[writes?postedLine:previewLine]});
  };
- await m.directReview({kind:'tcm-loss-cumulative',lines:[{total:1}]},(html,fn)=>dialogs.push({html,fn}),async()=>{},s=>status=s);
+ await m.directReview(lossDraft,(html,fn)=>dialogs.push({html,fn}),async()=>{},s=>status=s);
  await dialogs[0].fn();
  assert.equal(writes,1);
  assert.match(dialogs[1].html,/已讀回核對/);
@@ -229,7 +280,7 @@ test('loss preview offers its return callback only before commit',async t=>{
  await review();
  await dialogs.at(-1).back();
  assert.equal(returns,1);
- assert.deepEqual(calls,['prepareLoss','preview']);
+ assert.deepEqual(calls,['preview']);
  await review();
  await dialogs.at(-1).confirm();
  assert.match(dialogs.at(-1).html,/結果尚待核對/);

@@ -48,14 +48,30 @@ function lossLedgerRows_(changes,actor,time){return changes.map(r=>[r.date,r.she
 function lossLedgerAppend_(sh,rows){return {appendCells:{sheetId:sh.getSheetId(),rows:rows.map(r=>({values:r.map(v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v)}}))})),fields:'userEnteredValue'}};}
 function lossLedgerSnapshot_(ss,source,dates,ledger){
  const sh=ss.getSheetByName(source.name);if(!sh||sh.getLastRow()>10000)throw Error('來源範圍異常');
- return lossLedgerSnapshotRows_(sh.getRange(1,1,Math.max(2,sh.getLastRow()),7).getValues(),source,dates,ledger);
+ const range=sh.getRange(1,1,Math.max(2,sh.getLastRow()),7),values=range.getValues();
+ return lossLedgerSnapshotRows_(values,source,dates,ledger,lossStockRows_(values,range.getFormulas()));
 }
-function lossLedgerSnapshotRows_(v,source,dates,ledger){
+function lossStockRows_(values,formulas){
+ return values.map((r,i)=>({bottles:r[6],guard:!!(formulas[i]?.[5]||formulas[i]?.[6])}));
+}
+function lossStockAvailable_({bottles,guard}){
+ return !guard&&Number.isInteger(bottles)&&bottles>=0&&bottles<=1000000;
+}
+function lossLedgerSnapshotRows_(v,source,dates,ledger,stock){
  const counts=new Map();
  for(const r of v.slice(2)){const code=String(r[1]||'').trim();if(code)counts.set(code,(counts.get(code)||0)+1);}
  const rows=v.slice(2).filter(r=>String(r[3]||'').trim()).map(r=>{const code=String(r[1]||'').trim(),name=String(r[3]).trim(),values={},errors={};for(const date of dates){const entry=ledger.latest.get(JSON.stringify([date,source.name,code]));values[date]=entry?.error?null:entry?.total??null;const error=!code||counts.get(code)!==1?'編號缺少或重複':entry?.error|| (entry&&entry.name!==name?'明細藥名與目前品項不符':'');if(error)errors[date]=error;}return {sheet:source.name,code,name,values,errors};});
  const fingerprints={};for(const d of dates)fingerprints[d]=loss3Hash_(['ledger-v1',source.gid,d,rows.map(r=>[r.code,r.name,r.values[d],r.errors[d]||'',ledger.latest.get(JSON.stringify([d,source.name,r.code]))?.revision||0])]);
- return {rows,fingerprints};
+ const unavailable=[];
+ if(stock){
+  let index=0;
+  for(let i=2;i<v.length;i++){
+   if(!String(v[i][3]||'').trim())continue;
+   if(!lossStockAvailable_(stock[i]))unavailable.push(index);
+   index++;
+  }
+ }
+ return {rows,fingerprints,unavailable};
 }
 // Explicit one-time migration, never called by period reads or preview. No inventory writes.
 function lossLedgerMigrate(){

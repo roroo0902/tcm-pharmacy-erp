@@ -129,10 +129,11 @@ export function mountLoss({esc,fmt,ask,message}){
  $('#content').insertAdjacentHTML('afterbegin',lossLayout);
  const stopWordAxis=alignOrderWord($('#loss-table'));
  const completion=mountLossCompletion($('#content'),{esc,context:()=>({date,sheet:selected?.name})});
- const readLoss=createLossLoader(date=>readLossWithTimeout(async()=>{
-  try{return await runDirect('readDailyLossGrid',{date});}
-  catch(e){if(!e.message.includes('不支援的操作'))throw e;return runDirect('readLossCatalog',{date});}
- }));
+ const fetchLoss=(date,fresh=false)=>readLossWithTimeout(async()=>{
+  try{return await runDirect('readDailyLossGrid',{date},undefined,{fresh});}
+  catch(e){if(!e.message.includes('不支援的操作'))throw e;return runDirect('readLossCatalog',{date},undefined,{fresh});}
+ });
+ const readLoss=createLossLoader(fetchLoss);
  const status=t=>{$('#loss-state-text').textContent=t;};
  const original=$('#loss-original');
  function entryError(text=''){
@@ -192,7 +193,7 @@ export function mountLoss({esc,fmt,ask,message}){
   else completion.refresh();
   showPending();
  }
- async function load({showDialog=true}={}){
+ async function load({showDialog=true,postWrite}={}){
   if(disposed)return;
   const ticket=++generation,requestedDate=date;
   resultRead=null;
@@ -203,7 +204,9 @@ export function mountLoss({esc,fmt,ask,message}){
   const catalogMessage='正在讀取'+requestedDate+' 的品項與當日累計…';status(catalogMessage);
   try{
    if(showDialog&&!isProcessing())catalogScreen=beginProcessing({reading:true,catalogMessage,compact:true});
-   const data=verifiedLossCatalog(await readLoss(requestedDate),requestedDate),items=data.rows;
+   const refresh=postWrite&&await postWrite;
+   if(refresh?.error)throw refresh.error;
+   const data=verifiedLossCatalog(refresh?refresh.value:await readLoss(requestedDate),requestedDate),items=data.rows;
    if(disposed||ticket!==generation)return;
    const nextById=new Map(items.map(row=>[row.id,row]));
    for(const [id,old] of dayDraft.rows){
@@ -396,7 +399,14 @@ export function mountLoss({esc,fmt,ask,message}){
  }
  const onReturn=record.phase==='draft'&&!record.verified?()=>returnLossPreview(record):undefined;
  const beforeCommit=()=>withSlipLock(()=>markSent(record));
- if(directEnabled())return directReview(draft,ask,async()=>{
+ // Start only after the write returns. Never reuse a pre-write page read or
+ // publish the refresh until the independent accounting check passes.
+ let postWrite;
+ const onReadback=()=>{
+  if(!disposed&&date===draft.date)postWrite=fetchLoss(date,true).then(value=>({value}),error=>({error}));
+ };
+ if(directEnabled())return directReview(draft,ask,async result=>{
+  if(result.readback)postWrite={value:result.readback.grid};
   const tracked=await withSlipLock(()=>{
    const live=slips.get(record.id);
    if(live?.phase!=='submitted'||JSON.stringify(live.draft)!==JSON.stringify(record.draft))return false;
@@ -405,7 +415,12 @@ export function mountLoss({esc,fmt,ask,message}){
   });
   if(disposed)return;
   if(tracked&&reuseResultId===record.id){reuseResultId='';clearSlipInputs(record);}
-  if(date===record.draft.date){dayDraft=draftFor(date);cache.clear();rowById.clear();}showPending();await load();},text=>{if(!disposed)message(text);},{beforeCommit,onReturn,reviewIntro:()=>draft.reason?'<p>更正原因：'+esc(draft.reason)+'</p>':''});
+  if(date===record.draft.date){
+   dayDraft=draftFor(date);cache.clear();rowById.clear();
+   $('#loss-table tbody').innerHTML='';
+  }
+  showPending();await load({postWrite:date===draft.date?postWrite:undefined});
+ },text=>{if(!disposed)message(text);},{beforeCommit,onReadback,refreshOwner:sync,onReturn,reviewIntro:()=>draft.reason?'<p>更正原因：'+esc(draft.reason)+'</p>':''});
  ask('<p>將重新開啟這筆耗損的 Google 核對頁，日期與累計量保持不變，確認前不扣庫存。</p>',async()=>{try{await beforeCommit();}catch(e){status(e.message);return;}const form=document.createElement('form');form.method='POST';form.action=LOSS_ENDPOINT;form.target='_blank';const input=document.createElement('input');input.type='hidden';input.name='payload';input.value=JSON.stringify(draft);form.append(input);document.body.append(form);form.submit();form.remove();message('已開啟 Google 核對頁，請於完成後查詢同步結果。');},'開啟 Google 核對頁',undefined,onReturn);
  }
  function syncSlips(event){
@@ -416,5 +431,5 @@ export function mountLoss({esc,fmt,ask,message}){
  }
  window.addEventListener('storage',syncSlips);
  showPending();
- if(directEnabled()){const notes=$('#loss-submit-complete').parentElement.parentElement.querySelectorAll(':scope > p.muted');notes[0].textContent='在站內核對差額後按確認入帳。相同累計不重扣；雲端資料變更時需重新預覽。';notes[1].textContent='新增品項請先至藥品建帳；耗損存入獨立每日明細。若要將整個分類標記完成，請選「預覽並完成正常品項登錄」。';}const stopCatalogWatch=watchSupplierCatalog(load);const sync=()=>load();window.addEventListener('erp-synced',sync);load({showDialog:true}).finally(openSlips);return protectDraft(()=>{disposed=true;slipDialog?.close();closeCatalogScreen();stopWordAxis();completion.dispose();stopCatalogWatch();generation++;window.removeEventListener('erp-synced',sync);window.removeEventListener('storage',syncSlips);},()=>[...drafts.values()].some(d=>d.quantities.size>0||d.prices.size>0||d.reason.trim()!==''||!!d.reasonKind),'本頁有尚未完成的耗損輸入，確定離開每日耗損？');
+ if(directEnabled()){const notes=$('#loss-submit-complete').parentElement.parentElement.querySelectorAll(':scope > p.muted');notes[0].textContent='在站內核對差額後按確認入帳。相同累計不重扣；雲端資料變更時需重新預覽。';notes[1].textContent='新增品項請先至藥品建帳；耗損存入獨立每日明細。若要將整個分類標記完成，請選「預覽並完成正常品項登錄」。';}const stopCatalogWatch=watchSupplierCatalog(load);const sync=event=>{if(event.detail?.refreshed!==sync)load();};window.addEventListener('erp-synced',sync);load({showDialog:true}).finally(openSlips);return protectDraft(()=>{disposed=true;slipDialog?.close();closeCatalogScreen();stopWordAxis();completion.dispose();stopCatalogWatch();generation++;window.removeEventListener('erp-synced',sync);window.removeEventListener('storage',syncSlips);},()=>[...drafts.values()].some(d=>d.quantities.size>0||d.prices.size>0||d.reason.trim()!==''||!!d.reasonKind),'本頁有尚未完成的耗損輸入，確定離開每日耗損？');
 }

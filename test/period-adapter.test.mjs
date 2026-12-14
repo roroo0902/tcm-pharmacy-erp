@@ -60,7 +60,7 @@ function harness(legacy = true) {
   const states = [
     {id: 101, name: source.name, values: [headers, weekdays, first, second], formulas: []},
     {id: 102, name: '訂貨統計設定', values: [['設定', '值'], ['擷取天數', 3], ['包含今天', true], ['統計起日', ''], ['統計迄日', ''], ['設定狀態', '設定完成']]},
-    {id: 103, name: '耗損登錄狀態', values: [statusHeaders]},
+    {id: 103, name: '耗損登錄狀態', values: [[...statusHeaders]]},
     {id:105,name:'每日耗損明細',values:[['日期','廠商／類別','藥品編號','藥品名稱','當日累計瓶數','版本','來源','核對狀態','備註','經手人','更新時間'],...[[dates[0],'QA1',3],[dates[1],'QA1',5],[dates[2],'QA1',2],[dates[1],'QA2',0]].map(([d,c,n])=>[d,source.name,c,c==='QA1'?'測試藥一':'測試藥二',n,0,'歷史移轉','已核對','','',''])]},
     {id: 104, name: '耗損V3_更正紀錄', values: [['版本ID', '交易JSON_V3']]}
   ];
@@ -75,7 +75,7 @@ function harness(legacy = true) {
     getRange: (r, c, n = 1, m = 1) => {
       if (r === 'B2:B3') { r = 2; c = 2; n = 2; m = 1; }
       const values = () => Array.from({length: n}, (_, i) => Array.from({length: m}, (_, j) => s.values[r - 1 + i]?.[c - 1 + j] ?? ''));
-      return {getValues: values,getDisplayValues:()=>values().map(r=>r.map(String)), setValues: rows => rows.forEach((row, i) => row.forEach((value, j) => { s.values[r - 1 + i] ??= []; s.values[r - 1 + i][c - 1 + j] = value; }))};
+      return {getValues: values,getFormulas:()=>Array.from({length:n},(_,i)=>Array.from({length:m},(_,j)=>s.formulas?.[r-1+i]?.[c-1+j]??'')),getDisplayValues:()=>values().map(r=>r.map(String)), setValues: rows => rows.forEach((row, i) => row.forEach((value, j) => { s.values[r - 1 + i] ??= []; s.values[r - 1 + i][c - 1 + j] = value; }))};
     },
     getDataRange: () => ({getValues: () => copy(s.values), getFormulas: () => copy(s.formulas || []),getDisplayValues:()=>copy(s.values).map(r=>r.map(String))})
   });
@@ -114,13 +114,16 @@ function harness(legacy = true) {
         return {startColumn,rowData:s.values.slice(0,last?Number(last):end?undefined:1).map((row,i)=>({
           values:Array.from({length:endColumn-startColumn},(_,j)=>{
             const c=startColumn+j,v=row[c]??'',formulaValue=s.formulas?.[i]?.[c];
+            if(fields.includes('userEnteredValue')&&!fields.includes('effectiveValue')){
+              return {userEnteredValue:formulaValue?{formulaValue}:v===''?{}:typeof v==='number'?{numberValue:v}:typeof v==='boolean'?{boolValue:v}:{stringValue:v}};
+            }
             if(v instanceof Date)return {formattedValue:dateString(v),effectiveValue:{numberValue:v.getTime()/86400000+25569},effectiveFormat:{numberFormat:{type:'DATE'}}};
             return {formattedValue:String(v),effectiveValue:typeof v==='number'?{numberValue:v}:{stringValue:v},
               ...(formulaValue?{userEnteredValue:{formulaValue}}:{})};
           })
         }))};
       });
-      if(data.length)sheets.push({properties:{sheetId:s.id,gridProperties:{rowCount:Math.max(100,s.values.length)}},data:data.reverse()});
+      if(data.length)sheets.push({properties:{sheetId:s.id,title:s.name,gridProperties:{rowCount:Math.max(100,s.values.length),columnCount:Math.max(...s.values.map(r=>r.length))}},data:data.reverse()});
     }
     return {sheets:sheets.reverse()};
   }
@@ -329,10 +332,11 @@ function periodBatchHarness(){
   vm.runInContext(fs.readFileSync('gas/cloud/Overview.gs','utf8'),ctx);
   function range(s,first,end,limit,options){
    const shown=options.valueRenderOption==='FORMATTED_VALUE';
-   const values=s.values.slice(0,limit).map(row=>{
+   const values=s.values.slice(0,limit).map((row,n)=>{
     const cells=Array.from({length:end-first},(_,i)=>{
      const value=row[i+first]??'';
      if(shown)return String(value);
+     if(options.valueRenderOption==='FORMULA')return s.formulas?.[n]?.[i+first]||value;
      if(value instanceof Date)return options.dateTimeRenderOption==='FORMATTED_STRING'?'2026/11/01':value.getTime()/86400000+25569;
      return value;
     });
@@ -348,8 +352,8 @@ function periodBatchHarness(){
     assert.equal(book,id);
     calls.push(copy(options));
     return {valueRanges:options.ranges.map(a1=>{
-     const [,name,start,end,last]=a1.match(/^'([^']+)'!([A-Z])1?:([A-Z])(\d+)?$/);
-     return range(h.state(name),start.charCodeAt(0)-65,end.charCodeAt(0)-64,last?Number(last):undefined,options);
+     const [,name,start,end,last]=a1.match(/^'(.+)'!([A-Z])1?:([A-Z])(\d+)?$/);
+     return range(h.state(name.replaceAll("''","'")),start.charCodeAt(0)-65,end.charCodeAt(0)-64,last?Number(last):undefined,options);
     })};
    },
    batchGetByDataFilter(options,book){
@@ -365,6 +369,182 @@ function periodBatchHarness(){
  }
  return {...h,other,stats,plan,calls,enable};
 }
+
+const dailyChange=()=>unifiedDraft([{sheet:source.name,code:'QA1',name:'測試藥一',total:4}]);
+function fastLoss(){
+ const h=periodBatchHarness();
+ h.enable();
+ h.rawReads=[];
+ h.ctx.ScriptApp={getOAuthToken:()=> 'fixture'};
+ h.ctx.UrlFetchApp={fetch:(url,opts)=>{
+  const request=new URL(url),fields=request.searchParams.get('fields');
+  const ranges=JSON.parse(opts.payload).dataFilters.map(f=>f.a1Range);
+  h.rawReads.push({url:request,opts,ranges,fields});
+  const data=h.ctx.Sheets.Spreadsheets.get(vm.runInContext('LOSS3.inventory',h.ctx),{ranges,fields});
+  return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(data)};
+ }};
+ // Do not let a slow fallback conceal a missing read or formula guard.
+ h.ctx.SpreadsheetApp.openById=()=>{throw Error('unexpected full inventory read');};
+ return h;
+}
+test('daily batches match native preview and commit, including untouched rows, quoted tabs and repeat submissions',()=>{
+ const h=fastLoss(),native=periodBatchHarness(),d=dailyChange();
+ d.lines.push({sheet:h.other.name,code:'009',name:'另一組',total:3});
+ d.completionSheets.push(h.other.name);
+ for(const fixture of [h,native])fixture.state(source.name).values.push(['','','','待核對']);
+ const expected=native.ctx.lossV3Preview(d),p=h.ctx.lossV3Preview(d);
+ assert.deepEqual(copy(p),copy(expected));
+ assert.equal(p.completion[0].pendingCount,1);assert.equal(p.lines[1].stockAfter,47);
+ assert.equal(h.batches.length,0);
+ assert.equal(h.calls.length,1);assert.equal(h.reads.length,1);
+ h.ctx.lossV3Commit(d,p.token);
+ assert.equal(h.calls.length,2);assert.equal(h.reads.length,2);
+ assert.equal(h.batches.length,1);
+ assert.equal(h.state(source.name).values[2][6],48);
+ assert.equal(h.state(h.other.name).values[2][6],47);
+ assert.equal(h.state('每日耗損明細').values.length,7);
+ assert.equal(h.state('耗損V3_更正紀錄').values.length,3);
+ assert.deepEqual(h.state('耗損登錄狀態').values.slice(1).map(r=>r[2]),['待重新確認','待重新確認','部分完成','已完成']);
+ assert.throws(()=>h.ctx.lossV3Commit(d,p.token),/已變動/);
+ const fresh=h.ctx.lossV3Preview(d);
+ assert.ok(fresh.completion.every(s=>s.eligibleComplete));
+ assert.ok(fresh.lines.every(r=>r.delta===0&&r.revision===1));
+ h.ctx.lossV3Commit(d,fresh.token);
+ assert.equal(h.batches.length,1);
+});
+test('fresh reads under the lock reject a new formula or stock change, renamed peer or damaged ledger without a write',()=>{
+ for(const [name,alter,expected] of [
+  ['stock',h=>h.state(source.name).values[2][6]++,/已變動/],
+  ['stock formula',h=>{h.state(source.name).formulas[2]={6:'=50'};},/公式/],
+  ['date formula',h=>{h.state(source.name).formulas[2]={5:'=TODAY()'};},/公式/],
+  ['date as stock',h=>{h.state(source.name).values[2][6]=new Date('2026-10-01');},/瓶數|日期|庫存/],
+  ['renamed peer',h=>{h.state(source.name).values[3][3]='改名';},/已變動/],
+  ['wrong id',h=>h.state(source.name).id++,/來源|分頁|工作表/],
+  ['duplicate',h=>h.state(source.name).values.push(['','QA1','','測試藥一']),/編號/],
+  ['unrelated day',h=>h.state('每日耗損明細').values.push(['','壞資料']),/日期/],
+  ['status',h=>{h.state('耗損登錄狀態').values[0][2]='異常';},/狀態/],
+  ['log',h=>h.state('耗損V3_更正紀錄').values.push(['id',JSON.stringify({key:JSON.stringify([dates[2],source.name,'QA1']),total:5,revision:4})]),/不一致/]
+ ]){
+  const h=fastLoss(),d=dailyChange(),p=h.ctx.lossV3Preview(d);alter(h);
+  assert.throws(()=>h.ctx.lossV3Commit(d,p.token),expected,name);
+  assert.equal(h.batches.length,0,name);
+ }
+});
+test('empty completion, unmarked loss and correction to zero use the same live data and idempotent journal',()=>{
+ const h=fastLoss(),complete=unifiedDraft();
+ const commit=d=>h.ctx.lossV3Commit(d,h.ctx.lossV3Preview(d).token);
+ commit(complete);assert.equal(h.batches.length,1);
+ assert.equal(h.state('每日耗損明細').values.length,5);
+ const d=dailyChange();delete d.completionSheets;delete d.confirmBlankZero;
+ commit(d);assert.equal(h.state('耗損登錄狀態').values.at(-1)[2],'待重新確認');
+ d.lines[0].total=0;d.reason='登錄更正';commit(d);commit(d);
+ assert.equal(h.state(source.name).values[2][6],52);
+ assert.equal(h.state('每日耗損明細').values.length,7);
+ assert.equal(h.batches.length,3);
+});
+
+test('a blank, text, negative or formula stock is never counted as a confirmed zero in the daily form or order totals',()=>{
+ for(const value of ['', '0無', -1, 1.5, 'formula']){
+  const h=periodBatchHarness(),d=unifiedDraft(),tab=h.state(source.name);
+  const day=()=>h.day(d.date);
+  const mark=()=>{tab.values[3][6]=value==='formula'?1:value;if(value==='formula')tab.formulas[3]={5:'=TODAY()'};};
+  const before=h.ctx.lossV3Preview(d);
+  mark();
+  assert.throws(()=>h.ctx.lossV3Commit(d,before.token),/已變動/);
+  assert.equal(h.batches.length,0);
+  const native=h.ctx.lossV3Preview(d),state=native.completion[0];
+  assert.equal(state.eligibleCount,1);assert.equal(state.pendingCount,1);
+  assert.equal(state.blankZeroCount,0);assert.equal(state.retainedCount,1);
+  assert.match(state.pendingItems[0].reason,/庫存或更新日期/);
+  h.enable();
+  assert.deepEqual(copy(h.ctx.lossV3Preview(d)),copy(native));
+  h.ctx.lossV3Commit(d,native.token);
+  assert.equal(h.state('耗損登錄狀態').values.at(-1)[2],'部分完成');
+  assert.equal(day().partial,true);
+  const period=h.stats({start:d.date,end:d.date});
+  assert.equal(period.completion[source.name][0].partial,true);
+  assert.equal(period.rows[0].total,2);assert.equal(period.rows[0].complete,true);
+  assert.equal(period.rows[1].total,null);assert.equal(period.rows[1].complete,false);
+  assert.equal(h.ctx.erpDailyLossGrid_({date:d.date}).completion[source.name].pendingCount,1);
+  tab.values[3][6]=40;tab.formulas[3]=[];
+  assert.equal(day().eligibleComplete,false);
+  assert.equal(h.ctx.lossV3Preview(d).completion[0].blankZeroCount,1);
+ }
+});
+test('later stock issues do not rewrite a completed past day or remove a recorded total',()=>{
+ const h=harness(false),d=unifiedDraft(),tab=h.state(source.name);
+ h.ctx.lossV3Commit(d,h.ctx.lossV3Preview(d).token);
+ const fingerprint=h.day(d.date).fingerprint;
+ h.ctx.periodToday_=()=> '2026-11-04';
+ tab.values[3][6]='';tab.values[2][6]='0無';
+ assert.equal(h.day(d.date).complete,true);
+ assert.equal(h.day(d.date).fingerprint,fingerprint);
+ assert.equal(h.read({start:d.date,end:d.date}).rows[0].total,2);
+});
+
+test('the hosted receipt reads back actual stored values after the batch, including untouched suppliers and partial completion',()=>{
+ const h=fastLoss(),d=dailyChange();
+ h.state(source.name).values.push(['','','','缺編號']);
+ const p=h.ctx.lossV3Preview(d);
+ const {readback}=h.ctx.lossV3Commit(d,p.token,true);
+ assert.ok(readback);
+ assert.equal(h.rawReads.length,3);
+ const {url,fields,ranges,opts}=h.rawReads[2];
+ for(const request of h.rawReads.slice(0,2)){
+  assert.match(request.fields,/effectiveValue/);
+  assert.ok(request.ranges.includes("'驗收單方'!B:G"));
+  assert.ok(!request.ranges.includes("'新''複方'!B:G"));
+ }
+ assert.equal(url.origin,'https://sheets.googleapis.com');
+ assert.equal(url.pathname,'/v4/spreadsheets/'+vm.runInContext('LOSS3.inventory',h.ctx)+':getByDataFilter');
+ assert.equal(opts.method,'post');assert.equal(opts.followRedirects,false);
+ assert.equal(opts.headers.Authorization,'Bearer fixture');
+ assert.match(fields,/userEnteredValue/);assert.doesNotMatch(fields,/effectiveValue|formattedValue/);
+ assert.ok(ranges.includes("'新''複方'!B:G"));
+ assert.ok(!JSON.stringify(readback).includes('交易JSON_V3'));
+ assert.equal(h.reads.length,3);assert.equal(h.batches.length,1);
+ assert.equal(readback.lines[0].stock,48);assert.equal(readback.lines[0].revision,1);
+ assert.equal(readback.lines[0].delta,0);
+ assert.equal(readback.completion[0].partial,true);
+ assert.equal(readback.completion[0].fingerprint,p.completion[0].afterFingerprint);
+ assert.equal(readback.grid.loss.find(r=>r.code==='QA1').posted,4);
+ assert.equal(readback.grid.loss.find(r=>r.code==='009').stock,50);
+ assert.equal(readback.grid.completion[source.name].pendingCount,1);
+ assert.deepEqual(copy(readback.lines),copy(h.ctx.lossV3Preview(d).lines));
+ const repeat=h.ctx.lossV3Commit(d,h.ctx.lossV3Preview(d).token,true);
+ assert.equal(repeat.readback.lines[0].stock,48);assert.equal(h.batches.length,1);
+});
+test('a write response alone cannot certify a modified stock, journal, operator or completion',()=>{
+ for(const damage of [
+  h=>h.state(source.name).values[2][6]++,
+  h=>{h.state('每日耗損明細').values.at(-1)[9]='不同經手人';},
+  h=>h.state('耗損V3_更正紀錄').values.pop(),
+  h=>h.state('耗損登錄狀態').values.pop()
+ ]){
+  const h=fastLoss(),d=dailyChange(),p=h.ctx.lossV3Preview(d);
+  h.ctx.Sheets.Spreadsheets.batchUpdate=req=>{h.apply(req);damage(h);};
+  assert.throws(()=>h.ctx.lossV3Commit(d,p.token,true),/讀回|核對/);
+  assert.equal(h.batches.length,1);
+ }
+});
+test('an unrelated formula cell retains the normal calculated readback instead of being interpreted as an empty cell',()=>{
+ const h=fastLoss(),d=dailyChange(),p=h.ctx.lossV3Preview(d);
+ h.state(h.other.name).formulas[2]={6:'=50'};
+ const result=h.ctx.lossV3Commit(d,p.token,true);
+ assert.equal(result.readback,undefined);assert.equal(h.batches.length,1);
+});
+test('formatted blank rows below the last record do not count as journal entries',()=>{
+ const h=fastLoss(),d=dailyChange(),p=h.ctx.lossV3Preview(d);
+ const api=h.ctx.Sheets.Spreadsheets,get=api.get;
+ api.get=(id,opts)=>{
+  const result=get(id,opts);
+  if(!opts.fields.includes('effectiveValue'))for(const sh of result.sheets){
+   sh.data[0].rowData.push({values:[{userEnteredFormat:{numberFormat:{type:'TEXT'}}}]});
+  }
+  return result;
+ };
+ assert.equal(h.ctx.lossV3Commit(d,p.token,true).readback.lines[0].stock,48);
+});
 
 test('period and planning value batches match native rows, order, fingerprints and 13-column projection',()=>{
  const h=periodBatchHarness(),rows=h.state(source.name).values;
@@ -484,7 +664,7 @@ test('period and planning read inventory in one batch across suppliers and prese
  const period=h.read();
  assert.equal(h.reads.length,1);
  assert.equal(h.reads[0].ranges.length,8);
- assert.doesNotMatch(h.reads[0].fields,/effectiveFormat/);
+ assert.match(h.reads[0].fields,/formulaValue/);
  assert.equal(period.rows.length,4);
  assert.equal(period.rows[0].total,10);
  assert.equal(period.rows[2].code,'009');

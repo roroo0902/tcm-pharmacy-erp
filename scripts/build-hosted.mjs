@@ -18,7 +18,7 @@ if(!process.argv.includes('--html-only')){
 let html=await readFile('index.html','utf8');
 // The Apps Script page loads one IIFE. The import map belongs to the Pages module entry only.
 html=html.replace(/<script type="importmap">[\s\S]*?<\/script>\s*/,'');
-const bundle=origin+'web/hosted-app.js?v=receiptGrid20261213';
+const bundle=origin+'web/hosted-app.js?v=lossFast20261215';
 html=html.replace('<head>',()=>'<head><link rel="preload" as="script" href="'+bundle+'">');
 html=html.replace(/<script type="module"[^>]*><\/script>/,()=>'<script src="'+bundle+'"></script>');
 const lateStyles=[];

@@ -34,7 +34,16 @@ export function mountReceiptGrid({esc,fmt,ask}){
  let ownedNormalReceipt=null,activePreview=null;
  let rows=[],sources=[],source=null,brand='',category='',sort='code',direction='asc',alive=true,loading=false,loadFailed=false,ticket=0,pending=null,checkingPending=false;
  let shortageSeeded=false,shortageHandoff=null;
- const status=text=>{if(alive)$('#receipt-state').textContent=text;};
+ let resetStatusOnEdit=false;
+ const status=(text,{untilEdit=false}={})=>{
+  if(!alive)return;
+  resetStatusOnEdit=untilEdit;
+  $('#receipt-state').textContent=text;
+ };
+ function receiptEdited(){
+  ownedNormalReceipt=null;
+  if(resetStatusOnEdit&&!loading&&!loadFailed)catalogStatus();
+ }
  c.innerHTML=`${stockFilterStyles}${supplyLayout}<style>
 #receipt-process[hidden]{display:none}
 #receipt-grid .receipt-price-control{display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
@@ -162,13 +171,13 @@ export function mountReceiptGrid({esc,fmt,ask}){
   $('#receipt-next').disabled=page===pageCount;
   $('#receipt-grid tbody').innerHTML=list.slice(start,end).map(r=>{const reference=shortageHandoff?.records.find(x=>x.sheet===r.name&&x.code===r.code&&x.name===r.drug&&Number.isSafeInteger(x.quantity)&&x.quantity>0);return `<tr data-category="${esc(r.category)}"><td data-label="藥品／編號"><span class="receipt-drug"><span class="receipt-drug-icon" aria-hidden="true"></span><span class="receipt-drug-text"><b>${esc(r.drug)}</b><div class="muted">${esc(r.code)}</div>${r.warning?`<div class="muted">${esc(r.warning)}</div>`:''}</span></span><details class="receipt-record-details"><summary>庫存明細</summary><dl><dt>未拆封瓶數</dt><dd>${r.bottles===null?'待核對':fmt(r.bottles)+' 瓶'}</dd><dt>入庫後瓶數</dt><dd data-after="${esc(receiptKey(r))}">—</dd><dt>原表更新欄</dt><dd>${esc(r.updated||'—')}</dd><dt>缺藥標記／率</dt><dd>${esc([r.stockout,r.shortage].filter(Boolean).join('／')||'—')}</dd></dl></details></td><td data-label="廠牌／類別">${esc(r.brand)}<div class="muted">${esc(r.category)}</div></td><td class="receipt-desktop-detail" data-label="未拆封瓶數">${r.bottles===null?'待核對':fmt(r.bottles)+' 瓶'}</td><td data-label="進貨數量（瓶）" class="receipt-quantity"><input class="receipt-qty" data-key="${esc(receiptKey(r))}" aria-label="${esc(r.code)} ${esc(r.drug)} 本次實收瓶數" type="number" min="1" max="1000000" step="1" inputmode="numeric" value="${esc(quantities.get(receiptKey(r))??'')}" placeholder="未進貨">${reference?`<small class="muted">帶入時待到 ${esc(reference.quantity)} 瓶（僅供參考）</small>`:''}</td><td data-label="單價（元／瓶）" class="receipt-price-cell"><span class="receipt-price-control"><input class="receipt-price" data-price-key="${esc(receiptKey(r))}" aria-label="${esc(r.code)} ${esc(r.drug)} 單價" type="number" min="0" max="1000000" step="0.01" inputmode="decimal" value="${esc(receiptPrice(r,prices))}" placeholder="未提供"><span class="receipt-price-unit">元</span></span><small>${esc(prices.has(receiptKey(r))?'本次輸入':r.priceWarning||'')}</small></td><td data-label="進貨小計（元）" class="num receipt-amount" data-amount="${esc(receiptKey(r))}">—</td><td class="receipt-desktop-detail" data-label="入庫後瓶數" data-after="${esc(receiptKey(r))}">—</td><td class="receipt-desktop-detail" data-label="原表更新欄">${esc(r.updated||'—')}</td><td class="receipt-desktop-detail" data-label="缺藥標記／率">${esc([r.stockout,r.shortage].filter(Boolean).join('／')||'—')}</td></tr>`;}).join('')||'<tr><td colspan="9">沒有符合的品項</td></tr>';
   c.querySelectorAll('[data-sort]').forEach(b=>{const active=b.dataset.sort===sort;b.parentElement.setAttribute('aria-sort',active?(direction==='asc'?'ascending':'descending'):'none');b.textContent=b.textContent.replace(/[↑↓↕]$/,active?(direction==='asc'?'↑':'↓'):'↕');});
-  c.querySelectorAll('.receipt-qty').forEach(el=>el.oninput=()=>{ownedNormalReceipt=null;if(el.value==='')quantities.delete(el.dataset.key);else quantities.set(el.dataset.key,el.value);summary();});
-  c.querySelectorAll('.receipt-price').forEach(el=>el.oninput=()=>{ownedNormalReceipt=null;prices.set(el.dataset.priceKey,el.value);el.closest('.receipt-price-cell').querySelector('small').textContent='本次輸入';summary();});
+  c.querySelectorAll('.receipt-qty').forEach(el=>el.oninput=()=>{if(el.value==='')quantities.delete(el.dataset.key);else quantities.set(el.dataset.key,el.value);receiptEdited();summary();});
+  c.querySelectorAll('.receipt-price').forEach(el=>el.oninput=()=>{prices.set(el.dataset.priceKey,el.value);el.closest('.receipt-price-cell').querySelector('small').textContent='本次輸入';receiptEdited();summary();});
   quantitySteppers(c,'.receipt-qty');
   c.querySelectorAll('.receipt-qty').forEach(input=>input.parentElement.querySelector('.quantity-clear').insertAdjacentHTML('beforebegin','<span class="quantity-unit">瓶</span>'));
   summary();
  }
- const catalogStatus=()=>status(`${source?.name||'尚無分類'} · ${rows.filter(r=>r.name===source?.name).length} 項 · 共 ${sources.length} 個分類 · 已保留數量；單價依原表 E 欄帶入，手動修改以欄位標示為準`);
+ const catalogStatus=()=>status(`${source?.name||'尚無分類'} · ${rows.filter(r=>r.name===source?.name).length} 項 · 共 ${sources.length} 個分類 · ${quantities.size?'已保留數量；':''}單價依原表 E 欄帶入，手動修改以欄位標示為準`);
  // Use the first matching row for display, like Array.find. The preview still
  // checks the full list for duplicates and invalid codes before any submission.
  const summaryRows=new Map();
@@ -461,7 +470,7 @@ export function mountReceiptGrid({esc,fmt,ask}){
      if(!alive||activePreview!==preview||submitted)return;
      if(priorRecord!==localStorage.getItem(KEY)||separateRecord!==localStorage.getItem(SEPARATE)){returnToForm();return;}
      activePreview=null;
-     clearCurrent();replaceRows(rows.filter(r=>!r.pendingCreate));draw();status('已放棄本次進貨草稿。');
+     clearCurrent();replaceRows(rows.filter(r=>!r.pendingCreate));draw();status('已放棄本次進貨草稿。',{untilEdit:true});
     },'確認放棄','保留並返回修改',returnToForm);
    }:undefined,onDraftChange:next=>{
     if(!alive||activePreview!==preview)return;
@@ -552,7 +561,7 @@ export function mountReceiptGrid({esc,fmt,ask}){
   quantities.clear();prices.clear();
   replaceRows(rows.filter(r=>!r.pendingCreate));
   if(!pending||pending.verified)pendingStatus('');
-  draw();status('已清除本次輸入，未修改工作表。');
+  draw();status('已清除本次輸入，未修改工作表。',{untilEdit:true});
  };
  c.querySelectorAll('[data-sort]').forEach(b=>b.onclick=()=>{direction=sort===b.dataset.sort&&direction==='asc'?'desc':'asc';sort=b.dataset.sort;resetPage();});
  $('#receipt-form').addEventListener('invalid',e=>{

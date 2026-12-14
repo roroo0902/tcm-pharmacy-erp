@@ -255,6 +255,23 @@ test('discard clears the current receipt only after confirmation',async()=>{
  f.prompts[0][1]();assert.equal(f.close.hasUnsavedChanges(),false);
  assert.deepEqual(JSON.parse(f.storage.get(KEY)),previous);
  assert.equal(f.stock(),4);assert.equal(f.writes.length,0);
+ assert.match(f.$('#receipt-state').textContent,/已放棄/);
+ f.price('120');
+ assert.doesNotMatch(f.$('#receipt-state').textContent,/已放棄/);
+ assert.match(f.$('#receipt-state').textContent,/科達單方/);
+});
+
+test('new receipt edits retire a clear notice without dismissing unrelated pending warnings',async()=>{
+ for(const field of ['qty','price']){
+  const f=await fixture();f.qty('3');f.$('#receipt-clear').onclick();
+  assert.match(f.$('#receipt-state').textContent,/已清除本次輸入/);
+  f.$('#receipt-pending-status').textContent='上一筆仍須核對';
+  f[field]('2');
+  assert.match(f.$('#receipt-state').textContent,/科達單方/);
+  assert.doesNotMatch(f.$('#receipt-state').textContent,/已清除/);
+  assert.equal(f.$('#receipt-pending-status').textContent,'上一筆仍須核對');
+  assert.equal(f.writes.length,0);
+ }
 });
 
 test('return keeps date, actor, cross-brand manual and blank prices, catalog price sources and preview quantities',async()=>{

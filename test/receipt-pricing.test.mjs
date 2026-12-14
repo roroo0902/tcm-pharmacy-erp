@@ -6,6 +6,19 @@ import {cloudDraft,cloudPlan} from '../src/cloud-transaction.mjs';
 const line={sheet:'科達單方',code:'QA',name:'測試品',quantity:3,unitPriceCents:18025};
 const input={kind:'tcm-cloud',version:2,currency:'TWD',id:'ERP-price-123456',action:'進貨',date:'2026-10-29',actor:'QA',note:'測試',lines:[line]};
 const stock={...line,stock:5,row:2,sheetId:1,price:180,priceFormula:''};
+test('legacy receipts without codes require a unique name on the chosen sheet on each read',()=>{
+ const legacy={name:line.sheet,code:'',drug:'大棗',bottles:2};
+ const quantities=new Map([[receiptKey(legacy),'1']]);
+ const lines=receiptLines([legacy,{...legacy,name:'其他單方'}],quantities);
+ const batch=cloudDraft({...input,lines});
+ const item={...stock,code:'',name:legacy.drug,stock:2};
+ const before=structuredClone(item);
+ assert.equal(cloudPlan(batch,[item,{...item,sheet:'其他單方'}]).lines[0].after,3);
+ assert.throws(()=>receiptLines([legacy,{...legacy,code:'NEW'}],quantities),/同名藥品/);
+ assert.throws(()=>cloudPlan(batch,[item,{...item,code:'NEW'}]),/編號或藥名不符/);
+ assert.throws(()=>cloudPlan(batch,[{...item,code:'NEW'}]),/編號或藥名不符/);
+ assert.deepEqual(item,before);
+});
 test('prices distinguish blank/zero and parse currency without floating point cents',()=>{
  assert.equal(priceCents(''),undefined);assert.equal(priceCents('0'),0);assert.equal(priceCents('180.25'),18025);
  assert.deepEqual(sheetPrice('NT$ 1,280.25'),{unitPriceCents:128025});

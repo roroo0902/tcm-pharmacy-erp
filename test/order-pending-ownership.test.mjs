@@ -25,7 +25,7 @@ function fixture(initial=old){
  };
  const src=stem(' const recoveryStatus=', ' function currentDraft(')+stem(' function reviewCombined(', ' function send(d,outputMergeIds')+
   stem(' function send(d,outputMergeIds',' $(\'#order-brands\').onclick')+stem(" $('#order-grid-form').onsubmit=", ' const viewport=');
- const api=new Function(...Object.keys(deps),src+'\nreturn {showPending,send,reviewCombined,recoverPrevious};')(...Object.values(deps));
+ const api=new Function(...Object.keys(deps),src+'\nreturn {showPending,send,reviewCombined,recoverPrevious,edit:()=>orderEdited()};')(...Object.values(deps));
  return {api,$,writes,qty,prices,request:()=>request,swap:x=>{raw=JSON.stringify(x);},raw:()=>JSON.parse(raw),statistics:()=>({loads,handoffs,submissions,byId,mail,last,rendered}),
   read:f=>{reader=f;},lookup:f=>{lookup=f;},choose:f=>{followup=f;},recover:f=>{recover=f;},click:()=>$('#order-grid-form').onsubmit({preventDefault(){}})};
 }
@@ -130,4 +130,20 @@ test('discarding a batch order requires confirmation and preserves previous reco
  review.opts.onDiscard();assert.equal(f.qty.size,1);
  review.prompt[1]();assert.equal(f.qty.size,0);assert.equal(f.prices.size,0);
  assert.deepEqual(f.raw(),old);assert.equal(f.writes.length,0);assert.equal(f.statistics().mail,0);
+ assert.match(f.$('#og-recovery-status').textContent,/已取消/);
+ f.api.edit();assert.equal(f.$('#og-recovery-status').textContent,'');
+});
+
+test('edits dismiss an order return note but keep the other tab warning',()=>{
+ for(const changed of [false,true]){
+  const f=fixture();f.api.send(incoming);
+  if(changed)f.swap(newer);
+  f.request().opts.onReturn();
+  const info=f.$('#og-recovery-status');
+  assert.match(info.textContent,changed?/交易已變更/:/數量與單價已保留/);
+  f.api.edit();
+  if(changed)assert.match(info.textContent,/交易已變更/);
+  else assert.equal(info.textContent,'');
+  assert.deepEqual(f.raw(),changed?newer:old);assert.equal(f.writes.length,0);
+ }
 });

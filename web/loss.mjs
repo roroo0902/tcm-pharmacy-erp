@@ -11,7 +11,7 @@ import {isProcessing,beginProcessing} from './processing-screen.mjs';
 import {createRefreshStatus} from './refresh-status.mjs';
 import {lossCompletionMarkup,mountLossCompletion} from './loss-completion.mjs?v=dailylossread20261119';
 import {lossLayout} from './loss-layout.mjs?v=lossCards20261128';
-import {operationResult} from './operation-result.mjs?v=lossRemove20261127';
+import {operationResult,lossResultForView} from './operation-result.mjs?v=lossRemove20261127';
 import {verifiedLossCatalog,lossCalculation,lossEntryNotice,assertLossAvailable,createLossLoader,readLossWithTimeout} from './loss-readback.mjs?v=googlesync20261114';
 import {watchSupplierCatalog} from './catalog-events.mjs';
 import {supplierSelection} from './supplier-catalog.mjs?v=googlesync20261114';
@@ -53,7 +53,7 @@ export function mountLoss({esc,fmt,ask,message}){
  }
  const slips=lossSlips(localStorage,RESULT_KEY);
  const withSlipLock=callback=>navigator.locks.request('tcm-loss-slip-update',callback);
- let currentId,slipDialog;
+ let currentId,slipDialog,resultRead=null;
  const readResult=()=>slips.get(currentId);
  function clearSlipInputs(r){
   const d=drafts.get(r.draft.date);if(!d)return;
@@ -190,10 +190,13 @@ export function mountLoss({esc,fmt,ask,message}){
   status(`${selected?.name||'尚無分類'} · ${list.length} 項 · ${date} · ${lossEntryNotice(list)} · 已填累計保留。確認入帳前不扣庫存。`);
   if(completionBySheet)completion.show(completionBySheet[selected?.name]);
   else completion.refresh();
+  showPending();
  }
  async function load({showDialog=true}={}){
   if(disposed)return;
   const ticket=++generation,requestedDate=date;
+  resultRead=null;
+  if(pending?.verified)showPending();
   original.hidden=true;
   loading=true;loadFailed=false;refreshStatus.start();completion.show();
   $('#loss-submit-complete').disabled=true;
@@ -208,6 +211,8 @@ export function mountLoss({esc,fmt,ask,message}){
     if(!next||next.code!==old.code||next.drug!==old.drug||next.name!==old.name)throw Error('品項位置變更，請先清除未送出的數量與單價，再重新讀取');
    }
    sources=data.sources;rowById=nextById;completionBySheet=data.completion;cache.clear();
+   resultRead={date:requestedDate,completion:Object.values(completionBySheet||{}),
+    loss:items.map(r=>({sheet:r.name,code:r.code,name:r.drug,posted:r.posted,error:r.postedError}))};
    for(const source of sources)cache.set(source.gid,items.filter(r=>r.name===source.name));
    draw();showCatalog();
   }catch(e){
@@ -341,16 +346,16 @@ export function mountLoss({esc,fmt,ask,message}){
     restoreSlipInputs(record);
     slips.remove(record.id);
     reuseResultId='';
-    currentId=slips.list().find(r=>!r.verified)?.id||slips.list().at(-1)?.id;
+    currentId=undefined;
     draw();showPending();status('已返回表單，可繼續修改各廠牌的耗損數量。');
    });
   }catch(e){if(!disposed){showPending();status(e.message);}}
  }
- const checkPending=createLossResultCheck({withSlipLock,readRecord:readResult,writeRecord:record=>slips.save(record),readCloud:async draft=>{const data=await runDirect('readLossCatalog',{date:draft.date});if(draft.completionSheets)data.completion=await Promise.all(draft.completionSheets.map(sheet=>runDirect('readLossDay',{date:draft.date,sheet})));return data;},begin:draft=>beginProcessing({reading:true,lossCheck:draft}),blocked:isProcessing,disposed:()=>disposed,report:showLossCheckResult,changed:()=>{reuseResultId='';showPending();}});
+ const checkPending=createLossResultCheck({withSlipLock,readRecord:readResult,writeRecord:record=>slips.save(record.verified?{...record,checkedAt:Date.now()}:record),readCloud:async draft=>{const data=await runDirect('readLossCatalog',{date:draft.date});if(draft.completionSheets)data.completion=await Promise.all(draft.completionSheets.map(sheet=>runDirect('readLossDay',{date:draft.date,sheet})));return data;},begin:draft=>beginProcessing({reading:true,lossCheck:draft}),blocked:isProcessing,disposed:()=>disposed,report:showLossCheckResult,changed:()=>{reuseResultId='';showPending();}});
  function showPending(){
   if(disposed)return;
   const records=slips.list(),unverified=records.filter(r=>!r.verified);
-  pending=records.find(r=>r.id===currentId)||unverified[0]||records.at(-1);
+  pending=lossResultForView(records,currentId,selected?.name,resultRead);
   currentId=pending?.id;
   $('#loss-remove-status').textContent='';
   $('#loss-pending').innerHTML=operationResult(pending,'loss',localStorage.getItem(HIDDEN_RESULT));
@@ -395,7 +400,7 @@ export function mountLoss({esc,fmt,ask,message}){
   const tracked=await withSlipLock(()=>{
    const live=slips.get(record.id);
    if(live?.phase!=='submitted'||JSON.stringify(live.draft)!==JSON.stringify(record.draft))return false;
-   slips.save({...live,verified:true,phase:'posted'});
+   slips.save({...live,verified:true,phase:'posted',checkedAt:Date.now()});
    return true;
   });
   if(disposed)return;
@@ -405,6 +410,7 @@ export function mountLoss({esc,fmt,ask,message}){
  }
  function syncSlips(event){
   if(event.key!==null&&!slips.ownsKey(event.key))return;
+  resultRead=null;
   slipDialog?.close();
   showPending();
  }

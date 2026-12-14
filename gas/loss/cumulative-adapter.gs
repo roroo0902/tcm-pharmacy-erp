@@ -5,18 +5,19 @@ function loss3Actor_(){const a=Session.getActiveUser().getEmail(),e=Session.getE
 function loss3Date_(v){if(v instanceof Date)return Utilities.formatDate(v,'Asia/Taipei','yyyy-MM-dd');const s=String(v||'');if(!/^\d{4}-\d{2}-\d{2}$/.test(s)||isNaN(Date.parse(s))||new Date(s).toISOString().slice(0,10)!==s)throw Error('請使用固定完整日期 yyyy-mm-dd');return s;}
 function loss3Hash_(v){return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(v),Utilities.Charset.UTF_8).map(b=>(b&255).toString(16).padStart(2,'0')).join('');}
 function loss3Cell_(id,r,c,v){return {updateCells:{start:{sheetId:id,rowIndex:r,columnIndex:c},rows:[{values:[{userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v)}}]}],fields:'userEnteredValue'}};}
-function loss3Draft_(input){
+function loss3Draft_(input,sources){
  const d=typeof input==='string'?JSON.parse(input):input;
  if(!d||d.kind!=='tcm-loss-cumulative'||d.version!==3||!Array.isArray(d.lines)||(!d.lines.length&&!d.completionSheets?.length)||d.lines.length>1000)throw Error('耗損清單格式不符或未填數量');
  d.date=loss3Date_(d.date);if(d.date>Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd'))throw Error('不能登錄未來日期');
  if(String(d.reason||'').length>500||String(d.actor||'').length>80)throw Error('經手人或原因過長');
- const names=loss3Names_();
+ const names=sources?sources.map(s=>s.name):loss3Names_();
  if(d.completionSheets!==undefined){if(!Array.isArray(d.completionSheets)||!d.completionSheets.length||new Set(d.completionSheets).size!==d.completionSheets.length||d.completionSheets.some(n=>!names.includes(n))||d.confirmBlankZero!==true||!String(d.actor||'').trim()||d.lines.some(l=>!d.completionSheets.includes(l.sheet)))throw Error('請確認本次完成分類、經手人與未填正常品項為零耗損');}
  for(const l of d.lines){if(!names.includes(l.sheet)||typeof l.code!=='string'||!l.code.trim()||typeof l.name!=='string'||!l.name.trim())throw Error('品項資料不完整');LossCumulative.lossUnits(l.total);}
  return d;
 }
 function loss3Read_(input){
- loss3Actor_();const draft=loss3Draft_(input),ss=SpreadsheetApp.openById(LOSS3.inventory),log=ss.getSheetByName(LOSS3.log),events=log&&log.getLastRow()>1?log.getRange(2,1,log.getLastRow()-1,2).getValues().map(r=>JSON.parse(r[1])):[];
+ loss3Actor_();const ss=SpreadsheetApp.openById(LOSS3.inventory),sources=erpOrderSources_(ss),draft=loss3Draft_(input,sources);
+ const log=ss.getSheetByName(LOSS3.log),events=log&&log.getLastRow()>1?log.getRange(2,1,log.getLastRow()-1,2).getValues().map(r=>JSON.parse(r[1])):[];
  if(log&&log.getRange(1,1,1,2).getValues()[0].join('|')!=='版本ID|交易JSON_V3')throw Error('交易紀錄表頭異常');
  const ledger=lossLedgerRead_(ss);
  const sheets={},rows=draft.lines.map(l=>{
@@ -32,7 +33,7 @@ function loss3Read_(input){
   return {key,sheet:l.sheet,sheetId:sh.tab.getSheetId(),row:i,code:l.code.trim(),name:l.name.trim(),date:draft.date,before,total:l.total,stock:r[6],revision,reason:l.reason||draft.reason||''};
  });
  const plan=LossCumulative.planCumulative(rows,draft.reason);
- const completion=draft.completionSheets?periodLossCompletion_(ss,ledger,draft,plan):null;
+ const completion=draft.completionSheets?periodLossCompletion_(ss,ledger,draft,plan,sources):null;
  return {ss,log,ledger,draft,plan,completion,token:loss3Hash_({draft,rows,...(completion?{completion:completion.states.map(r=>[r.sheet,r.fingerprint])}:{})})};
 }
 function lossV3Preview(input){const s=loss3Read_(input);return {token:s.token,lines:s.plan,count:s.plan.filter(r=>r.delta!==0).length,completion:s.completion?.states||[]};}
@@ -48,7 +49,13 @@ function lossV3Commit(input,token){
  // Completion and stock/ledger changes succeed or fail in the same Sheets batch.
  if(s.completion)requests.push(...periodLossCompletionRequests_(s.completion,s.draft.actor,time));
  if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},LOSS3.inventory);
- let warning='';try{loss3RefreshPosted_(s.draft.date);}catch(e){warning='耗損表顯示尚未更新，請按「載入已入帳耗損」。';}
+ let warning='';
+ if(changes.length)try{
+  // SpreadsheetApp can still return the old ledger just after the Sheets batch.
+  const posted=new Map(s.ledger.latest);
+  for(const r of changes)posted.set(r.key,{name:r.name,total:r.total});
+  loss3RefreshPosted_(s.draft.date,[...new Set(changes.map(r=>r.sheet))],posted);
+ }catch(e){warning='耗損表顯示尚未更新，請按「載入已入帳耗損」。';}
  return {count:changes.length,message:(changes.length?'已完成 '+changes.length+' 項差額入帳。':'累計相同，沒有重複扣庫。')+(s.completion?'正常品項已一併完成登錄；待核對品項保留。':''),warning};
  }catch(e){throw Error(e.message+'；若連線中斷，請重新預覽核對，勿手動重扣。');}finally{lock.releaseLock();}
 }
@@ -58,11 +65,30 @@ function lossV3ReadOnlyCheck(){loss3Actor_();const d=loss3SourceDraft_(),result=
 function lossV2ReadOnlyCheck(){return lossV3ReadOnlyCheck();}
 function syncLossToInventory(){throw Error('已升級當日累計版，請重新開啟預覽確認');}
 function openCuteConfirmDialog(){loss3Actor_();SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(loss3Html_(JSON.stringify(loss3SourceDraft_()))).setWidth(780).setHeight(620),'每日耗損｜當日累計');}
-function loss3RefreshPosted_(date){const src=SpreadsheetApp.openById(LOSS3.source),ledger=lossLedgerRead_(SpreadsheetApp.openById(LOSS3.inventory));for(const name of loss3Names_()){const sh=src.getSheetByName(name);if(!sh||loss3Date_(sh.getRange('D1').getValue())!==date)continue;
- const range=sh.getRange(3,5,Math.max(1,sh.getLastRow()-2),1);if(range.getFormulas().some(r=>r[0])||sh.getRange('E1').getFormula())throw Error('耗損輸入表顯示欄含公式，保留原公式');
- const values=sh.getRange(3,2,Math.max(1,sh.getLastRow()-2),2).getValues().map(r=>{if(!r[0]&&!r[1])return [''];const e=ledger.latest.get(JSON.stringify([date,name,String(r[0]).trim()]));return [e?.error||e&&e.name!==String(r[1]).trim()?'待核對':e?.total??0];});range.setValues(values);sh.getRange('E1').setValue(date);}}
-function lossV3LoadDate(){loss3Actor_();const sh=SpreadsheetApp.getActiveSheet();if(!loss3Names_().includes(sh.getName()))throw Error('請先選擇藥品分頁');const date=loss3Date_(sh.getRange('D1').getValue());if(String(sh.getRange('E1').getDisplayValue())!==date&&sh.getRange(3,4,sh.getLastRow()-2,1).getValues().some(r=>r[0]!=='')){SpreadsheetApp.getUi().alert('切換日期前請先核對並清除 D 欄舊輸入，避免把前一天數量當成今日累計。');return;}loss3RefreshPosted_(date);}
-function lossV3CreateDate(){loss3Actor_();const sh=SpreadsheetApp.getActiveSheet();if(!loss3Names_().includes(sh.getName()))throw Error('請先選擇藥品分頁');const date=loss3Date_(sh.getRange('D1').getValue());if(date>Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd'))throw Error('不可建立未來日期');const lock=LockService.getScriptLock();lock.waitLock(30000);try{loss3EnsureDate_(date);loss3RefreshPosted_(date);}finally{lock.releaseLock();}}
+function loss3RefreshPosted_(date,names=loss3Names_(),posted){
+ const src=SpreadsheetApp.openById(LOSS3.source);
+ const latest=posted||lossLedgerRead_(SpreadsheetApp.openById(LOSS3.inventory)).latest;
+ for(const name of names){
+  const sh=src.getSheetByName(name);if(!sh)continue;
+  const [[selected],[inputLabel,postedLabel]]=sh.getRange(1,4,2,2).getValues();
+  // Older input sheets use E for corrections. Never write their cells as a V3 display.
+  if(inputLabel!=='當日累計耗損'||postedLabel!=='已入帳耗損'){
+   if(posted)continue;
+   throw Error(name+'：尚未完成V3欄位設定');
+  }
+  if(loss3Date_(selected)!==date)continue;
+  const count=Math.max(1,sh.getLastRow()-2),range=sh.getRange(3,5,count,1);
+  if(range.getFormulas().some(r=>r[0])||sh.getRange('E1').getFormula())throw Error('耗損輸入表顯示欄含公式，保留原公式');
+  const values=sh.getRange(3,2,count,2).getValues().map(r=>{
+   if(!r[0]&&!r[1])return [''];
+   const e=latest.get(JSON.stringify([date,name,String(r[0]).trim()]));
+   return [e?.error||e&&e.name!==String(r[1]).trim()?'待核對':e?.total??0];
+  });
+  range.setValues(values);sh.getRange('E1').setValue(date);
+ }
+}
+function lossV3LoadDate(){loss3Actor_();const sh=SpreadsheetApp.getActiveSheet();if(!loss3Names_().includes(sh.getName()))throw Error('請先選擇藥品分頁');const date=loss3Date_(sh.getRange('D1').getValue());if(String(sh.getRange('E1').getDisplayValue())!==date&&sh.getRange(3,4,sh.getLastRow()-2,1).getValues().some(r=>r[0]!=='')){SpreadsheetApp.getUi().alert('切換日期前請先核對並清除 D 欄舊輸入，避免把前一天數量當成今日累計。');return;}loss3RefreshPosted_(date,[sh.getName()]);}
+function lossV3CreateDate(){loss3Actor_();const sh=SpreadsheetApp.getActiveSheet();if(!loss3Names_().includes(sh.getName()))throw Error('請先選擇藥品分頁');const date=loss3Date_(sh.getRange('D1').getValue());if(date>Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd'))throw Error('不可建立未來日期');const lock=LockService.getScriptLock();lock.waitLock(30000);try{loss3EnsureDate_(date,[sh.getName()]);loss3RefreshPosted_(date,[sh.getName()]);}finally{lock.releaseLock();}}
 function loss3EnsureDate_(date,names=loss3Names_()){loss3Date_(date);lossLedgerRead_(SpreadsheetApp.openById(LOSS3.inventory));return {prepared:true};}
 function onOpen(){SpreadsheetApp.getUi().createMenu('💊 庫存管理系統').addItem('① 載入已入帳耗損','lossV3LoadDate').addItem('② 預覽累計並確認差額','openCuteConfirmDialog').addItem('匯入網站耗損清單','lossV3OpenImport').addToUi();}
 function lossV3OpenImport(){loss3Actor_();SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(loss3Html_('')).setWidth(780).setHeight(620),'匯入累計耗損');}

@@ -26,6 +26,30 @@ function photoSources() {
  return {read:()=>structuredClone(ctx.erpOrderSources_(undefined,false)),api,book,calls,ctx};
 }
 
+test('writing paths validate every enabled supplier header in one ID batch and revalidate on each call',()=>{
+ const {api,ctx,calls}=photoSources();
+ const rows=api.Values.get().values;
+ calls.length=0;
+ rows.push([true,'丙','OTC',20,3]);
+ let broken=false;
+ api.Values.batchGetByDataFilter=({dataFilters,valueRenderOption},id)=>{
+  calls.push('headers');
+  assert.equal(id,'stock');assert.equal(valueRenderOption,'FORMATTED_VALUE');
+  assert.deepEqual(Array.from(dataFilters,f=>f.gridRange.sheetId),[0,20]);
+  return {valueRanges:dataFilters.map(f=>{
+   const g=f.gridRange;
+   assert.equal(g.endRowIndex,2);assert.equal(g.endColumnIndex,7);
+   const name=g.sheetId===0?'甲新單方':'丙OTC';
+   const values=[['','編號','','藥品名稱',broken&&g.sheetId===20?'錯誤':'價格'],['','','','','','','未拆封']];
+   return {dataFilters:[f],valueRange:{range:"'"+name+"'!A1:G2",values}};
+  }).reverse()};
+ };
+ assert.deepEqual(Array.from(ctx.erpOrderSources_(),s=>s.name),['甲新單方','丙OTC']);
+ broken=true;
+ assert.throws(()=>ctx.erpOrderSources_(),/丙OTC 欄位格式/);
+ assert.deepEqual(calls,['registry','headers','registry','headers']);
+});
+
 test('photo supplier validation reads only the registry and current titles, including renamed tabs',()=>{
  const {read,api,calls}=photoSources();
  assert.deepEqual(read(),[{brand:'甲',category:'單方',gid:0,name:'甲新單方'}]);

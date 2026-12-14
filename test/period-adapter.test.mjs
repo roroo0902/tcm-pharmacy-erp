@@ -33,6 +33,20 @@ test('failed atomic batch changes neither stock nor completion; same preview can
  h.setReject(true);assert.throws(()=>h.ctx.lossV3Commit(d,p.token),/atomic rejection/);assert.equal(h.state(source.name).values[2][6],50);assert.equal(h.day(d.date).complete,false);
  h.setReject(false);h.ctx.lossV3Commit(d,p.token);assert.equal(h.state(source.name).values[2][6],48);assert.equal(h.day(d.date).complete,true);
 });
+test('loss review checks the supplier once per execution and rejects a disabled supplier at commit',()=>{
+ const h=harness(false);
+ const d=unifiedDraft([{sheet:source.name,code:'QA1',name:'測試藥一',total:4}]);
+ let enabled=true,reads=0;
+ h.ctx.erpOrderSources_=()=>{reads++;return enabled?[source]:[];};
+ const preview=h.ctx.lossV3Preview(d);
+ assert.equal(reads,1);
+ const before=h.batches.length;
+ enabled=false;
+ assert.throws(()=>h.ctx.lossV3Commit(d,preview.token),/完成分類|品項資料/);
+ assert.equal(reads,2);
+ assert.equal(h.batches.length,before);
+});
+
 function harness(legacy = true) {
   const headers = Array(17).fill(''), weekdays = Array(17).fill('');
   headers[1] = '編號'; headers[3] = '藥品名稱'; headers[4] = '價格'; weekdays[6] = '未拆封';

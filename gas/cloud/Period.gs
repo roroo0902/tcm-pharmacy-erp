@@ -244,8 +244,8 @@ function periodInvalidations_(ss,changes,actor,time){const sh=ss.getSheetByName(
 
 // Preview the full classification, including untouched items. Predict the fingerprint
 // from the exact ledger revisions in this batch, never from a later unreviewed read.
-function periodLossCompletion_(ss,ledger,draft,plan){
- const date=draft.date,sources=erpOrderSources_(),status=periodStatusRows_(ss),projected={...ledger,latest:new Map(ledger.latest)};
+function periodLossCompletion_(ss,ledger,draft,plan,sources=erpOrderSources_()){
+ const date=draft.date,status=periodStatusRows_(ss),projected={...ledger,latest:new Map(ledger.latest)};
  for(const r of plan.filter(r=>r.delta!==0))projected.latest.set(r.key,{...r,revision:r.revision+1,error:''});
  const states=draft.completionSheets.map(name=>{
   const source=sources.find(s=>s.name===name);if(!source)throw Error('廠商分類不存在');

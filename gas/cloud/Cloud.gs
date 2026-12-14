@@ -338,10 +338,24 @@ function erpWeeklyVerify_(ss,changes){
 
 // Read only: identify standard supplier sheets; optional registry pins IDs across renames.
 function erpOrderSources_(ss,readHeaders=true){
- // Period and daily reads validate the headers in their grid batch. Resolve all IDs once.
- if(!readHeaders&&typeof erpInventoryRegistry_==='function'){
+ // Validate all enabled suppliers in a single fresh read. Never reuse a preview at commit.
+ const batchHeaders=readHeaders&&typeof erpInventoryRangesById_==='function'&&
+  typeof Sheets!=='undefined'&&typeof Sheets.Spreadsheets?.Values?.batchGetByDataFilter==='function'&&
+  (ss===undefined||ss.getId?.()===ERP.inventory);
+ if((!readHeaders||batchHeaders)&&typeof erpInventoryRegistry_==='function'){
   const config=erpInventoryRegistry_(true);
   if(config){
+   if(batchHeaders){
+    if(!config.sources.length)return [];
+    const headers=erpInventoryRangesById_(config.sources.map(s=>({sheetId:s.gid,startRowIndex:0,endRowIndex:2,startColumnIndex:0,endColumnIndex:7})));
+    return config.sources.map((source,i)=>{
+     const {name,values}=headers[i];
+     if(!/^.+(?:單方|複方|OTC)$/.test(name))throw Error('廠商名稱或分類無效');
+     erpSupplierHeaders_(name,values);
+     return {...source,name};
+    });
+   }
+   // Period and daily reads validate the headers in their own grid batch.
    const metadata=Sheets.Spreadsheets.get(ERP.inventory,{fields:'sheets(properties(sheetId,title))'});
    const titles=new Map(metadata.sheets.map(({properties:p})=>[p.sheetId,p.title]));
    return config.sources.map(source=>{

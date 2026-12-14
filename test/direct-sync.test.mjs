@@ -154,6 +154,27 @@ test('loss confirms success only after a separate fresh readback and rejects a n
  readbacks=1;await review();await confirm();assert.equal(success,1);assert.match(status,/入帳後資料又有變動/);
 });
 
+test('a verified loss shows a separate display warning on the receipt, without inviting a second posting',async t=>{
+ const m=await client(t),dialogs=[];
+ let status='',writes=0;
+ globalThis.fetch=async(_url,init)=>{
+  const op=JSON.parse(init.body).parameters[0];
+  if(op==='commit'){
+   writes++;
+   return response({message:'已完成 1 項差額入帳。',warning:'耗損表顯示尚未更新，請按「載入已入帳耗損」。<b>甲</b>'});
+  }
+  return response({token:'snapshot',lines:[{delta:writes?0:1,total:1,stockAfter:9}]});
+ };
+ await m.directReview({kind:'tcm-loss-cumulative',lines:[{total:1}]},(html,fn)=>dialogs.push({html,fn}),async()=>{},s=>status=s);
+ await dialogs[0].fn();
+ assert.equal(writes,1);
+ assert.match(dialogs[1].html,/已讀回核對/);
+ assert.match(dialogs[1].html,/耗損表顯示尚未更新/);
+ assert.match(dialogs[1].html,/不必重複入帳/);
+ assert.doesNotMatch(dialogs[1].html,/<b>甲/);
+ assert.doesNotMatch(status,/。；/);
+});
+
 test('loss preview offers its return callback only before commit',async t=>{
  const m=await client(t),calls=[],dialogs=[];
  let returns=0;

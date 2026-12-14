@@ -207,7 +207,9 @@ function erpCommit(input,token){
   const guard='erp_'+loss3Hash_(s.draft.id);requests.push({addNamedRange:{namedRange:{namedRangeId:guard,name:guard,range:{sheetId:id,startRowIndex:0,endRowIndex:1,startColumnIndex:0,endColumnIndex:1}}}});
   const nextRows={};
   for(const [name,t] of Object.entries(s.tabs))if(t.isNew){
-   const sheetId=t.sh.getSheetId();requests.push({addSheet:{properties:{sheetId,title:name,gridProperties:{rowCount:2,columnCount:26,frozenRowCount:2}}}});
+   // Sheets validates frozen rows immediately, before later requests in this batch.
+   const sheetId=t.sh.getSheetId(),rowCount=t.sh.getMaxRows()+s.plan.lines.filter(l=>l.sheet===name).length;
+   requests.push({addSheet:{properties:{sheetId,title:name,gridProperties:{rowCount,columnCount:26,frozenRowCount:2}}}});
    const headers=[['','編號','點藥','藥品名稱','價格','備貨量','備貨量','','','','缺藥','缺藥率','到貨'],['','編號','時間','','','時間','未拆封']];
    headers.forEach((r,i)=>r.forEach((v,j)=>requests.push(loss3Cell_(sheetId,i,j,v))));
    const registry=s.ss.getSheetByName('廠商設定');if(registry)requests.push({appendCells:{sheetId:registry.getSheetId(),rows:[{values:[{userEnteredValue:{boolValue:true}},{userEnteredValue:{stringValue:t.supplier.brand}},{userEnteredValue:{stringValue:t.supplier.category}},{userEnteredValue:{numberValue:sheetId}},{userEnteredValue:{numberValue:registry.getLastRow()+sheetId}}]}],fields:'userEnteredValue'}});
@@ -219,7 +221,8 @@ function erpCommit(input,token){
    if(s.draft.action==='建檔'||(s.draft.action==='進貨'&&l.create)){
     // Append beyond every existing value/formula; never overwrite a formatted/spilled row.
     const row=nextRows[l.sheet]===undefined?t.sh.getMaxRows():nextRows[l.sheet];nextRows[l.sheet]=row+1;l.row=row;l.sheetId=t.sh.getSheetId();
-    requests.push({appendDimension:{sheetId:l.sheetId,dimension:'ROWS',length:1}},loss3Cell_(l.sheetId,row,1,l.code),loss3Cell_(l.sheetId,row,3,l.name));
+    if(!t.isNew)requests.push({appendDimension:{sheetId:l.sheetId,dimension:'ROWS',length:1}});
+    requests.push(loss3Cell_(l.sheetId,row,1,l.code),loss3Cell_(l.sheetId,row,3,l.name));
    }
    requests.push(loss3Cell_(l.sheetId,l.row,6,l.after));
    if(s.draft.action==='沖銷'){

@@ -6,6 +6,50 @@ test('stale snapshot and failed writes release lock without retry',()=>{const h=
 test('receipt and catalog append audit and unique guard atomically; order never touches inventory',()=>{for(const action of ['進貨','建檔','訂貨']){const h=harness();let n=0;h.c.erpRead_=()=>{const s=state(action);s.plan.duplicate=n++>0;if(['建檔','進貨'].includes(action)){s.tabs.科達單方.v=[];s.tabs.科達單方.v[173]=['','QA','','測試','','',5];}return s;};h.c.erpCommit(draft,'current');assert.equal(h.batches.length,1);const {b,id}=h.batches[0];assert.ok(b.requests.some(r=>r.addNamedRange));assert.ok(b.requests.some(r=>r.appendCells));const stock=b.requests.filter(r=>r.updateCells?.start.sheetId===1);assert.equal(stock.length,action==='訂貨'?0:action==='建檔'?4:2);assert.equal(id,action==='訂貨'?'orders':'inventory');assert.equal(h.releases(),1);}});
 test('lost reply retry reads receipt rather than writing twice',()=>{const h=harness();const s=state();s.plan.duplicate=true;h.c.erpRead_=()=>s;assert.match(h.c.erpCommit(draft,'old').message,/沒有重複/);assert.equal(h.batches.length,0);});
 test('catalog creation must read back the appended code, name and opening stock, not only its audit',()=>{for(const value of [undefined,['','WRONG','','測試','','',5],['','QA','','測試','','',0]]){const h=harness();let count=0;h.c.erpRead_=()=>{const s=state('建檔');s.plan.duplicate=count++>0;s.tabs.科達單方.v=[];s.tabs.科達單方.v[173]=value;return s;};assert.throws(()=>h.c.erpCommit(draft,'current'),/建帳後/);assert.equal(h.batches.length,1);}});
+test('new supplier sheets are valid when added, with two frozen headers and contiguous stock rows',()=>{
+ for(const count of [1,2]){
+  const {c,batches}=harness(),sheet='測試廠單方',sheetId=100,values=[];
+  const lines=Array.from({length:count},(_,i)=>({sheet,code:'QA-'+i,name:'品項'+i,quantity:10+i}));
+  const request={...draft,action:'建檔',lines};
+  c.erpRead_=()=>({
+   draft:request,token:'new',ss:{getId:()=>'inventory',getSheetByName:()=>null},log:{getSheetId:()=>90},
+   tabs:{[sheet]:{isNew:!batches.length,sh:{getSheetId:()=>sheetId,getMaxRows:()=>2},v:values}},
+   plan:{duplicate:!!batches.length,lines:lines.map(l=>({...l,before:0,after:l.quantity}))}
+  });
+  c.Sheets.Spreadsheets.batchUpdate=({requests},id)=>{
+   assert.equal(id,'inventory');
+   let size=0;
+   for(const op of requests){
+    const props=op.addSheet?.properties;
+    if(props?.sheetId===sheetId){
+     assert.equal(props.title,sheet);
+     const {rowCount,frozenRowCount}=props.gridProperties;
+     assert.equal(frozenRowCount,2);
+     assert.ok(rowCount>frozenRowCount,'Sheets rejects freezing every row at addSheet time');
+     size=rowCount;
+    }
+    if(op.appendDimension?.sheetId===sheetId)size+=op.appendDimension.length;
+    if(op.updateCells?.start.sheetId!==sheetId)continue;
+    const {rowIndex:r,columnIndex:col}=op.updateCells.start;
+    assert.ok(r<size,'write must be inside the current sheet grid');
+    const value=op.updateCells.rows[0].values[0].userEnteredValue;
+    (values[r]??=[])[col]=value.numberValue??value.stringValue;
+   }
+   assert.equal(size,2+count);
+   batches.push(requests);
+  };
+  const result=c.erpCommit(request,'new');
+  assert.equal(batches.length,1);
+  assert.equal(values[0][1],'編號');
+  assert.equal(values[1][6],'未拆封');
+  for(const [i,line] of lines.entries()){
+   const row=values[2+i];
+   assert.deepEqual([row[1],row[3],row[6]],[line.code,line.name,line.quantity]);
+   assert.equal(result.lines[i].row,2+i);
+  }
+ }
+});
+
 test('priced receipt writes numeric E, stock and priced audit in one batch and checks readback',()=>{
  for(const mismatch of [false,true]){
   const h=harness();let reads=0;

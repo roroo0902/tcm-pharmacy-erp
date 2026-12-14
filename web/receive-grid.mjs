@@ -514,7 +514,13 @@ export function mountReceiptGrid({esc,fmt,ask}){
  $('#receipt-search').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)e.preventDefault();};
  // User edits invalidate earlier-form ownership even if the value is later re-entered identically.
  for(const field of ['#receipt-date','#receipt-actor'])for(const event of ['input','change'])$(field).addEventListener(event,()=>{ownedNormalReceipt=null;});
- $('#receipt-clear').onclick=()=>{ownedNormalReceipt=null;quantities.clear();prices.clear();draw();status('已清除本次輸入，未修改工作表。');};
+ $('#receipt-clear').onclick=()=>{
+  ownedNormalReceipt=null;
+  quantities.clear();prices.clear();
+  replaceRows(rows.filter(r=>!r.pendingCreate));
+  if(!pending||pending.verified)pendingStatus('');
+  draw();status('已清除本次輸入，未修改工作表。');
+ };
  c.querySelectorAll('[data-sort]').forEach(b=>b.onclick=()=>{direction=sort===b.dataset.sort&&direction==='asc'?'desc':'asc';sort=b.dataset.sort;resetPage();});
  $('#receipt-form').addEventListener('invalid',e=>{
   e.preventDefault();

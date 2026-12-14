@@ -1,7 +1,7 @@
 import {stockFilterStyles,filterHeading,sign,categoryButton} from './stock-filters.mjs';
 import {orderLabel,transactionLabel} from '../src/order-label.mjs';
 import {orderCancelFields,bindOrderCancelReason,unspecifiedCancelActor} from './order-cancel-reason.mjs';
-import {registrationKey,preserveLegacyRegistration} from './registration-pending.mjs';
+import {registrationKey,preserveLegacyRegistration,parkedRegistrations,parkRegistration,restoreRegistration,saveRegistration,reserveRegistration} from './registration-pending.mjs';
 import {bindOrderPrint} from './order-print.mjs';
 import {exportHistory} from './history-export.mjs?v=release20261120r1';
 import {historyEntries,renderHistory,filterHistoryEntries} from './history-display.mjs?v=release20261120r1';
@@ -22,6 +22,7 @@ export function mountCloudEntry({esc,route,ask}){
  preserveLegacyRegistration(localStorage);
  const KEY=action==='建檔'?registrationKey:'tcm-cloud-pending-v1';
  const registration=action==='建檔';
+ let editSnapshot='';
  const title=registration?'新增藥品資料':action+'同步到 Google Sheet';
  const instructions=registration?'先選擇廠商與類別，再填寫藥品編號、名稱及實際盤點的期初瓶數。核對後即可建立藥品資料。':action==='訂貨'?'確認量同步至各廠商分頁「本周訂貨量」，同品項以最新確認量為準；取消回復上一筆有效確認量或原值。訂單待發送・未入庫，不增加庫存。':'正式資料儲存在庫存工作表，確認後回到庫存總覽即可同步查詢。';
  c.innerHTML=`${stockFilterStyles}${action==='建檔'?'<style>#item-registration-panel{text-align:left}#item-registration-panel label,#item-registration-panel input,#item-registration-panel select{text-align:left}#item-registration-panel select{text-align-last:left}#item-registration-panel .actions,#item-registration-panel .staff-controls{justify-content:flex-start}#item-registration-panel #entry-pending ul{list-style:none;padding-inline-start:0}#item-registration-panel #entry-pending{overflow-wrap:anywhere}body:has(#item-registration-panel) .direct-review-table th,body:has(#item-registration-panel) .direct-review-table td{text-align:center;vertical-align:middle}</style>':''}<section class="panel" ${action==='建檔'?'id="item-registration-panel"':''}>${registration?`<h2 class="section-plaque"><img src="./web/assets/item-registration-ledger.webp" width="38" height="33" alt="">${title}</h2>`:`<h2>${title}</h2>`}<p>${instructions}</p>${action==='訂貨'?'<p><a href="#orderPlanning">批次訂貨、建議量與舊草稿 →</a></p>':''}<p id="entry-status" role="status">${registration?'正在讀取廠商分類與藥品名冊…':'正在讀取共用廠商與品項…'}</p>${filterHeading('廠商','entry-brand-label')}<div id="entry-brands" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="entry-brand-label"></div>${action==='建檔'?'<label id="entry-custom-label" hidden>廠商名稱<input id="entry-custom-brand" form="cloud-entry" maxlength="60" placeholder="請輸入廠商名稱" disabled></label>':''}${filterHeading('類別','entry-category-label')}<div id="entry-categories" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="entry-category-label"></div><p id="entry-source" class="muted"></p><form id="cloud-entry"><div class="grid"><label>日期<input id="entry-date" type="date" value="${today}" max="${today}" required></label><label>經手人<select id="entry-actor" data-staff required disabled><option value="">正在讀取員工名冊…</option></select></label>${action==='建檔'?'<label>藥品編號<input id="entry-code" required maxlength="60"></label><label>藥品名稱<input id="entry-name" required maxlength="120"></label>':'<label>搜尋藥名或編號<input id="entry-search"></label><label>選擇藥品<select id="entry-item" required></select></label>'}<label>${action==='建檔'?'實際盤點期初瓶數':action+'瓶數'}<input id="entry-quantity" type="number" min="${action==='建檔'?0:1}" step="1" required></label><label>備註<input id="entry-note" maxlength="500"></label></div><div class="actions"><button id="entry-submit" disabled>送往 Google 預覽確認</button><button id="entry-refresh" type="button" class="secondary">重新讀取品項</button></div></form><div id="entry-pending"></div><p>送出後仍須在 Google 頁面按「確認同步」。只有工作表讀回成功才表示完成。若連線中斷，使用下方同一交易重開，不要另建一筆。</p></section>`;
@@ -39,9 +40,60 @@ export function mountCloudEntry({esc,route,ask}){
  $('#entry-categories').innerHTML=selection.categories.map(k=>categoryButton(k,category,esc)).join('');
  $('#entry-source').textContent=source?`將寫入：${source.name} · 已有 ${rows.filter(r=>r.name===source.name).length} 項藥品；建帳後訂貨、進貨、每日耗損同步更新。`:other?'請填寫廠商名稱；確認入帳時會建立新廠商分類。':'尚未讀到可用廠商分類';
  if(action==='建檔')return;const q=$('#entry-search').value.toLowerCase();const list=rows.filter(r=>r.name===source?.name&&[r.code,r.drug].join(' ').toLowerCase().includes(q));$('#entry-item').innerHTML='<option value="">請選擇藥品</option>'+list.map(r=>`<option value="${esc(r.id)}" ${r.id===selected?'selected':''}>${esc(r.code)} ${esc(r.drug)} · ${r.bottles===null?'庫存待核對':r.bottles+'瓶'}</option>`).join('');}
- function send(d){if(directEnabled()){return directReview(d,ask,async({time}={})=>{localStorage.setItem(KEY,JSON.stringify({...d,verified:true,orderTime:time}));reuseId='';if(alive){basket=[];drawBasket();if(action==='建檔'){for(const id of ['#entry-code','#entry-name','#entry-quantity','#entry-note'])$(id).value='';notifySupplierCatalogChanged();}showPending();await load();}},text=>{if(alive)$('#entry-status').textContent=text;});}const f=document.createElement('form');f.method='POST';f.action=LOSS_ENDPOINT;f.target='_blank';const i=document.createElement('input');i.type='hidden';i.name='payload';i.value=JSON.stringify(d);f.append(i);document.body.append(f);f.submit();f.remove();$('#entry-status').textContent='已開啟 Google 確認頁，尚未視為入帳。';}
+ const registrationLock=work=>globalThis.navigator?.locks?navigator.locks.request(registrationKey,work):work();
+ const report=text=>{if(alive)$('#entry-status').textContent=text;};
+ function send(d){
+  if(directEnabled()){
+   let expected=localStorage.getItem(KEY);
+   if(registration&&JSON.stringify(d)!==expected){showPending();report('建檔狀態已變動，請重新核對。');return;}
+   const options=registration?{beforeCommit:()=>registrationLock(()=>{
+    if(!alive)throw Error('本頁已離開，請重新核對。');
+    expected=reserveRegistration(localStorage,expected);
+    showPending();
+   })}:{};
+   const draft=registration?cloudDraft(d):d;
+   return directReview(draft,ask,async({time}={})=>{
+    if(localStorage.getItem(KEY)===expected)localStorage.setItem(KEY,JSON.stringify({...draft,verified:true,orderTime:time}));
+    reuseId='';
+    if(alive){
+     basket=[];drawBasket();
+     if(registration){
+      for(const id of ['#entry-code','#entry-name','#entry-quantity','#entry-note'])$(id).value='';
+      notifySupplierCatalogChanged();
+     }
+     showPending();await load();
+    }
+   },report,options);
+  }
+  const f=document.createElement('form');f.method='POST';f.action=LOSS_ENDPOINT;f.target='_blank';const i=document.createElement('input');i.type='hidden';i.name='payload';i.value=JSON.stringify(d);f.append(i);document.body.append(f);f.submit();f.remove();$('#entry-status').textContent='已開啟 Google 確認頁，尚未視為入帳。';}
  function showPending(){const raw=localStorage.getItem(KEY);pending=raw?JSON.parse(raw):null;if(action==='建檔'){
- $('#entry-pending').innerHTML=registrationResult(pending,localStorage.getItem(HIDDEN_RESULT));
+ let parked=[];
+ try{parked=parkedRegistrations(localStorage);}catch(e){report(e.message);}
+ $('#entry-pending').innerHTML=registrationResult(pending,localStorage.getItem(HIDDEN_RESULT),parked);
+ const park=$('#entry-park');
+ if(park){
+  park.hidden=!directEnabled();
+  park.onclick=()=>ask('<h3>暫存這筆建檔？</h3><p>會先查詢工作表，查無此筆入帳才會將原草稿留在這台瀏覽器，之後可取回。上方已填內容會保留。請先確認其他裝置沒有正在送出此筆。</p>',async()=>{
+   park.disabled=true;
+   try{
+    report('正在核對原建檔是否已入帳…');
+    const records=csvRows(await (await directLog('inventory')).text());
+    if(!alive)return;
+    await registrationLock(()=>{if(alive)parkRegistration(localStorage,raw,records);});
+    if(!alive)return;
+    reuseId='';showPending();
+    report('已暫存原草稿。可以另建新藥品，或按「取回草稿」繼續原交易。');
+   }catch(e){if(alive){showPending();report(e.message);}}
+  },'確認暫存','返回');
+ }
+ for(const button of c.querySelectorAll('[data-restore-registration]'))button.onclick=async()=>{
+  try{
+   await registrationLock(()=>{if(alive)restoreRegistration(localStorage,button.dataset.restoreRegistration);});
+   if(!alive)return;
+   reuseId='';showPending();
+   report('已取回原交易。按「修改尚未入帳內容」可將草稿帶回表單。');
+  }catch(e){if(alive){showPending();report(e.message);}}
+ };
  if($('#entry-check'))$('#entry-check').onclick=checkPending;
  if($('#entry-resume'))$('#entry-resume').onclick=()=>send(pending);
  if($('#entry-hide'))$('#entry-hide').onclick=()=>{localStorage.setItem(HIDDEN_RESULT,pending.id);showPending();};
@@ -67,6 +119,7 @@ export function mountCloudEntry({esc,route,ask}){
    if(actor.disabled)actor.dataset.restoreActor=pending.actor;
    else actor.value=pending.actor;
    reuseId=pending.id;
+   editSnapshot=raw;
    $('#entry-status').textContent='已帶入原建帳資料，請核對後重新預覽。';
    $('#entry-code').focus();
   };
@@ -79,7 +132,13 @@ export function mountCloudEntry({esc,route,ask}){
  $('#entry-brands').onclick=e=>{if(e.target.closest('[data-other]')){other=true;draw();$('#entry-custom-brand').focus();return;}const b=e.target.closest('[data-brand]');if(b){other=false;brand=b.dataset.brand;selected='';draw();load();}};$('#entry-categories').onclick=e=>{const b=e.target.closest('[data-category]');if(b){category=b.dataset.category;selected='';draw();load();}};
  if(action!=='建檔'){$('#entry-search').oninput=draw;$('#entry-item').onchange=()=>selected=$('#entry-item').value;}
  $('#entry-refresh').onclick=()=>load({fresh:true});
- $('#cloud-entry').onsubmit=e=>{e.preventDefault();if(loading)return;try{if(action==='進貨'&&basket.length&&$('#entry-quantity').value!=='')throw Error('目前輸入的瓶數尚未加入清單，請先加入或清空');const prior=JSON.parse(localStorage.getItem(KEY)||'null');if(prior&&!prior.verified&&reuseId!==prior.id)throw Error('上一筆尚未核對，請先查詢同步結果，避免重複入帳');const r=rows.find(r=>r.id===$('#entry-item')?.value);const line=action==='建檔'?itemRegistration(other?customSupplier($('#entry-custom-brand').value,category,sources):source,$('#entry-code').value,$('#entry-name').value,$('#entry-quantity').value,rows):{sheet:source?.name,code:r?.code,name:r?.drug,quantity:Number($('#entry-quantity').value)};const d=cloudDraft({kind:'tcm-cloud',version:1,id:reuseId||'ERP-'+crypto.randomUUID(),action,date:$('#entry-date').value,actor:$('#entry-actor').value,note:$('#entry-note').value,lines:action==='進貨'&&basket.length?basket:[line]});localStorage.setItem(KEY,JSON.stringify(d));showPending();send(d);}catch(err){$('#entry-status').textContent=err.message;}};
+ $('#cloud-entry').onsubmit=async e=>{e.preventDefault();if(loading)return;try{if(action==='進貨'&&basket.length&&$('#entry-quantity').value!=='')throw Error('目前輸入的瓶數尚未加入清單，請先加入或清空');const prior=JSON.parse(localStorage.getItem(KEY)||'null');if(prior&&!prior.verified&&reuseId!==prior.id)throw Error('上一筆尚未核對，請先查詢同步結果，避免重複入帳');const r=rows.find(r=>r.id===$('#entry-item')?.value);const line=action==='建檔'?itemRegistration(other?customSupplier($('#entry-custom-brand').value,category,sources):source,$('#entry-code').value,$('#entry-name').value,$('#entry-quantity').value,rows):{sheet:source?.name,code:r?.code,name:r?.drug,quantity:Number($('#entry-quantity').value)};const d=cloudDraft({kind:'tcm-cloud',version:1,id:reuseId||'ERP-'+crypto.randomUUID(),action,date:$('#entry-date').value,actor:$('#entry-actor').value,note:$('#entry-note').value,lines:action==='進貨'&&basket.length?basket:[line]});if(registration){
+   const editId=reuseId,snapshot=editSnapshot;
+   await registrationLock(()=>{if(alive)saveRegistration(localStorage,d,editId,snapshot);});
+   if(!alive)return;
+   if(editId)editSnapshot=JSON.stringify(d);
+  }else localStorage.setItem(KEY,JSON.stringify(d));
+  showPending();send(d);}catch(err){$('#entry-status').textContent=err.message;}};
  if(directEnabled()){$('#entry-submit').textContent='確認並預覽';const info=c.querySelector('#entry-pending + p');if(info)info.textContent='核對視窗按確認入帳後直接同步 Google Sheets。登入過期請重新連線；失敗時沿用原交易編號。';}const stopCatalogWatch=watchSupplierCatalog(load);draw();showPending();window.addEventListener('erp-synced',load);load();return()=>{alive=false;generation++;stopCatalogWatch();window.removeEventListener('erp-synced',load);abort.abort();};
 }
 export function mountCloudHistory({esc,ask}){

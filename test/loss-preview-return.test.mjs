@@ -6,6 +6,7 @@ import {setImmediate as tick} from 'node:timers/promises';
 import {priceCents} from '../web/receipt-pricing.mjs';
 import {readLossForm,writeLossForm} from '../web/loss-form-drafts.mjs';
 import {lossDraft,lossCorrectionReason} from '../web/loss-cloud.mjs';
+import {lossEntryNotice,assertLossAvailable} from '../web/loss-readback.mjs';
 import {lossSheets,lossSlips} from '../web/loss-pending-list.mjs';
 import {sheetUrl} from '../web/sheets-data.mjs';
 import {lossPage} from '../web/loss-pagination.mjs';
@@ -45,7 +46,7 @@ async function mountForm({direct=true,withPrices=false}={}){
  $('#loss-submit-complete').parentElement={parentElement:{querySelectorAll:()=>[{},{}]}};
  const document={getElementById:node,querySelector:$,querySelectorAll:sel=>sel==='.loss-qty'?quantities:sel==='.loss-price'?prices:[],createElement:()=>({})};
  const noop=()=>{};
- const deps={...stockFilters,
+ const deps={...stockFilters,lossEntryNotice,assertLossAvailable,
   document,localStorage:storage,window:{sessionStorage,addEventListener:noop,removeEventListener:noop},
   navigator:{locks:{request:(_key,fn)=>fn()}},
   priceCents,readLossForm,writeLossForm,lossDraft,lossCorrectionReason,lossSheets,lossSlips,lossPage,lossReasons,supplierSelection,protectDraft,
@@ -233,11 +234,12 @@ test('invalid unit price is flagged and blocks only entered loss lines',async()=
  await f.previews[0].back();
  f.setPrice(0,'-1');
  await f.submit();
- assert.match(f.messages.at(-1),/單價須為0或正數/);
+ assert.match(f.$('#loss-entry-error').textContent,/單價須為0或正數/);
+ assert.equal(f.$('#loss-entry-error').hidden,false);
  assert.equal(f.previews.length,1);
  f.setPrice(0,'123.456');
  await f.submit();
- assert.match(f.messages.at(-1),/最多兩位小數/);
+ assert.match(f.$('#loss-entry-error').textContent,/最多兩位小數/);
  assert.equal(f.previews.length,1);
  f.setPrice(0,'0');
  f.setPrice(2,'-25');
@@ -268,7 +270,8 @@ test('editing cannot replace another tab’s updated pending price even when the
  f.slips.save(changed);
  await f.submit();
  assert.equal(f.previews.length,1);
- assert.match(f.messages.at(-1),/原草稿已變更/);
+ assert.match(f.$('#loss-entry-error').textContent,/原草稿已變更/);
+ assert.equal(f.$('#loss-entry-error').hidden,false);
  assert.deepEqual(f.slips.get(local.id),changed);
 });
 

@@ -12,7 +12,7 @@ import {createRefreshStatus} from './refresh-status.mjs';
 import {lossCompletionMarkup,mountLossCompletion} from './loss-completion.mjs?v=dailylossread20261119';
 import {lossLayout} from './loss-layout.mjs?v=lossCards20261128';
 import {operationResult} from './operation-result.mjs?v=lossRemove20261127';
-import {verifiedLossCatalog,lossCalculation,createLossLoader,readLossWithTimeout} from './loss-readback.mjs?v=googlesync20261114';
+import {verifiedLossCatalog,lossCalculation,lossEntryNotice,assertLossAvailable,createLossLoader,readLossWithTimeout} from './loss-readback.mjs?v=googlesync20261114';
 import {watchSupplierCatalog} from './catalog-events.mjs';
 import {supplierSelection} from './supplier-catalog.mjs?v=googlesync20261114';
 import {quantitySteppers} from './quantity-stepper.mjs?v=stepper20261029';
@@ -107,7 +107,7 @@ export function mountLoss({esc,fmt,ask,message}){
    <a class="secondary" href="${LOSS_SHEET}" target="_blank" rel="noopener">開啟耗損表 ↗</a>
   </div>
   <h3 class="loss-subheading">登錄當日累計耗損</h3>
-  <p id="loss-qty-help">只登錄已填品項。留白保留已入帳累計，填 0 表示歸零。瓶數限整數。</p>
+  <p id="loss-qty-help">請填當日累計整瓶數，填 0 表示歸零。確認時會一併完成目前及有填量的分類，包含搜尋未顯示的品項。未填且沒有紀錄的正常品項視為零耗損，已有累計保留原值。</p>
   <div class="loss-selectors">
    <div class="loss-selector">${filterHeading('廠商','loss-brand-label')}<div id="loss-brands" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="loss-brand-label"></div></div>
    <div class="loss-selector">${filterHeading('類別','loss-category-label')}<div id="loss-categories" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="loss-category-label"></div></div>
@@ -125,7 +125,7 @@ export function mountLoss({esc,fmt,ask,message}){
    <th scope="col">當日累計耗損</th><th scope="col">單價（元／瓶）</th><th scope="col">本次差額</th><th scope="col">登錄後瓶數</th>
   </tr></thead><tbody></tbody></table></div>
   <p class="loss-price-note" id="loss-price-help">單價供本次核對，原表價格仍以工作表為準。</p>
-  <div class="panelhead loss-pagination" role="group" aria-label="耗損清單分頁"><label>每頁 <select id="loss-page-size" aria-label="每頁顯示筆數"><option value="10">10 筆</option><option value="20">20 筆</option><option value="30">30 筆</option></select></label><span id="loss-page-info" role="status" aria-live="polite"></span><div><button type="button" class="secondary" id="loss-prev">上一頁</button> <button type="button" class="secondary" id="loss-next">下一頁</button></div></div><div class="actions"><span id="loss-summary"></span><button id="loss-clear" type="button" class="secondary">清除本次輸入</button><button type="button" id="loss-submit-complete" class="secondary">預覽並完成正常品項登錄</button></div>${lossCompletionMarkup}<p id="loss-storage-warning" role="status" hidden></p><div id="loss-pending"></div><div id="loss-remove-status" role="status"></div><p class="muted">以 Google 雲端紀錄為準，送出後仍須在 Google 預覽並確認。相同累計不重扣；確認前若有人更新庫存，系統會要求重新預覽。</p><p class="muted">新增品項請先至「藥品建帳」完成 Google 同步，再重新讀取。耗損存入獨立每日明細，不新增或覆寫原表日期欄。</p></section>`;
+  <div class="panelhead loss-pagination" role="group" aria-label="耗損清單分頁"><label>每頁 <select id="loss-page-size" aria-label="每頁顯示筆數"><option value="10">10 筆</option><option value="20">20 筆</option><option value="30">30 筆</option></select></label><span id="loss-page-info" role="status" aria-live="polite"></span><div><button type="button" class="secondary" id="loss-prev">上一頁</button> <button type="button" class="secondary" id="loss-next">下一頁</button></div></div><div class="actions"><span id="loss-summary"></span><button id="loss-clear" type="button" class="secondary">清除本次輸入</button><button type="button" id="loss-submit-complete" class="secondary">預覽並完成正常品項登錄</button></div><p id="loss-entry-error" role="alert" class="error" hidden></p>${lossCompletionMarkup}<p id="loss-storage-warning" role="status" hidden></p><div id="loss-pending"></div><div id="loss-remove-status" role="status"></div><p class="muted">以 Google 雲端紀錄為準，送出後仍須在 Google 預覽並確認。相同累計不重扣；確認前若有人更新庫存，系統會要求重新預覽。</p><p class="muted">新增品項請先至「藥品建帳」完成 Google 同步，再重新讀取。耗損存入獨立每日明細，不新增或覆寫原表日期欄。</p></section>`;
  $('#content').insertAdjacentHTML('afterbegin',lossLayout);
  const stopWordAxis=alignOrderWord($('#loss-table'));
  const completion=mountLossCompletion($('#content'),{esc,context:()=>({date,sheet:selected?.name})});
@@ -135,7 +135,14 @@ export function mountLoss({esc,fmt,ask,message}){
  }));
  const status=t=>{$('#loss-state-text').textContent=t;};
  const original=$('#loss-original');
- function summary(){const count=dayDraft.quantities.size;$('#loss-clear').disabled=!count&&!dayDraft.prices.size&&!dayDraft.reason.trim()&&!dayDraft.reasonKind;$('#loss-summary').textContent=`已填 ${count} 項（含其他分頁）`;
+ function entryError(text=''){
+  const box=$('#loss-entry-error');
+  box.textContent=text;
+  box.hidden=!text;
+  if(text)box.scrollIntoView?.({block:'nearest'});
+ }
+ $('#loss-actor').addEventListener?.('change',()=>entryError());
+ function summary(){entryError();const count=dayDraft.quantities.size;$('#loss-clear').disabled=!count&&!dayDraft.prices.size&&!dayDraft.reason.trim()&&!dayDraft.reasonKind;$('#loss-summary').textContent=`已填 ${count} 項（含其他分頁）`;
  document.querySelectorAll('[data-delta]').forEach(cell=>{const r=rowById.get(cell.dataset.delta),result=lossCalculation(dayDraft.quantities.get(r.id),r),after=$('[data-after="'+r.id+'"]');cell.textContent=result.delta;after.textContent=result.after;after.classList.toggle('loss-insufficient',result.insufficient);});}
 
  function draw(){if(disposed)return;const selection=supplierSelection(sources,brand,category);({brand,category,source:selected}=selection);
@@ -180,7 +187,7 @@ export function mountLoss({esc,fmt,ask,message}){
   original.hidden=!selected;
   if(selected){original.href=sheetUrl(selected);original.title='查看'+selected.name+'原表（在新分頁開啟）';}
   const list=cache.get(selected?.gid)||[];
-  status(`${selected?.name||'尚無分類'} · ${list.length} 項 · ${date} 已核對 · ${list.filter(r=>r.posted===null).length} 項待處理 · 已填累計保留。確認入帳前不扣庫存。`);
+  status(`${selected?.name||'尚無分類'} · ${list.length} 項 · ${date} · ${lossEntryNotice(list)} · 已填累計保留。確認入帳前不扣庫存。`);
   if(completionBySheet)completion.show(completionBySheet[selected?.name]);
   else completion.refresh();
  }
@@ -231,6 +238,7 @@ export function mountLoss({esc,fmt,ask,message}){
  function submitLoss(complete){
  if(loading||loadFailed)return;
  try{
+  entryError();
   const lines=[];
   const editingSlip=reuseResultId?slips.get(reuseResultId):null;
   const editingSheets=editingSlip&&lossSheets(editingSlip.draft);
@@ -241,6 +249,7 @@ export function mountLoss({esc,fmt,ask,message}){
    if(editingSheets&&row&&!editingSheets.includes(row.name))continue;
    if(row?.postedError)throw Error(row.drug+'：'+row.postedError);
    if(!row||row.warning?.includes('編號'))throw Error('請核對藥品編號');
+   assertLossAvailable(value,row);
    const priceError=lossPriceError(dayDraft.prices.get(id));
    if(priceError)throw Error(row.drug+'（'+row.code+'）：'+priceError);
    lines.push({row,total:Number(value)});
@@ -267,7 +276,7 @@ export function mountLoss({esc,fmt,ask,message}){
   });
   if(disposed||!record)return;
   currentId=record.id;clearSlipInputs(record);reuseResultId='';draw();showPending();sendLoss(record);
- }catch(e){message(e.message,true);}};
+ }catch(e){if(!disposed)entryError(e.message);}};
  if(!corrections.length){proceed();return;}
  const items=corrections.map(({row,total})=>'<li>'+esc(row.name)+' · '+esc(row.drug)+'（'+esc(row.code)+'）　'+esc(row.posted)+' → '+esc(total)+' 瓶</li>').join('');
  const options=reasonOptions(dayDraft.reasonKind);
@@ -291,7 +300,7 @@ export function mountLoss({esc,fmt,ask,message}){
  reasonKind.onchange=updateReason;
  reasonNote.oninput=updateReason;
  updateReason();
- }catch(e){message(e.message,true);}}
+ }catch(e){entryError(e.message);}}
  $('#loss-submit-complete').onclick=()=>submitLoss(true);
  function restoreSlipInputs(record){
   const catalog=[...rowById.values()];

@@ -9,6 +9,26 @@ export function verifiedLossCatalog(data,date){
   return {...r,bottles:x.stock??null,posted:x.error?null:x.posted??null,postedError:x.error||''};
  }),readAt:data.readAt,completion:data.completion};
 }
+export function lossEntryNotice(rows){
+ const blocked=rows.filter(row=>row.posted===null);
+ const reasons=new Map();
+ for(const row of blocked){
+  const reason=row.postedError||'累計待核對';
+  reasons.set(reason,(reasons.get(reason)||0)+1);
+ }
+ const details=[...reasons].map(([reason,n])=>reason+' '+n+' 項').join('、');
+ return '暫不能填量 '+blocked.length+' 項'+(details?'（'+details+'）':'');
+}
+
+// The input is today's total. Only the increase consumes the current stock.
+export function assertLossAvailable(value,row){
+ const item=row.name+' '+row.code+' '+row.drug;
+ if(row.postedError||!Number.isInteger(row.posted)||!Number.isInteger(row.bottles)){
+  throw Error(item+'：'+(row.postedError||'請先核對庫存與已入帳累計'));
+ }
+ if(lossCalculation(value,row).insufficient)throw Error(item+'：庫存不足，請核對當日累計或重新讀取工作表。');
+}
+
 export function lossCalculation(value,row){
  if(value==null||value==='')return {delta:'—',after:'—',insufficient:false};
  const n=Number(value);if(!Number.isInteger(n)||n<0||n>1000000)return {delta:'數量無效',after:'—',insufficient:false};

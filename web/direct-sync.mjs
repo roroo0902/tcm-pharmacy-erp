@@ -146,7 +146,7 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
   const loss=reviewed.kind==='tcm-loss-cumulative',editable=reviewed.kind==='tcm-cloud'&&reviewed.action==='進貨'&&typeof options.onDraftChange==='function';let readEdited;
   // Keep originally partial allocations partial throughout this review; never persist review metadata.
   if(editable&&!options.receiptLinkBasis)options={...options,receiptLinkBasis:partialReceiptLinkKeys(reviewed)};
-  const quantityCell=(l,i)=>editable?`<div class="review-quantity"><button type="button" data-review-step="-1" data-review-index="${i}" aria-label="${escape(l.code)} 減少一瓶">−</button><input data-review-qty type="number" min="1" max="1000000" step="1" required inputmode="numeric" aria-label="${escape(l.sheet+' '+l.code+' '+l.name)} 確認進貨數量" value="${escape(l.quantity)}"><button type="button" data-review-step="1" data-review-index="${i}" aria-label="${escape(l.code)} 增加一瓶">＋</button></div>`:escape(l.quantity??l.total);
+  const quantityCell=(l,i)=>editable?`<div class="review-quantity"><button type="button" data-review-step="-1" data-review-index="${i}" aria-label="${escape(l.sheet+' '+l.code+' '+l.name)} 減少一瓶">−</button><input data-review-qty type="number" min="1" max="1000000" step="1" required inputmode="numeric" aria-label="${escape(l.sheet+' '+l.code+' '+l.name)} 確認進貨數量" value="${escape(l.quantity)}"><button type="button" data-review-step="1" data-review-index="${i}" aria-label="${escape(l.sheet+' '+l.code+' '+l.name)} 增加一瓶">＋</button></div>`:escape(l.quantity??l.total);
   const linkedQuantity=l=>{const a=reviewed.action==='進貨'&&matchingReceiptLink(reviewed,l);return a?'<small class="muted" data-receipt-link>缺藥關聯 '+escape(a.quantity)+' 瓶</small>':'';};
   const forecast=reviewed.action==='訂貨';
   const stockHeading=forecast?'入帳後預計庫存':'入帳後庫存';
@@ -209,7 +209,8 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
   });
   if(options.onDiscard){
    const discard=document.createElement('button');
-   discard.type='button';discard.className='secondary';discard.id='receipt-review-discard';discard.textContent='取消這次訂單';
+   discard.type='button';discard.className='secondary';discard.id='receipt-review-discard';
+   discard.textContent=reviewed.action==='進貨'?'放棄本次進貨草稿':'取消這次訂單';
    document.querySelector('#commit').before(discard);
    discard.onclick=()=>{document.querySelector('#confirm').close();options.onDiscard();};
   }

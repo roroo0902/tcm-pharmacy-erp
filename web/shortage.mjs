@@ -160,9 +160,9 @@ export function mountShortage({esc,ask}){
     </div></td>
     <td class="sh-qty"><span class="sh-mobile-label">未拆封 </span><b>${row?.bottles==null?'待核對':esc(row.bottles)+' 瓶'}</b></td>
     <td class="sh-followup"><small>${esc(labels[r.status])} · ${esc(labels[r.supply])}</small>
-     <small>需補 ${r.need}　已訂 ${p.ordered}　已到 ${p.received}</small>
-     ${p.toOrder>0?`<strong>尚需訂 ${p.toOrder} 瓶</strong>`:''}${p.outstanding>0?`<strong>待到 ${p.outstanding} 瓶</strong>`:''}
-     ${r.eta?`<small>預計到貨 ${esc(r.eta)}</small>`:''}${p.invalidAllocations?'<small>關聯交易待核對，請查看歷程。</small>':''}
+     <small>${open?'需補':'原需補'} ${r.need}　已訂 ${p.ordered}　已到 ${p.received}</small>
+     ${order?`<strong>尚需訂 ${p.toOrder} 瓶</strong>`:''}${receive?`<strong>待到 ${p.outstanding} 瓶</strong>`:''}
+     ${open&&r.eta?`<small>預計到貨 ${esc(r.eta)}</small>`:''}${p.invalidAllocations?'<small>關聯交易待核對，請查看歷程。</small>':''}
     </td>
     <td class="sh-row-actions">${primary||update}<details class="sh-more"><summary>更多操作</summary><div>${primary?update:''}${button('link-order','連結已有訂貨單')}${button('link-receipt','連結已有進貨單')}${button('alternatives','查看替代候選')}${button('history','查看歷程')}</div></details></td></tr>`;
   }

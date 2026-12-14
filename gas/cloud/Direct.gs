@@ -393,18 +393,24 @@ function loss3CommitReadback_(s,requests){
   const sh=tabs.get(name),g=sh?.data?.[0],inventory=i>=4;
   if(!sh||sh.data?.length!==1||g.startRow||(g.startColumn||0)!==(inventory?1:0)||!g.rowData)fail();
   if(sh.properties.gridProperties.rowCount>10000)return;
-  const rows=[];
+  const rows=[],formulas=[];
   for(const {values:cells=[]} of g.rowData){
-   const r=inventory?['']:[];
+   const r=inventory?['']:[],guards=[];
    for(const cell of cells){
-    if(cell.userEnteredValue?.formulaValue)return;
+    if(cell.userEnteredValue?.formulaValue){
+     // The daily grid does not consume C/E data or the displayed F date.
+     // Keep F guarded exactly as in a typed read. Identities, calculated
+     // bottle counts, headers and all journals still need calculated data.
+     if(!inventory||rows.length<2||![2,4,5].includes(r.length))return;
+     if(r.length===5)guards[5]=true;
+    }
     const v=value(cell.userEnteredValue);
     if(typeof v==='number'&&(!inventory||[1,3,6].includes(r.length))&&
        ['DATE','DATE_TIME','TIME'].includes(cell.userEnteredFormat?.numberFormat?.type))return;
     r.push(v);
    }
    if(inventory&&(typeof r[1]==='number'||typeof r[3]==='number'))return;
-   rows.push(r);
+   rows.push(r);formulas.push(guards);
   }
   // A formatted but empty tail is returned by grid data, unlike Values.batchGet.
   while(rows.length&&rows[rows.length-1].every(v=>v===''))rows.pop();
@@ -412,9 +418,9 @@ function loss3CommitReadback_(s,requests){
   const {gid}=sources[i-4];
   if(sh.properties.sheetId!==gid)fail();
   erpSupplierHeaders_(name,rows);
-  sheets.set(name,{tab:ref(name),values:rows,formulas:[]});
+  sheets.set(name,{tab:ref(name),values:rows,formulas});
   const shown=rows.map((r,n)=>['',String(r[1]??''),'',String(r[3]??''),n?'':r[4],'',String(r[6]??'')]);
-  grids.set(gid,{values:rows,rows:shown,stock:rows.map(r=>({bottles:r[6],guard:false}))});
+  grids.set(gid,{values:rows,rows:shown,stock:lossStockRows_(rows,formulas)});
  }
  const enabled=erpRegistryRows_(tables[3],true).sources;
  if(enabled.length!==sources.length||enabled.some((v,i)=>['gid','brand','category'].some(k=>sources[i][k]!==v[k])))fail();

@@ -25,3 +25,9 @@ test('receipt preview labels the add line as received quantity',()=>{
  assert.match(receiptAddMarkup,/實收.*data-add-qty/);
  assert.doesNotMatch(receiptAddMarkup,/訂貨量/);
 });
+test('a correction cannot raise a supplier above the supported inventory limit',()=>{
+ const r={name:'科達單方',code:'A1009',drug:'甲',bottles:1000000,posted:2};
+ assert.throws(()=>loss.assertLossAvailable(0,r),/庫存上限/);
+ assert.doesNotThrow(()=>loss.assertLossAvailable(2,r));
+ assert.ok(loss.lossCalculation(0,r).overflow);
+});

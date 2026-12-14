@@ -77,7 +77,7 @@ function showAsk(html,action,label='確認入帳',cancelLabel='返回修改',onR
  // Some deployed shells style every action as inline-flex, even hidden buttons.
  if(back.hidden)back.style?.setProperty('display','none','important');
  else back.style?.removeProperty('display');
- const result=label==='完成'||label==='返回核對';
+ const result=label==='完成'||label==='返回核對'||(label==='返回修改'&&cancelLabel===null);
  $('#confirm h2').textContent=result?'同步結果':label==='確認還原'?'確認還原':label==='關閉'&&cancelLabel===null?'查看明細':'確認登錄';
  pending=action;$('#confirm-detail').innerHTML=html;
  const form=$('#confirm form');if(form)form.onsubmit=e=>e.preventDefault();

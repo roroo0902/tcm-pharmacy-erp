@@ -151,7 +151,14 @@ function loss3Plan_(draft,sources,inputs){
 function lossV3Preview(input){const s=loss3Read_(input);return {token:s.token,lines:s.plan,count:s.plan.filter(r=>r.delta!==0).length,completion:s.completion?.states||[]};}
 function lossV3Commit(input,token,withReadback=false){
  if(!token)throw Error('請先預覽');const lock=LockService.getScriptLock();if(!lock.tryLock(30000))throw Error('另一筆耗損正在處理，請重新預覽');
- try{const s=loss3Read_(input);if(s.token!==token)throw Error('雲端資料已變動，請重新預覽後再確認');const changes=s.plan.filter(r=>r.delta!==0),requests=[],actor=loss3Actor_(),time=new Date().toISOString();
+ try{const s=loss3Read_(input);
+ if(s.token!==token){
+  // Only this explicit pre-write rejection permits restoring a fresh draft.
+  // Keep throwing for older clients that interpret any reply as success.
+  if(withReadback&&s.draft.reportLossConflict===true)return {rejected:'LOSS_PREVIEW_CHANGED',written:false};
+  throw Error('雲端資料已變動，請重新預覽後再確認');
+ }
+ const changes=s.plan.filter(r=>r.delta!==0),requests=[],actor=loss3Actor_(),time=new Date().toISOString();
  if(changes.length){const id=s.log?s.log.getSheetId():LOSS3.logId;if(!s.log){requests.push({addSheet:{properties:{sheetId:id,title:LOSS3.log,gridProperties:{rowCount:1000,columnCount:14,frozenRowCount:1}}}});['版本ID','交易JSON_V3','日期','分頁','編號','藥名','原累計','新累計','差額','入帳後庫存','原因','經手人','帳號','時間'].forEach((h,c)=>requests.push(loss3Cell_(id,0,c,h)));}
  for(const r of changes){const guard='loss_v3_'+loss3Hash_([r.key,r.revision+1]);requests.push({addNamedRange:{namedRange:{namedRangeId:guard,name:guard,range:{sheetId:id,startRowIndex:0,endRowIndex:1,startColumnIndex:0,endColumnIndex:1}}}},loss3Cell_(r.sheetId,r.row,6,r.stockAfter),loss3Cell_(r.sheetId,r.row,5,Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd')));}
  requests.push({appendCells:{sheetId:id,rows:changes.map(r=>({values:[{userEnteredValue:{stringValue:loss3Hash_([r.key,r.revision+1])}},{userEnteredValue:{stringValue:JSON.stringify({...r,revision:r.revision+1,actor,operator:s.draft.actor||'',time})}},...[r.date,r.sheet,r.code,r.name,r.before,r.total,r.delta,r.stockAfter,r.reason,s.draft.actor||'',actor,time].map(v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v||'')}}))]})),fields:'userEnteredValue'}});

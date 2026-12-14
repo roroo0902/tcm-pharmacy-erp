@@ -566,6 +566,37 @@ test('fallback verifies new journal, ledger, status, date and stock cells even w
   }
  }
 });
+test('a rejected loss declares no write only on an opted-in stale preview and never on a batch error',()=>{
+ for(const h of [periodBatchHarness(),fastLoss()]){
+  const draft={...dailyChange(),reportLossConflict:true},p=h.ctx.lossV3Preview(draft);
+  h.state(source.name).values[2][6]--;
+  assert.deepEqual(copy(h.ctx.lossV3Commit(draft,p.token,true)),{rejected:'LOSS_PREVIEW_CHANGED',written:false});
+  assert.equal(h.batches.length,0);
+  assert.throws(()=>h.ctx.lossV3Commit(draft,p.token),/已變動/);
+  assert.throws(()=>h.ctx.lossV3Commit(dailyChange(),p.token,true),/已變動/);
+  assert.equal(h.batches.length,0);
+  h.setReject(true);
+  assert.throws(()=>h.ctx.lossV3Commit(draft,h.ctx.lossV3Preview(draft).token,true),/atomic rejection/);
+  assert.equal(h.batches.length,0);
+ }
+});
+test('formula dates and unused columns retain a fast receipt with guarded stock and identical pending items',()=>{
+ const h=fastLoss(),d=dailyChange();
+ h.state(source.name).formulas[3]={5:'=TODAY()'};
+ h.state(h.other.name).formulas[2]={4:'=1+2',5:'=TODAY()'};
+ h.state(h.other.name).formulas[3]={2:'="ignored"'};
+ const p=h.ctx.lossV3Preview(d);
+ assert.equal(p.completion[0].pendingCount,1);
+ const {readback}=h.ctx.lossV3Commit(d,p.token,true);
+ assert.ok(readback);assert.equal(h.rawReads.length,3);
+ assert.equal(readback.completion[0].partial,true);
+ assert.equal(readback.completion[0].fingerprint,p.completion[0].afterFingerprint);
+ assert.equal(readback.grid.completion[source.name].pendingCount,1);
+ assert.equal(readback.grid.completion[h.other.name].pendingCount,1);
+ assert.equal(readback.grid.loss.find(l=>l.code==='009').posted,null);
+ assert.match(readback.grid.loss.find(l=>l.code==='009').error,/庫存或更新日期/);
+ assert.equal(readback.grid.loss.find(l=>l.code==='QA1').posted,4);
+});
 test('the hosted receipt reads back actual stored values after the batch, including untouched suppliers and partial completion',()=>{
  const h=fastLoss(),d=dailyChange();
  h.state(source.name).values.push(['','','','缺編號']);

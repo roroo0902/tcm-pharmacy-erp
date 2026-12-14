@@ -134,6 +134,7 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
  try{
   await authorize();readingScreen=beginProcessing({reading:true});status('正在讀取最新雲端資料…');
   const reviewed=JSON.parse(JSON.stringify(draft));
+  if(reviewed.kind==='tcm-loss-cumulative'&&options.onLossConflict)reviewed.reportLossConflict=true;
   const preview=await runDirect('preview',reviewed);
   if(sequence!==reviewSequence)return;
   if(options.requireUnposted&&preview.duplicate)throw Error(reviewed.action==='訂貨'?'上一筆已同步。請再查一次同步結果。':'上一筆已入帳。請再查一次入帳結果。');
@@ -189,6 +190,15 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
     try{result=await runDirect('commit',reviewed,preview.token);}
     finally{markCatalogWrite();}
     if(loss){
+     if(result?.rejected){
+      if(result.rejected!=='LOSS_PREVIEW_CHANGED'||result.written!==false||!options.onLossConflict)throw Error('送出結果不完整，請核對原交易');
+      const editable=await options.onLossConflict()&&options.onReturn;
+      const detail=editable?'已保留輸入，請對照最新庫存與已入帳累計，再決定是否修改。':'請先核對原耗損單的入帳結果，避免重複登錄。';
+      screen.close();
+      status('雲端資料已變動，這次未入帳。'+detail);
+      ask('<h3>雲端資料已變動，這次未入帳</h3><p>'+detail+'</p>',editable||(()=>{}),editable?'返回修改':'返回核對',null);
+      return;
+     }
      screen.readback();
      if(!result.readback)options.onReadback?.();
      const check=result.readback||await runDirect('preview',reviewed);

@@ -9,11 +9,17 @@ export function verifiedLossCatalog(data,date){
   return {...r,bottles:x.stock??null,posted:x.error?null:x.posted??null,postedError:x.error||''};
  }),readAt:data.readAt,completion:data.completion};
 }
+export function lossEntryIssue(row){
+ if(row.postedError)return row.postedError;
+ if(row.warning?.includes('編號'))return '編號缺少或重複';
+ if(!Number.isInteger(row.posted)||row.posted<0||row.posted>1000000)return '累計待核對';
+ if('bottles' in row&&(!Number.isInteger(row.bottles)||row.bottles<0||row.bottles>1000000))return '庫存或更新日期無法核對';
+ return '';
+}
 export function lossEntryNotice(rows){
- const blocked=rows.filter(row=>row.posted===null);
+ const blocked=rows.map(lossEntryIssue).filter(Boolean);
  const reasons=new Map();
- for(const row of blocked){
-  const reason=row.postedError||'累計待核對';
+ for(const reason of blocked){
   reasons.set(reason,(reasons.get(reason)||0)+1);
  }
  const details=[...reasons].map(([reason,n])=>reason+' '+n+' 項').join('、');
@@ -23,17 +29,20 @@ export function lossEntryNotice(rows){
 // The input is today's total. Only the increase consumes the current stock.
 export function assertLossAvailable(value,row){
  const item=row.name+' '+row.code+' '+row.drug;
- if(row.postedError||!Number.isInteger(row.posted)||!Number.isInteger(row.bottles)){
-  throw Error(item+'：'+(row.postedError||'請先核對庫存與已入帳累計'));
- }
- if(lossCalculation(value,row).insufficient)throw Error(item+'：庫存不足，請核對當日累計或重新讀取工作表。');
+ const issue=lossEntryIssue(row);
+ if(issue||!Number.isInteger(row.bottles))throw Error(item+'：'+(issue||'請先核對庫存與已入帳累計'));
+ const change=lossCalculation(value,row);
+ if(change.insufficient)throw Error(item+'：庫存不足，請核對當日累計或重新讀取工作表。');
+ if(change.overflow)throw Error(item+'：加回後超出庫存上限 100 萬瓶，請先核對庫存。');
 }
 
 export function lossCalculation(value,row){
  if(value==null||value==='')return {delta:'—',after:'—',insufficient:false};
  const n=Number(value);if(!Number.isInteger(n)||n<0||n>1000000)return {delta:'數量無效',after:'—',insufficient:false};
  if(row.posted===null||row.bottles===null||row.postedError)return {delta:'無法核對',after:'待核對',insufficient:false};
- const delta=n-row.posted,after=row.bottles-delta;return {delta:delta===0?'不變':delta>0?'扣 '+delta+' 瓶':'加回 '+(-delta)+' 瓶',after:after+' 瓶',insufficient:after<0};
+ const delta=n-row.posted,after=row.bottles-delta;
+ if(after>1000000)return {delta:'加回 '+(-delta)+' 瓶',after:'超出庫存上限',insufficient:false,overflow:true};
+ return {delta:delta===0?'不變':delta>0?'扣 '+delta+' 瓶':'加回 '+(-delta)+' 瓶',after:after+' 瓶',insufficient:after<0};
 }
 
 // Rapid supplier switches share one in-flight read of the same complete daily catalog.

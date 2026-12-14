@@ -6,7 +6,7 @@ import {setImmediate as tick} from 'node:timers/promises';
 import {priceCents} from '../web/receipt-pricing.mjs';
 import {readLossForm,writeLossForm} from '../web/loss-form-drafts.mjs';
 import {lossDraft,lossCorrectionReason} from '../web/loss-cloud.mjs';
-import {lossEntryNotice,assertLossAvailable} from '../web/loss-readback.mjs';
+import {lossEntryIssue,lossEntryNotice,assertLossAvailable} from '../web/loss-readback.mjs';
 import {lossSheets,lossSlips} from '../web/loss-pending-list.mjs';
 import {lossResultForView} from '../web/operation-result.mjs';
 import {sheetUrl} from '../web/sheets-data.mjs';
@@ -47,7 +47,7 @@ async function mountForm({direct=true,withPrices=false}={}){
  $('#loss-submit-complete').parentElement={parentElement:{querySelectorAll:()=>[{},{}]}};
  const document={getElementById:node,querySelector:$,querySelectorAll:sel=>sel==='.loss-qty'?quantities:sel==='.loss-price'?prices:[],createElement:()=>({})};
  const noop=()=>{};
- const deps={...stockFilters,lossEntryNotice,assertLossAvailable,lossResultForView,
+ const deps={...stockFilters,lossEntryIssue,lossEntryNotice,assertLossAvailable,lossResultForView,
   document,localStorage:storage,window:{sessionStorage,addEventListener:noop,removeEventListener:noop},
   navigator:{locks:{request:(_key,fn)=>fn()}},
   priceCents,readLossForm,writeLossForm,lossDraft,lossCorrectionReason,lossSheets,lossSlips,lossPage,lossReasons,supplierSelection,protectDraft,
@@ -59,7 +59,7 @@ async function mountForm({direct=true,withPrices=false}={}){
   runDirect:async(method)=>{assert.equal(method,'readDailyLossGrid');return {sources:rows,rows,completion:{}};},
   directEnabled:()=>direct,operationResult:()=>'',showLossSlips:()=>({close:noop}),
   directReview:(draft,_ask,onSuccess,_message,options)=>previews.push({
-   draft,back:options.onReturn,receiveReply:()=>onSuccess({message:'ok'}),
+   draft,back:options.onReturn,rejected:options.onLossConflict,receiveReply:()=>onSuccess({message:'ok'}),
    async post({loseReply=false}={}){
     await options.beforeCommit(draft);
     posted.push(structuredClone(draft));
@@ -107,6 +107,40 @@ async function mountForm({direct=true,withPrices=false}={}){
  return {$,slips,previews,posted,choose,fill,visible,submit,setPrice,sessionStorage,messages,edit};
 }
 
+test('a rejected fresh attempt can recover its own draft but cannot overwrite a newer attempt',async()=>{
+ for(const changed of [false,true]){
+  const f=await mountForm({withPrices:true}),p=f.previews[0];
+  await p.post({loseReply:true});
+  const slip=f.slips.list().find(r=>r.id!==prior.id);
+  assert.ok(slip.attempt);
+  if(changed)f.slips.save({...slip,attempt:'other-attempt'});
+  assert.equal(await p.rejected(),!changed);
+  if(changed){
+   assert.equal(f.slips.get(slip.id).attempt,'other-attempt');
+   assert.equal(f.slips.get(slip.id).phase,'submitted');
+  }else{
+   assert.equal(f.slips.get(slip.id).phase,'draft');
+   await p.back();
+   assert.equal(f.slips.get(slip.id),null);
+   f.visible(0,'2');f.visible(1,'0');
+   assert.equal(f.$('#loss-actor').value,actor);
+  }
+  assert.deepEqual(f.slips.get(prior.id),prior);
+ }
+});
+test('an unresolved row cannot accept quantities and retains its original quantity for clearing',async()=>{
+ const f=await mountForm(),old=rows[0];
+ try{
+  old.posted=null;old.postedError='庫存或更新日期無法核對';
+  await f.previews[0].back();f.choose(old.brand);
+  const markup=f.$('#loss-table tbody').innerHTML;
+  assert.match(markup,/class="loss-qty"[^>]*disabled/);
+  assert.match(markup,/class="loss-qty"[^>]*value="2"/);
+  assert.doesNotMatch(markup,/class="loss-price"[^>]*disabled/);
+  old.posted=0;old.postedError='';old.bottles=0;f.choose(old.brand);
+  assert.doesNotMatch(f.$('#loss-table tbody').innerHTML,/class="loss-qty"[^>]*disabled/);
+ }finally{old.posted=0;old.bottles=10;delete old.postedError;}
+});
 test('return restores the original day, actor and quantities across brands including explicit zero',async()=>{
  const f=await mountForm();
  await f.previews[0].back();

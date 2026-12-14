@@ -12,7 +12,7 @@ import {createRefreshStatus} from './refresh-status.mjs';
 import {lossCompletionMarkup,mountLossCompletion} from './loss-completion.mjs?v=dailylossread20261119';
 import {lossLayout} from './loss-layout.mjs?v=lossCards20261128';
 import {operationResult,lossResultForView} from './operation-result.mjs?v=lossRemove20261127';
-import {verifiedLossCatalog,lossCalculation,lossEntryNotice,assertLossAvailable,createLossLoader,readLossWithTimeout} from './loss-readback.mjs?v=googlesync20261114';
+import {verifiedLossCatalog,lossCalculation,lossEntryIssue,lossEntryNotice,assertLossAvailable,createLossLoader,readLossWithTimeout} from './loss-readback.mjs?v=googlesync20261114';
 import {watchSupplierCatalog} from './catalog-events.mjs';
 import {supplierSelection} from './supplier-catalog.mjs?v=googlesync20261114';
 import {quantitySteppers} from './quantity-stepper.mjs?v=stepper20261029';
@@ -144,7 +144,7 @@ export function mountLoss({esc,fmt,ask,message}){
  }
  $('#loss-actor').addEventListener?.('change',()=>entryError());
  function summary(){entryError();const count=dayDraft.quantities.size;$('#loss-clear').disabled=!count&&!dayDraft.prices.size&&!dayDraft.reason.trim()&&!dayDraft.reasonKind;$('#loss-summary').textContent=`已填 ${count} 項（含其他分頁）`;
- document.querySelectorAll('[data-delta]').forEach(cell=>{const r=rowById.get(cell.dataset.delta),result=lossCalculation(dayDraft.quantities.get(r.id),r),after=$('[data-after="'+r.id+'"]');cell.textContent=result.delta;after.textContent=result.after;after.classList.toggle('loss-insufficient',result.insufficient);});}
+ document.querySelectorAll('[data-delta]').forEach(cell=>{const r=rowById.get(cell.dataset.delta),result=lossCalculation(dayDraft.quantities.get(r.id),r),after=$('[data-after="'+r.id+'"]');cell.textContent=result.delta;after.textContent=result.after;after.classList.toggle('loss-insufficient',!!(result.insufficient||result.overflow));});}
 
  function draw(){if(disposed)return;const selection=supplierSelection(sources,brand,category);({brand,category,source:selected}=selection);
  $('#loss-brands').innerHTML=selection.brands.map(b=>sign(b,brand,'brand',esc)).join('');
@@ -160,7 +160,7 @@ export function mountLoss({esc,fmt,ask,message}){
   </td>
   <td data-label="未拆封庫存">${r.bottles===null?'待核對':fmt(r.bottles)+' 瓶'}</td>
   <td data-label="已入帳累計">${r.posted===null?esc(r.postedError||'待核對'):fmt(r.posted)+' 瓶'}</td>
-  <td class="loss-entry-cell" data-label="當日累計耗損"><input aria-describedby="loss-qty-help" class="loss-qty" data-id="${esc(r.id)}" aria-label="${esc(r.code)} ${esc(r.drug)} 當日累計" type="number" min="0" step="1" max="1000000" inputmode="numeric" value="${esc(dayDraft.quantities.get(r.id)??'')}" placeholder="不修改"></td>
+  <td class="loss-entry-cell" data-label="當日累計耗損"><input aria-describedby="loss-qty-help" class="loss-qty" data-id="${esc(r.id)}" aria-label="${esc(r.code)} ${esc(r.drug)} 當日累計" type="number" min="0" step="1" max="1000000" inputmode="numeric" value="${esc(dayDraft.quantities.get(r.id)??'')}" ${lossEntryIssue(r)?'disabled placeholder="待核對"':'placeholder="不修改"'}></td>
   <td class="loss-price-cell" data-label="單價（元／瓶）"><input class="loss-price" data-id="${esc(r.id)}" aria-label="${esc(r.code)} ${esc(r.drug)} 單價（元／瓶）" aria-describedby="loss-price-help loss-price-msg-${esc(r.id)}" type="text" inputmode="decimal" maxlength="18" value="${esc(lossPriceFor(r))}" placeholder="未填"><small class="loss-price-error" id="loss-price-msg-${esc(r.id)}" hidden></small></td>
   <td data-label="本次差額" data-delta="${esc(r.id)}"></td><td data-label="登錄後瓶數" data-after="${esc(r.id)}"></td>
  </tr>`).join('')||'<tr><td colspan="7">沒有符合的品項</td></tr>';
@@ -180,7 +180,19 @@ export function mountLoss({esc,fmt,ask,message}){
    showPriceError(input);saveFormDraft();summary();
   };
  });
- summary();quantitySteppers($('#loss-table'),'.loss-qty',{base:input=>rowById.get(input.dataset.id)?.posted??0});$('#loss-table').querySelectorAll('.loss-qty').forEach(input=>input.parentElement.querySelector('.quantity-clear').insertAdjacentHTML('beforebegin','<span class="quantity-unit">瓶</span>'));}
+ summary();
+ quantitySteppers($('#loss-table'),'.loss-qty',{base:input=>rowById.get(input.dataset.id)?.posted??0});
+ $('#loss-table').querySelectorAll('.loss-qty').forEach(input=>{
+  const group=input.parentElement,clear=group.querySelector('.quantity-clear');
+  clear.insertAdjacentHTML('beforebegin','<span class="quantity-unit">瓶</span>');
+  if(!input.disabled)return;
+  group.querySelectorAll('.quantity-adjust').forEach(b=>b.disabled=true);
+  // A saved input can become blocked after a fresh read. Let the user
+  // remove that one quantity without dropping the rest of the draft.
+  clear.disabled=input.value==='';
+  clear.onclick=()=>{input.value='';input.oninput();clear.disabled=true;};
+ });
+ }
  const refreshStatus=createRefreshStatus($('#loss-refresh'));
  let catalogScreen;
  const closeCatalogScreen=()=>{catalogScreen?.close();catalogScreen=undefined;};
@@ -389,8 +401,10 @@ export function mountLoss({esc,fmt,ask,message}){
  function markSent(record){
   const live=slips.get(record.id);
   if(!live||live.verified||live.phase!==record.phase||JSON.stringify(live.draft)!==JSON.stringify(record.draft))throw Error('耗損單已變更或移除，請重新核對');
-  slips.save({...live,phase:'submitted'});
+  const sent={...live,phase:'submitted',attempt:crypto.randomUUID()};
+  slips.save(sent);
   showPending();
+  return sent.attempt;
  }
  function sendLoss(record){const draft={...record.draft,reason:lossCorrectionReason(record.draft.reason)};
  if(!draft.reason&&(draft.lines.some(line=>line.total===0)||/^其他原因[：:\s]*$/.test(String(record.draft.reason).trim()))){
@@ -398,7 +412,26 @@ export function mountLoss({esc,fmt,ask,message}){
   return;
  }
  const onReturn=record.phase==='draft'&&!record.verified?()=>returnLossPreview(record):undefined;
- const beforeCommit=()=>withSlipLock(()=>markSent(record));
+ let attempt;
+ const beforeCommit=()=>withSlipLock(()=>{attempt=markSent(record);});
+ const onLossConflict=async()=>{
+  // A prior uncertain submission, a changed slip or another tab's attempt
+  // must never become editable on the strength of this attempt's rejection.
+  const restored=await withSlipLock(()=>{
+   const live=slips.get(record.id);
+   if(!attempt||record.phase!=='draft'||live?.phase!=='submitted'||live.verified||
+      live.attempt!==attempt||JSON.stringify(live.draft)!==JSON.stringify(record.draft))return false;
+   slips.save(record);
+   return true;
+  });
+  if(disposed)return false;
+  showPending();
+  if(date===draft.date){
+   const fresh=fetchLoss(date,true).then(value=>({value}),error=>({error}));
+   await load({postWrite:fresh});
+  }
+  return restored&&!disposed&&!loadFailed;
+ };
  // Start only after the write returns. Never reuse a pre-write page read or
  // publish the refresh until the independent accounting check passes.
  let postWrite;
@@ -420,7 +453,7 @@ export function mountLoss({esc,fmt,ask,message}){
    $('#loss-table tbody').innerHTML='';
   }
   showPending();await load({postWrite:date===draft.date?postWrite:undefined});
- },text=>{if(!disposed)message(text);},{beforeCommit,onReadback,refreshOwner:sync,onReturn,reviewIntro:()=>draft.reason?'<p>更正原因：'+esc(draft.reason)+'</p>':''});
+ },text=>{if(!disposed)message(text);},{beforeCommit,onReadback,onLossConflict,refreshOwner:sync,onReturn,reviewIntro:()=>draft.reason?'<p>更正原因：'+esc(draft.reason)+'</p>':''});
  ask('<p>將重新開啟這筆耗損的 Google 核對頁，日期與累計量保持不變，確認前不扣庫存。</p>',async()=>{try{await beforeCommit();}catch(e){status(e.message);return;}const form=document.createElement('form');form.method='POST';form.action=LOSS_ENDPOINT;form.target='_blank';const input=document.createElement('input');input.type='hidden';input.name='payload';input.value=JSON.stringify(draft);form.append(input);document.body.append(form);form.submit();form.remove();message('已開啟 Google 核對頁，請於完成後查詢同步結果。');},'開啟 Google 核對頁',undefined,onReturn);
  }
  function syncSlips(event){

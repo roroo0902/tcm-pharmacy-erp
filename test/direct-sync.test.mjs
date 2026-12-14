@@ -197,6 +197,31 @@ test('loss delta labels disambiguate equal codes belonging to different supplier
  assert.match(html,/測試單方 QA 測試藥：本次差額 1 瓶/);
  assert.match(html,/另一單方 QA 乙藥：本次差額 2 瓶/);
 });
+test('a rejected loss preview offers editing only on an explicit no-write reply for an editable slip',async t=>{
+ const m=await client(t);
+ for(const state of ['draft','submitted','lost reply','malformed']){
+  const ops=[],dialogs=[];let conflicts=0,editing=0,posted=0;
+  globalThis.fetch=async(url,init)=>{
+   const [op,draft]=JSON.parse(init.body).parameters;ops.push(op);
+   assert.equal(draft.reportLossConflict,true);
+   if(op==='preview')return response({token:'snapshot',lines:[previewLine]});
+   if(state==='lost reply')throw Error('雲端資料已變動，請重新預覽後再確認');
+   return response({rejected:'LOSS_PREVIEW_CHANGED',written:state==='malformed'?undefined:false});
+  };
+  await m.directReview(lossDraft,(html,fn,label)=>dialogs.push({html,fn,label}),()=>posted++,()=>{},{
+   onReturn:()=>editing++,
+   onLossConflict:async()=>{conflicts++;return state==='draft';}
+  });
+  await dialogs[0].fn();
+  const dialog=dialogs.at(-1),known=state==='draft'||state==='submitted';
+  assert.deepEqual(ops,['preview','commit']);
+  assert.equal(conflicts,Number(known));
+  assert.match(dialog.html,known?/這次未入帳/:/結果尚待核對/);
+  assert.equal(dialog.label,state==='draft'?'返回修改':'返回核對');
+  await dialog.fn();assert.equal(editing,Number(state==='draft'));
+  assert.equal(posted,0);
+ }
+});
 test('one preview and one commit still require an independent read before showing the loss receipt',async t=>{
  const m=await client(t),ops=[];let confirm,success=0,refreshAt;
  globalThis.fetch=async(url,init)=>{

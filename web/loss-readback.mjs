@@ -6,8 +6,21 @@ export function verifiedLossCatalog(data,date){
   const x=map.get(JSON.stringify([r.name,r.code,r.row]));
   if(!x||x.name!==r.drug)throw Error('品項位置變更，請重新讀取');
   // An RPC can omit null fields. Show the same pending records as the initial JSON.
-  return {...r,bottles:x.stock??null,posted:x.error?null:x.posted??null,postedError:x.error||''};
+  return {...r,bottles:x.stock??null,posted:x.error?null:x.posted??null,postedError:x.error||'',pendingFormula:!!(x.error&&x.pendingFormula)};
  }),readAt:data.readAt,completion:data.completion};
+}
+// Formula cells are locked on both reads. A later display-only refresh
+// cannot replace a booked count, a draft, or an item that has moved.
+export function fillLossFormulaDisplays(rows,fresh){
+ const byId=new Map(fresh.map(row=>[row.id,row]));
+ for(const row of rows){
+  if(!row.pendingFormula)continue;
+  row.pendingFormula=false;
+  const next=byId.get(row.id);
+  if(!row.postedError||!next?.postedError||next.pendingFormula||next.posted!==null||
+     !Number.isInteger(next.bottles)||['name','code','drug','postedError'].some(k=>row[k]!==next[k]))continue;
+  row.bottles=next.bottles;
+ }
 }
 export function lossEntryIssue(row){
  if(row.postedError)return row.postedError;

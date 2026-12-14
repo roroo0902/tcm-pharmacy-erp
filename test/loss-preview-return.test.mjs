@@ -6,7 +6,7 @@ import {setImmediate as tick} from 'node:timers/promises';
 import {priceCents} from '../web/receipt-pricing.mjs';
 import {readLossForm,writeLossForm} from '../web/loss-form-drafts.mjs';
 import {lossDraft,lossCorrectionReason} from '../web/loss-cloud.mjs';
-import {lossEntryIssue,lossEntryNotice,assertLossAvailable} from '../web/loss-readback.mjs';
+import {lossEntryIssue,lossEntryNotice,assertLossAvailable,fillLossFormulaDisplays} from '../web/loss-readback.mjs';
 import {lossSheets,lossSlips} from '../web/loss-pending-list.mjs';
 import {lossResultForView} from '../web/operation-result.mjs';
 import {sheetUrl} from '../web/sheets-data.mjs';
@@ -47,7 +47,7 @@ async function mountForm({direct=true,withPrices=false}={}){
  $('#loss-submit-complete').parentElement={parentElement:{querySelectorAll:()=>[{},{}]}};
  const document={getElementById:node,querySelector:$,querySelectorAll:sel=>sel==='.loss-qty'?quantities:sel==='.loss-price'?prices:[],createElement:()=>({})};
  const noop=()=>{};
- const deps={...stockFilters,lossEntryIssue,lossEntryNotice,assertLossAvailable,lossResultForView,
+ const deps={...stockFilters,lossEntryIssue,lossEntryNotice,assertLossAvailable,fillLossFormulaDisplays,lossResultForView,
   document,localStorage:storage,window:{sessionStorage,addEventListener:noop,removeEventListener:noop},
   navigator:{locks:{request:(_key,fn)=>fn()}},
   priceCents,readLossForm,writeLossForm,lossDraft,lossCorrectionReason,lossSheets,lossSlips,lossPage,lossReasons,supplierSelection,protectDraft,

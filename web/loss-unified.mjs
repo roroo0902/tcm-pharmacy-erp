@@ -19,7 +19,7 @@ export function assertLossReadback(draft,preview,check){
    !Number.isInteger(a.stockAfter)||b.stock!==a.stockAfter||b.stockAfter!==a.stockAfter)changed();
   if(items){
    const actual=items.get(JSON.stringify([b.sheet,b.row+1]));
-   if(!actual||actual.error||actual.code!==b.code||actual.name!==b.name||actual.posted!==b.total||actual.stock!==b.stock)changed();
+   if(!actual||actual.error||actual.pendingFormula||actual.code!==b.code||actual.name!==b.name||actual.posted!==b.total||actual.stock!==b.stock)changed();
   }
  }
  if(draft.completionSheets){

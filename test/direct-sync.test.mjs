@@ -250,6 +250,20 @@ test('a verified batch readback replaces both refresh calls and must match the r
   assert.deepEqual(ops,['preview','commit']);assert.equal(success,bad?0:1);
  }
 });
+test('a submitted item can never rely on a deferred stock display for its receipt',async t=>{
+ const m=await client(t),dialogs=[];
+ globalThis.fetch=async(url,init)=>{
+  const [op]=JSON.parse(init.body).parameters;
+  if(op==='preview')return response({token:'snapshot',lines:[previewLine]});
+  const item={...lossItem,stock:9,posted:1,row:3,pendingFormula:true};
+  return response({message:'ok',readback:{lines:[postedLine],completion:[],grid:{date:lossDraft.date,loss:[item]}}});
+ };
+ let posted=0;
+ await m.directReview({...lossDraft,deferFormulaStock:true},(html,fn)=>dialogs.push({html,fn}),()=>posted++,()=>{});
+ await dialogs[0].fn();
+ assert.equal(posted,0);
+ assert.match(dialogs.at(-1).html,/結果尚待核對/);
+});
 test('a missing line or changed stock, identity, revision, cumulative amount or completion cannot produce a success receipt',async t=>{
  const m=await client(t),draft={...lossDraft,completionSheets:[lossItem.sheet]};
  const state={sheet:lossItem.sheet,date:draft.date,eligibleComplete:true,eligibleCount:1,pendingCount:0,afterFingerprint:'after',fingerprint:'after'};

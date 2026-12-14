@@ -399,10 +399,11 @@ function loss3CommitReadback_(s,requests){
    for(const cell of cells){
     if(cell.userEnteredValue?.formulaValue){
      // The daily grid does not consume C/E data or the displayed F date.
-     // Keep F guarded exactly as in a typed read. Identities, calculated
-     // bottle counts, headers and all journals still need calculated data.
-     if(!inventory||rows.length<2||![2,4,5].includes(r.length))return;
-     if(r.length===5)guards[5]=true;
+     // Formula stock is never writable. Only the new client's read-only
+     // display may defer it. Identities, headers and journals cannot wait.
+     if(!inventory||rows.length<2||![2,4,5,6].includes(r.length))return;
+     if(r.length===6&&draft.deferFormulaStock!==true)return;
+     if(r.length>=5)guards[r.length]=true;
     }
     const v=value(cell.userEnteredValue);
     if(typeof v==='number'&&(!inventory||[1,3,6].includes(r.length))&&
@@ -437,6 +438,12 @@ function loss3CommitReadback_(s,requests){
  const latestStatus=new Map();
  for(const row of inputs.status.rows)if(loss3Date_(row[0])===draft.date)latestStatus.set(row[1],row);
  const grid=erpDailyResult_(draft.date,{sources,grids,ledger:inputs.ledger,latestStatus});
+ for(const row of grid.loss){
+  if(sheets.get(row.sheet).formulas[row.row-1]?.[6]){
+   if(!row.error||row.stock!==null||row.posted!==null)fail();
+   row.pendingFormula=true;
+  }
+ }
  return {lines:current.plan,completion:current.completion?.states||[],grid};
 }
 

@@ -642,11 +642,32 @@ test('a write response alone cannot certify a modified stock, journal, operator 
   assert.equal(h.batches.length,1);
  }
 });
-test('an unrelated formula cell retains the normal calculated readback instead of being interpreted as an empty cell',()=>{
- const h=fastLoss(),d=dailyChange(),p=h.ctx.lossV3Preview(d);
+test('an unrelated formula does not wait for recalculation on the new client, stays guarded and cannot be overwritten',()=>{
+ const h=fastLoss(),d={...dailyChange(),deferFormulaStock:true};
  h.state(h.other.name).formulas[2]={6:'=50'};
+ h.state(source.name).formulas[3]={6:'=40'};
+ const p=h.ctx.lossV3Preview(d);
  const result=h.ctx.lossV3Commit(d,p.token,true);
- assert.equal(result.readback,undefined);assert.equal(h.batches.length,1);
+ assert.ok(result.readback);assert.equal(h.batches.length,1);
+ assert.equal(h.rawReads.length,3);
+ const {grid}=result.readback,other=grid.loss.find(l=>l.code==='009');
+ assert.equal(other.stock,null);assert.equal(other.posted,null);
+ assert.equal(other.pendingFormula,true);assert.match(other.error,/庫存或更新日期/);
+ assert.equal(grid.loss.find(l=>l.code==='QA2'&&l.sheet===source.name).pendingFormula,true);
+ assert.equal(grid.completion[source.name].partial,true);
+ const booked=grid.loss.find(l=>l.code==='QA1');
+ assert.equal(booked.stock,48);assert.equal(booked.posted,4);assert.ok(!booked.pendingFormula);
+ assert.equal(result.readback.completion[0].fingerprint,p.completion[0].afterFingerprint);
+ assert.throws(()=>h.ctx.lossV3Preview({...d,lines:[{sheet:source.name,code:'QA2',name:'測試藥二',total:1}]}),/公式/);
+});
+test('an unrelated formula on a legacy client or a calculated identity keeps the original calculated refresh',()=>{
+ for(const column of [1,3,6]){
+  const h=fastLoss(),d={...dailyChange(),deferFormulaStock:column!==6};
+  h.state(h.other.name).formulas[2]={[column]:'=50'};
+  const p=h.ctx.lossV3Preview(d);
+  assert.equal(h.ctx.lossV3Commit(d,p.token,true).readback,undefined);
+  assert.equal(h.batches.length,1);
+ }
 });
 test('formatted blank rows below the last record do not count as journal entries',()=>{
  const h=fastLoss(),d=dailyChange(),p=h.ctx.lossV3Preview(d);

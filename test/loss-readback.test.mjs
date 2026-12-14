@@ -15,6 +15,17 @@ test('initial JSON and a refresh with omitted nulls agree on pending loss rows a
 });
 
 test('rapid switches share one read and a later refresh gets fresh data',async()=>{let count=0,done;const load=createLossLoader(()=>{count++;return new Promise(resolve=>done=resolve);});const requests=Array.from({length:6},()=>load('2026-11-01'));await Promise.resolve();assert.equal(count,1);assert.ok(requests.every(p=>p===requests[0]));done('first');assert.deepEqual(await Promise.all(requests),Array(6).fill('first'));const next=load('2026-11-01');await Promise.resolve();assert.equal(count,2);done('fresh');assert.equal(await next,'fresh');});
+test('formula display refresh fills only the matching blocked cells and never replaces an editable row',async()=>{
+ const {fillLossFormulaDisplays}=await import('../web/loss-readback.mjs');
+ const a={id:'1:3',name:'甲單方',code:'藥1',drug:'甲',posted:null,bottles:null,postedError:'庫存或更新日期無法核對',pendingFormula:true};
+ for(const [diff,expected] of [[{},14],[{bottles:0},0],[{name:'乙單方'},null],[{id:'1:4'},null],[{code:'藥2'},null],[{drug:'乙'},null],[{posted:1,postedError:''},null],[{bottles:null},null]]){
+  const row={...a},editable={...a,id:'1:5',bottles:42,posted:1,postedError:'',pendingFormula:false};
+  const before={...editable};
+  fillLossFormulaDisplays([row,editable],[{...a,bottles:14,pendingFormula:false,...diff},{...editable,bottles:4}]);
+  assert.equal(row.bottles,expected);assert.equal(row.pendingFormula,false);assert.equal(row.posted,null);
+  assert.equal(row.postedError,a.postedError);assert.deepEqual(editable,before);
+ }
+});
 test('failed reads can be retried',async()=>{let n=0;const load=createLossLoader(()=>{if(!n++)throw Error('offline');return 7;});await assert.rejects(load('2026-11-01'),/offline/);assert.equal(await load('2026-11-01'),7);});
 
 test('stalled loss catalog reads time out and the next read can retry',async()=>{

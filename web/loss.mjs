@@ -12,7 +12,7 @@ import {createRefreshStatus} from './refresh-status.mjs';
 import {lossCompletionMarkup,mountLossCompletion} from './loss-completion.mjs?v=dailylossread20261119';
 import {lossLayout} from './loss-layout.mjs?v=lossCards20261128';
 import {operationResult,lossResultForView} from './operation-result.mjs?v=lossRemove20261127';
-import {verifiedLossCatalog,lossCalculation,lossEntryIssue,lossEntryNotice,assertLossAvailable,createLossLoader,readLossWithTimeout} from './loss-readback.mjs?v=googlesync20261114';
+import {verifiedLossCatalog,fillLossFormulaDisplays,lossCalculation,lossEntryIssue,lossEntryNotice,assertLossAvailable,createLossLoader,readLossWithTimeout} from './loss-readback.mjs?v=googlesync20261114';
 import {watchSupplierCatalog} from './catalog-events.mjs';
 import {supplierSelection} from './supplier-catalog.mjs?v=googlesync20261114';
 import {quantitySteppers} from './quantity-stepper.mjs?v=stepper20261029';
@@ -158,7 +158,7 @@ export function mountLoss({esc,fmt,ask,message}){
    <div class="loss-item-name"><b>${esc(r.drug)}</b><span class="loss-code">${esc(r.code)}</span></div>
    <small>${esc(r.brand)} · ${esc(r.category)}</small>${r.warning?`<small class="loss-warning">${esc(r.warning)}</small>`:''}
   </td>
-  <td data-label="未拆封庫存">${r.bottles===null?'待核對':fmt(r.bottles)+' 瓶'}</td>
+  <td data-label="未拆封庫存" data-loss-stock="${esc(r.id)}">${stockText(r)}</td>
   <td data-label="已入帳累計">${r.posted===null?esc(r.postedError||'待核對'):fmt(r.posted)+' 瓶'}</td>
   <td class="loss-entry-cell" data-label="當日累計耗損"><input aria-describedby="loss-qty-help" class="loss-qty" data-id="${esc(r.id)}" aria-label="${esc(r.code)} ${esc(r.drug)} 當日累計" type="number" min="0" step="1" max="1000000" inputmode="numeric" value="${esc(dayDraft.quantities.get(r.id)??'')}" ${lossEntryIssue(r)?'disabled placeholder="待核對"':'placeholder="不修改"'}></td>
   <td class="loss-price-cell" data-label="單價（元／瓶）"><input class="loss-price" data-id="${esc(r.id)}" aria-label="${esc(r.code)} ${esc(r.drug)} 單價（元／瓶）" aria-describedby="loss-price-help loss-price-msg-${esc(r.id)}" type="text" inputmode="decimal" maxlength="18" value="${esc(lossPriceFor(r))}" placeholder="未填"><small class="loss-price-error" id="loss-price-msg-${esc(r.id)}" hidden></small></td>
@@ -205,6 +205,23 @@ export function mountLoss({esc,fmt,ask,message}){
   else completion.refresh();
   showPending();
  }
+ function stockText(row){
+  return row.pendingFormula?'公式計算中…':row.bottles===null?'待核對':fmt(row.bottles)+' 瓶';
+ }
+ async function refreshFormulaDisplays(items,day,ticket){
+  const pending=items.filter(r=>r.pendingFormula);
+  if(!pending.length)return;
+  let fresh=[];
+  try{fresh=verifiedLossCatalog(await fetchLoss(day,true),day).rows;}
+  catch{/* Unavailable cells remain locked and can be refreshed manually. */}
+  if(disposed||generation!==ticket||day!==date)return;
+  fillLossFormulaDisplays(pending,fresh);
+  // Update only the text cells so typing or paging during the read is safe.
+  document.querySelectorAll('[data-loss-stock]').forEach(cell=>{
+   const row=rowById.get(cell.dataset.lossStock);
+   if(row&&pending.includes(row))cell.textContent=stockText(row);
+  });
+ }
  async function load({showDialog=true,postWrite}={}){
   if(disposed)return;
   const ticket=++generation,requestedDate=date;
@@ -230,6 +247,7 @@ export function mountLoss({esc,fmt,ask,message}){
     loss:items.map(r=>({sheet:r.name,code:r.code,name:r.drug,posted:r.posted,error:r.postedError}))};
    for(const source of sources)cache.set(source.gid,items.filter(r=>r.name===source.name));
    draw();showCatalog();
+   if(postWrite)void refreshFormulaDisplays(items,requestedDate,ticket);
   }catch(e){
    if(!disposed&&ticket===generation){loadFailed=true;status(e.message+'；未送出數量仍保留，請重新讀取工作表重試');}
   }finally{
@@ -438,7 +456,7 @@ export function mountLoss({esc,fmt,ask,message}){
  const onReadback=()=>{
   if(!disposed&&date===draft.date)postWrite=fetchLoss(date,true).then(value=>({value}),error=>({error}));
  };
- if(directEnabled())return directReview(draft,ask,async result=>{
+ if(directEnabled())return directReview({...draft,deferFormulaStock:true},ask,async result=>{
   if(result.readback)postWrite={value:result.readback.grid};
   const tracked=await withSlipLock(()=>{
    const live=slips.get(record.id);

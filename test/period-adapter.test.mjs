@@ -1005,7 +1005,9 @@ test('fresh daily preview and commit batch registry, all headers, inventory and 
  const preview=h.ctx.lossV3Preview(d);assert.deepEqual(copy(preview),copy(normal));
  const done=h.ctx.lossV3Commit(d,preview.token,true);assert.equal(done.readback.lines[0].stock,48);
  assert.equal(h.batches.length,1);assert.equal(h.requests.length,2);assert.ok(h.requests.every(group=>group.length===2));
- assert.equal(h.rawReads.length,1);
+ // This fixture omits spreadsheetId, so both fresh stored reads must fall
+ // back to the calculated pair. The final raw read verifies the write.
+ assert.deepEqual(h.rawReads.map(r=>r.fields.includes('pivotTable')),[true,true,false]);
  assert.throws(()=>h.ctx.lossV3Commit(d,preview.token,true),/資料已變動/);
  assert.equal(h.batches.length,1);assert.equal(h.requests.length,3);
 });
@@ -1024,6 +1026,82 @@ test('parallel reads retain formula, stock, revision, identity, source and compl
   if(failure==='malformed')h.change=x=>{if(x.valueRanges)x.valueRanges[0].range='wrong!A1:N22';};
   if(failure==='date')h.state('每日耗損明細').values[1][0]=new Date();
   assert.throws(()=>h.ctx.lossV3Commit(d,p.token,true),/separate reads required|變動|公式|欄位|無效|表頭|不完整/,failure);
+  assert.equal(h.batches.length,0,failure);
+ }
+});
+
+function storedLoss(){
+ const h=parallelLoss(),ctx=h.ctx,raw=ctx.UrlFetchApp.fetch,book=vm.runInContext('LOSS3.inventory',ctx);
+ ctx.UrlFetchApp.fetch=(url,options)=>{
+  const response=raw(url,options),data=JSON.parse(response.getContentText());
+  data.spreadsheetId=book;
+  if(new URL(url).searchParams.get('fields').includes('pivotTable')){
+   for(const sh of data.sheets)sh.properties.sheetType='GRID';
+   h.alter?.(data);
+  }
+  return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(data)};
+ };
+ return h;
+}
+
+test('plain daily rows read current typed data once per preview or commit and still verify a separate receipt',()=>{
+ const h=storedLoss(),d=dailyChange(),expected=fastLoss().ctx.lossV3Preview(copy(d));
+ const p=h.ctx.lossV3Preview(copy(d));
+ assert.deepEqual(copy(p),copy(expected));
+ assert.equal(h.rawReads.length,1);assert.equal(h.requests.length,0);
+ const request=h.rawReads[0];
+ assert.doesNotMatch(request.fields,/effectiveValue|formattedValue/);
+ assert.ok(request.ranges.includes("'驗收單方'!A:G"));
+ assert.ok(request.ranges.includes("'新''複方'!A1:G2"));
+ assert.ok(request.ranges.includes("'廠商設定'!A:E"));
+ const posted=h.ctx.lossV3Commit(copy(d),p.token,true);
+ assert.equal(posted.readback.lines[0].stock,48);
+ assert.equal(h.batches.length,1);assert.equal(h.rawReads.length,3);
+ assert.equal(h.requests.length,0);
+ const original=copy(h.state(source.name).values);
+ const correction={...copy(d),lines:[{...d.lines[0],total:2}]};
+ const second=h.ctx.lossV3Preview(correction);
+ assert.equal(second.lines[0].delta,-2);assert.equal(second.lines[0].stockAfter,50);
+ assert.equal(h.rawReads.length,4);assert.equal(h.requests.length,0);
+ assert.deepEqual(h.state(source.name).values,original);
+ assert.throws(()=>h.ctx.lossV3Commit(copy(d),p.token,true),/資料已變動/);
+ assert.equal(h.batches.length,1);
+});
+test('plain daily rows fall back for moved ranges, nonliteral cells, spill anchors, and extended ledgers',()=>{
+ for(const change of ['book','tab','range','formula','date','pivotTable','dataSourceTable','dataSourceFormula','size','type','error','partial']){
+  const h=storedLoss(),draft=dailyChange();
+  h.alter=data=>{
+   const sh=data.sheets.find(s=>s.properties.title===source.name),grid=sh.data[0];
+   const first=grid.rowData[2].values[0],stock=grid.rowData[2].values[6];
+   if(change==='book')data.spreadsheetId='wrong';
+   if(change==='tab')sh.properties.sheetId=532;
+   if(change==='range')grid.startColumn=1;
+   if(change==='formula')first.userEnteredValue={formulaValue:'=SEQUENCE(1,7)'};
+   if(change==='date')stock.userEnteredFormat={numberFormat:{type:'DATE'}};
+   if(change==='size')data.sheets.find(s=>s.properties.title==='每日耗損明細').properties.gridProperties.columnCount=15;
+   if(change==='type')sh.properties.sheetType='DATA_SOURCE';
+   if(change==='error')stock.userEnteredValue={errorValue:{type:'REF'}};
+   if(change==='partial')data.sheets.pop();
+   if(['pivotTable','dataSourceTable','dataSourceFormula'].includes(change))first[change]={};
+  };
+  const p=h.ctx.lossV3Preview(draft);
+  assert.equal(p.lines[0].stock,50);
+  assert.equal(h.requests.length,1,change);
+  assert.equal(h.batches.length,0);
+ }
+});
+test('plain daily rows never reuse a previous preview after stock, formula, source or ledger changes',()=>{
+ for(const failure of ['stock','formula','title','name','status','disabled','entry','revision']){
+  const h=storedLoss(),d=dailyChange(),p=h.ctx.lossV3Preview(copy(d)),v=h.state(source.name);
+  if(failure==='stock')v.values[2][6]=40;
+  if(failure==='formula')v.formulas={2:{6:'=50'}};
+  if(failure==='title')h.other.values[0][1]='broken';
+  if(failure==='name')v.values[2][3]='更名';
+  if(failure==='status')h.state('耗損登錄狀態').values[0][1]='broken';
+  if(failure==='disabled')h.table.values[2][0]=false;
+  if(failure==='entry')h.state('每日耗損明細').values[0][1]='broken';
+  if(failure==='revision')h.state('每日耗損明細').values.push([d.date,source.name,'QA1','測試藥一',9,10,'耗損入帳','已核對','','測試員','2026-11-03T02:00:00Z']);
+  assert.throws(()=>h.ctx.lossV3Commit(copy(d),p.token,true),undefined,failure);
   assert.equal(h.batches.length,0,failure);
  }
 });

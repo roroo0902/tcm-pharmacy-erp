@@ -38,6 +38,46 @@ function loss3Draft_(input,sources){
  for(const l of d.lines){if(!names.includes(l.sheet)||typeof l.code!=='string'||!l.code.trim()||typeof l.name!=='string'||!l.name.trim())throw Error('品項資料不完整');LossCumulative.lossUnits(l.total);}
  return d;
 }
+// A read of calculated values can wait for unrelated historical formulas
+// after a posting. Use a single, fresh grid response for *literal* data.
+// Read from column A to include spill origins. Unknown shapes use the
+// calculated path, including any formula or connected table in these ranges.
+function loss3PlainSnapshot_(draft,hints,records,selected,a1){
+ if(typeof loss3StoredTables_!=='function'||typeof loss3StoredGrid_!=='function')return;
+ const names=hints.map(pair=>pair[1]),books=[...records,'廠商設定',...names];
+ const ranges=books.map((name,i)=>a1(name,['A:N','A:K','A:F','A:E'][i]||(selected.has(name)?'A:G':'A1:G2')));
+ const fields='spreadsheetId,sheets(properties(title,sheetId,sheetType,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(userEnteredValue,userEnteredFormat(numberFormat(type)),pivotTable,dataSourceTable,dataSourceFormula))))';
+ const data=loss3StoredGrid_(ranges,fields);
+ if(data?.spreadsheetId!==LOSS3.inventory||data.sheets?.length!==books.length)return;
+ const ids=new Set(),limits=[14,11,6];
+ for(const sheet of data.sheets){
+  const p=sheet.properties,grid=sheet.data?.[0],i=books.indexOf(p?.title);
+  const height=p?.gridProperties?.rowCount,width=p?.gridProperties?.columnCount;
+  if(i<0||p.sheetType!=='GRID'||!Number.isSafeInteger(p.sheetId)||ids.has(p.sheetId)||
+     !Number.isInteger(height)||height>10000||!Number.isInteger(width)||(i<limits.length&&width>limits[i])||
+     sheet.data?.length!==1||grid?.startRow||grid?.startColumn||!Array.isArray(grid?.rowData)||grid.rowData.length>height)return;
+  ids.add(p.sheetId);
+  for(const row of grid.rowData){
+   for(const cell of row.values||[]){
+    const v=cell.userEnteredValue;
+    if(cell.pivotTable||cell.dataSourceTable||cell.dataSourceFormula||v?.formulaValue!==undefined||v?.errorValue)return;
+   }
+   if(i>=4&&row.values)row.values=row.values.slice(1);
+  }
+  if(i>=4)grid.startColumn=1; // Shared parser consumes B:G.
+ }
+ const parsed=loss3StoredTables_(data,books,hints.map(([gid])=>({gid})));
+ if(!parsed)return;
+ const {sheets,tables,ref}=parsed,{sources}=erpRegistryRows_(tables[3],true);
+ if(sources.length!==hints.length)return;
+ for(const [i,source] of sources.entries()){
+  if(source.gid!==hints[i][0]||source.brand+source.category!==names[i])return;
+  source.name=names[i];
+ }
+ const inputs=loss3Records_(tables,sheets,ref);
+ if(inputs)return {draft,sources,inputs};
+}
+
 // Cached tab IDs and titles choose ranges only. Re-read the enabled registry,
 // all supplier headers and every relevant value on each preview and commit.
 function loss3ParallelSnapshot_(input){
@@ -50,6 +90,10 @@ function loss3ParallelSnapshot_(input){
  const draft=loss3Draft_(input,hints.map(([,name])=>({name})));
  const selected=new Set([...draft.lines.map(l=>l.sheet),...(draft.completionSheets||[])]);
  const records=[LOSS3.log,LOSS_LEDGER,PERIOD_STATUS],a1=(name,range)=>"'"+name.replace(/'/g,"''")+"'!"+range;
+ try{
+  const plain=loss3PlainSnapshot_(draft,hints,records,selected,a1);
+  if(plain)return plain;
+ }catch{/* A nonstandard table or a failed read still gets full live validation. */}
  const grid=[...records.map(name=>a1(name,'A1')),...hints.map(([,name])=>a1(name,selected.has(name)?'B:G':'B1:G2'))];
  const ranges=[...records,'廠商設定'].map((name,i)=>a1(name,['A:N','A:K','A:F','A:E'][i]));
  const base='https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(LOSS3.inventory);

@@ -97,23 +97,61 @@ function orderOutputBase_(id,mergeIds,events=orderDeliveryEvents_()){
  if(previousIndex<0||previousIndex>=currentIndex)throw Error('只能選擇本筆之前已確認的訂單');
  return mergeOrderPdfPlans_(current,orderDeliveryPlans_(mergeIds[0],events));
 }
+// Read-only output paths may use the stored log. Dispatch still reads its
+// original sources while holding the send lock.
+function orderOutputEvents_(){
+ if(typeof erpOrderHistoryRows_==='function'){
+  let rows;
+  try{rows=erpOrderHistoryRows_();}catch{/* Fall back to a fresh typed read. */}
+  if(rows){
+   if(rows.length<2||rows.length>10000||rows[0]?.[0]!=='交易編號')throw Error('訂貨紀錄無法核對');
+   return rows.slice(1).filter(r=>r[0]||r[1]).map(r=>{const e=JSON.parse(r[1]);if(e?.draft?.id!==r[0])throw Error('訂貨紀錄編號不一致');if(!e.time&&r[8])e.time=r[8] instanceof Date?r[8].toISOString():String(r[8]);return e;});
+  }
+ }
+ return orderDeliveryEvents_();
+}
+function orderOutputRoster_(){
+ if(typeof Sheets!=='undefined'&&Sheets.Spreadsheets?.Values?.get){
+  let data;
+  try{data=Sheets.Spreadsheets.Values.get(ERP.inventory,"'員工名冊'!B:C",{valueRenderOption:'FORMATTED_VALUE'});}
+  catch{/* Fall back without caching addresses. */}
+  if(data?.values){
+   if(data.values.length>10000)throw Error('員工名冊無法讀取');
+   return orderMailRoster_(data.values);
+  }
+ }
+ return orderDeliveryRoster_();
+}
+function orderMailHistory_(id,plans,roster,props){
+ if(props['order-mail-sent-'+id])return 'sent';
+ if(!Object.keys(props).some(key=>key.startsWith('order-mail-v1-')))return;
+ // Legacy keys contain both recipient and document digests. Hash each
+ // document once per invocation, preserving the original key format.
+ const hashes=[plans,reviseOrderPdf_(plans,{rows:orderPdfSeed_(plans).rows})].map(p=>loss3Hash_(p));
+ const addresses=new Set(roster.filter(s=>s.valid).map(s=>s.email.toLowerCase()));
+ let state;
+ for(const email of addresses)for(const hash of hashes)for(const test of [false,true]){
+  const raw=props[orderMailKey_({id,email,hash,test})];
+  if(!raw)continue;
+  if(JSON.parse(raw).state==='sent')return 'sent';
+  state='uncertain';
+ }
+ return state;
+}
 function orderWasSent_(id,plans,roster,props){
- if(props['order-mail-sent-'+id])return true;
- const variants=[plans,reviseOrderPdf_(plans,{rows:orderPdfSeed_(plans).rows})];
- for(const staff of roster)if(staff.valid)for(const p of variants)for(const test of [false,true]){const value=props[orderMailKey_({id,email:staff.email,hash:loss3Hash_(p),test})];if(value&&JSON.parse(value).state==='sent')return true;}
- return false;
+ return orderMailHistory_(id,plans,roster,props)==='sent';
 }
 function erpOrderOutputOptions(id){
- orderDeliveryAuth_();const events=orderDeliveryEvents_();orderDeliveryPlans_(id,events);const index=events.findIndex(e=>e.draft.id===id);
- const roster=orderDeliveryRoster_(),props=PropertiesService.getScriptProperties().getProperties(),orders=[];for(let i=index-1;i>=0&&orders.length<30;i--){const d=events[i].draft;if(d.action!=='訂貨'||/測試|驗收|test/i.test(d.note||''))continue;try{const plans=orderDeliveryPlans_(d.id,events);orders.push({id:d.id,time:events[i].time,date:d.date,actor:d.actor,count:d.lines.length,brands:plans.map(p=>p.brand),sent:orderWasSent_(d.id,plans,roster,props)});}catch{}}
+ orderDeliveryAuth_();const events=orderOutputEvents_();orderDeliveryPlans_(id,events);const index=events.findIndex(e=>e.draft.id===id);
+ const roster=orderOutputRoster_(),props=PropertiesService.getScriptProperties().getProperties(),orders=[];for(let i=index-1;i>=0&&orders.length<30;i--){const d=events[i].draft;if(d.action!=='訂貨'||/測試|驗收|test/i.test(d.note||''))continue;try{const plans=orderDeliveryPlans_(d.id,events);orders.push({id:d.id,time:events[i].time,date:d.date,actor:d.actor,count:d.lines.length,brands:plans.map(p=>p.brand),sent:orderWasSent_(d.id,plans,roster,props)});}catch{}}
  return {orders};
 }
-function erpOrderPdfEditSource(input){orderDeliveryAuth_();const id=typeof input==='string'?input:input.id,mergeIds=typeof input==='string'?[]:input.mergeIds||[],events=orderDeliveryEvents_(),plans=orderOutputBase_(id,mergeIds,events);return {id,mergeIds,date:plans[0].date,actor:plans[0].actor,merged:!!plans[0].merged,sources:orderOutputTimes_(plans,events)[0].sources||[],sourceHash:loss3Hash_(plans),...orderPdfSeed_(plans)};}
+function erpOrderPdfEditSource(input){orderDeliveryAuth_();const id=typeof input==='string'?input:input.id,mergeIds=typeof input==='string'?[]:input.mergeIds||[],events=orderOutputEvents_(),plans=orderOutputBase_(id,mergeIds,events);return {id,mergeIds,date:plans[0].date,actor:plans[0].actor,merged:!!plans[0].merged,sources:orderOutputTimes_(plans,events)[0].sources||[],sourceHash:loss3Hash_(plans),...orderPdfSeed_(plans)};}
 function orderDeliveryRevised_(id,draft,events){const base=orderOutputBase_(id,draft?.mergeIds,events);if(!draft)return base;if(draft.sourceHash!==loss3Hash_(base))throw Error('原訂單已變更，請重新載入並核對 PDF 草稿');return reviseOrderPdf_(base,draft);}
 function orderDeliveryRoster_(){const sh=SpreadsheetApp.openById(ERP.inventory).getSheetByName('員工名冊');if(!sh||sh.getLastRow()>10000)throw Error('員工名冊無法讀取');return orderMailRoster_(sh.getRange(1,2,Math.max(1,sh.getLastRow()),2).getDisplayValues());}
-function erpOrderPdfStaff(){orderDeliveryAuth_();return {staff:orderDeliveryRoster_()};}
+function erpOrderPdfStaff(){orderDeliveryAuth_();return {staff:orderOutputRoster_()};}
 function orderDeliveryFiles_(plans){let size=0;return plans.map(p=>{const blob=HtmlService.createHtmlOutput(orderPdfHtml_(p)).getAs('application/pdf').setName(orderPdfName_(p));const bytes=blob.getBytes();size+=bytes.length;if(size>8*1024*1024)throw Error('PDF 附件總大小超過 8 MB，請分批訂單處理');return {p,blob,bytes};});}
-function erpOrderPdfDownload(input){orderDeliveryAuth_();const id=typeof input==='string'?input:input?.id,events=orderDeliveryEvents_(),plans=orderOutputTimes_(orderDeliveryRevised_(id,typeof input==='object'?input.draft:null,events),events);return {id,files:orderDeliveryFiles_(plans).map(({p,blob,bytes})=>({brand:p.brand,count:p.count,name:blob.getName(),mime:'application/pdf',base64:Utilities.base64Encode(bytes)}))};}
+function erpOrderPdfDownload(input){orderDeliveryAuth_();const id=typeof input==='string'?input:input?.id,events=orderOutputEvents_(),plans=orderOutputTimes_(orderDeliveryRevised_(id,typeof input==='object'?input.draft:null,events),events);return {id,files:orderDeliveryFiles_(plans).map(({p,blob,bytes})=>({brand:p.brand,count:p.count,name:blob.getName(),mime:'application/pdf',base64:Utilities.base64Encode(bytes)}))};}
 function orderDeliverySnapshot_(id,row,test,draft=null){
  const events=orderDeliveryEvents_(),base=orderDeliveryRevised_(id,draft,events),plans=orderOutputTimes_(base,events),staff=orderDeliveryRoster_().find(s=>s.row===Number(row));if(!staff||!staff.valid)throw Error('所選員工沒有有效的 C 欄 email，請先更新名冊');
  const files=plans.map(p=>({name:orderPdfName_(p),count:p.count,brand:p.brand}));return {id,draft,row:staff.row,name:staff.name,email:staff.email,test:!!test,hash:loss3Hash_(base),files,subject:(test?'【功能測試・請勿重複下單】':'')+(plans[0].merged?'【更新版・取代前版・請勿重複下單】':'')+'訂藥 PDF｜'+plans[0].date+'｜'+plans.map(p=>p.brand).join('、'),plans};
@@ -163,20 +201,13 @@ function erpOrderPdfMailSend(token){
 function erpOrderPdfMailPermissionCheck(){orderDeliveryAuth_();return MailApp.getRemainingDailyQuota();}
 
 
-function erpOrderPdfDraftPreview(input){orderDeliveryAuth_();const plans=orderDeliveryRevised_(input?.id,input?.draft);return {groups:plans.map(p=>({brand:p.brand,items:p.items}))};}
+function erpOrderPdfDraftPreview(input){orderDeliveryAuth_();const plans=orderDeliveryRevised_(input?.id,input?.draft,orderOutputEvents_());return {groups:plans.map(p=>({brand:p.brand,items:p.items}))};}
 
 // Read-only gate for the most recent confirmed order retained by the client.
 function erpOrderFollowupStatus(id){
- orderDeliveryAuth_();const events=orderDeliveryEvents_(),plans=orderDeliveryPlans_(id,events),d=events.find(e=>e.draft.id===id).draft;
- const props=PropertiesService.getScriptProperties().getProperties(),roster=orderDeliveryRoster_();
- let state=props['order-mail-state-'+id]||'unsent';
- if(orderWasSent_(id,plans,roster,props))state='sent';
- else if(state==='unsent'){
-  const variants=[plans,reviseOrderPdf_(plans,{rows:orderPdfSeed_(plans).rows})];
-  for(const staff of roster)if(staff.valid)for(const p of variants)for(const test of [false,true]){
-   const raw=props[orderMailKey_({id,email:staff.email,hash:loss3Hash_(p),test})];
-   if(raw&&JSON.parse(raw).state!=='sent')state='uncertain';
-  }
- }
+ orderDeliveryAuth_();const events=orderOutputEvents_(),plans=orderDeliveryPlans_(id,events),d=events.find(e=>e.draft.id===id).draft;
+ const props=PropertiesService.getScriptProperties().getProperties(),roster=orderOutputRoster_();
+ const current=props['order-mail-state-'+id]||'unsent',legacy=orderMailHistory_(id,plans,roster,props);
+ const state=legacy==='sent'?'sent':current==='unsent'&&legacy==='uncertain'?'uncertain':current;
  return {id,date:d.date,actor:d.actor,count:d.lines.length,brands:plans.map(p=>p.brand),state,lines:d.lines};
 }

@@ -128,6 +128,34 @@ function receiptEditor(reviewed,preview,onChange,partialLinks){
  root.querySelectorAll('[data-review-step]').forEach(b=>b.onclick=()=>{const input=inputs[Number(b.dataset.reviewIndex)],value=Number(input.value);if(!Number.isInteger(value))return;input.value=String(Math.min(1000000,Math.max(1,value+Number(b.dataset.reviewStep))));update();});
  return read;
 }
+// Release only the new reservation when the server explicitly rejected its ID.
+// An unresolved retry or a reservation replaced by another tab stays intact.
+export async function restoreNewSubmission(submitted,before,storage=localStorage,stillCurrent=()=>true){
+ const key='tcm-cloud-pending-v1';
+ const restore=()=>{
+  if(!submitted||storage.getItem(key)!==submitted||!stillCurrent())return false;
+  if(before===null)storage.removeItem(key);
+  else{
+   if(JSON.parse(before)?.verified!==true)return false;
+   storage.setItem(key,before);
+  }
+  return true;
+ };
+ return globalThis.navigator?.locks?navigator.locks.request(key,restore):restore();
+}
+export async function directHistory(snapshot){
+ const keys=['inventory','orders','loss'];
+ const complete=value=>keys.every(k=>Array.isArray(value?.[k])&&value[k].every(Array.isArray));
+ if(complete(snapshot))return snapshot;
+ if(hostedEnabled()){
+  const initial=Object.fromEntries(keys.map(log=>[log,takePageRead('readLog',{log})?.values]));
+  if(complete(initial))return initial;
+ }
+ try{
+  const result=await runDirect('readHistory');
+  if(complete(result))return result;
+ }catch{/* Older deployments and partial failures use individual reads with per-source diagnostics. */}
+}
 export async function directReview(draft,ask,onSuccess,status,options={}){
  if(writing||isProcessing()){status('上一筆仍在處理，請稍候');return;}
  const sequence=++reviewSequence;let readingScreen;
@@ -135,7 +163,10 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
   await authorize();readingScreen=beginProcessing({reading:true});status('正在讀取最新雲端資料…');
   const reviewed=JSON.parse(JSON.stringify(draft));
   if(reviewed.kind==='tcm-loss-cumulative'&&options.onLossConflict)reviewed.reportLossConflict=true;
-  const preview=await runDirect('preview',reviewed);
+  const prepared=options.receiptPreview;
+  if(prepared)options={...options,receiptPreview:undefined}; // quantity edits and additions always require a new token
+  const preview=reviewed.action==='進貨'&&prepared?.id===reviewed.id&&prepared?.token&&Array.isArray(prepared.lines)
+   ?prepared:await runDirect('preview',reviewed);
   if(sequence!==reviewSequence)return;
   if(options.requireUnposted&&preview.duplicate)throw Error(reviewed.action==='訂貨'?'上一筆已同步。請再查一次同步結果。':'上一筆已入帳。請再查一次入帳結果。');
   if(options.requirePosted&&!preview.duplicate)throw Error('無法再次確認原交易已入帳，請核對工作表。未重複送出。');
@@ -179,16 +210,33 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
   ask(`${options.reviewIntro?.(reviewed)??''}${editable?'<style>#confirm .review-quantity{display:flex;align-items:center;justify-content:center;gap:6px;min-width:142px}#confirm .review-quantity button{min-width:32px;width:32px;height:36px;min-height:36px;padding:0;font-size:20px}#confirm .review-quantity input{width:66px;min-width:0;height:36px;min-height:36px;margin:0;padding:4px;text-align:center;font-size:16px;color:#172c48;background:#fff}#confirm .direct-review-table td{vertical-align:middle}#confirm .review-add-disclosure{margin-top:24px;border:1px solid #d6b568;border-radius:6px}#confirm .review-add-disclosure>summary{display:flex;align-items:center;gap:10px;min-height:48px;padding:12px 16px;cursor:pointer;list-style:none;color:#fff4d7}#confirm .review-add-disclosure>summary::-webkit-details-marker{display:none}#confirm .review-add-disclosure>summary::after{content:"⌄";margin-left:auto}#confirm .review-add-disclosure[open]>summary::after{content:"⌃"}#confirm .review-add-symbol::before{content:"＋"}#confirm .review-add-disclosure[open] .review-add-symbol::before{content:"−"}#confirm .review-add-disclosure>summary:focus-visible{outline:2px solid #e0c389;outline-offset:3px}#confirm .review-add{margin:0;border:0;border-top:1px solid #d6b568;padding:16px;min-width:0}#confirm .review-add label{display:block;margin-bottom:12px}#confirm .review-add input,#confirm .review-add select{box-sizing:border-box;width:100%;min-width:0}#confirm .review-add-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}#confirm .review-add button{white-space:normal;max-width:100%}#confirm .review-add p{overflow-wrap:anywhere}#confirm .review-add-unit{display:flex;align-items:center;gap:8px}#confirm .review-add-unit input{flex:1;width:0}#confirm .review-add-unit>span{flex:none}@media(max-width:600px){#confirm .review-quantity button{min-height:44px;height:44px}#confirm .review-quantity input{height:44px}}</style><form id="receipt-review-form"><p data-review-note role="status">可直接加減數量；修改後需要重新核對，尚未入帳。'+(reviewed.shortageLinks?.length?' 請一併核對本次實收與缺藥關聯量。':'')+'</p>':''}<p>${escape(reviewed.date)} · ${actorReason}</p><p>${loss?'當日累計以差額入帳；原值欄為已登錄累計。':forecast?'預計庫存以本次訂貨全數到貨計算；確認訂貨不增加實際庫存，完成進貨登錄後才會更新。':cancelling?'本次取消保留原交易，不異動庫存。下列金額為原訂貨金額。':reversing?'請核對這筆進貨要扣回的數量和沖銷後庫存。':'請核對數量與庫存。訂貨不增加庫存。'}</p><div class="tablewrap"><table class="direct-review-table"><thead><tr><th>藥品</th><th>${loss?'新累計':reviewed.action==='進貨'?'本次實收':forecast?'本次訂貨數量':cancelling?'取消訂量':reversing?'沖銷數量':'數量'}</th><th>${loss?'原累計':cancelling?'目前庫存':'原庫存'}</th><th>${stockHeading}</th>${priceHead}</tr></thead><tbody>${lines}</tbody></table></div>${weeklyChanges?'<p>尚未儲存；確認後同步各廠商分頁：</p><ul>'+weeklyChanges+'</ul>':''}${priced?priceTotal(preview.lines,order,reversing):''}${priceChanges?'<p>確認入帳後同步更新原表價格：</p><ul>'+priceChanges+'</ul>':''}${reviewed.action==='沖銷'?'<p>上述金額為原進貨金額；本筆將沖銷原進貨，可核對的原單價與更新日期會一併還原；缺少原值或已有後續更新的欄位會保留目前內容。</p>'+(reversalChanges?'<ul>'+reversalChanges+'</ul>':''):''}${lossCompletionPreview(reviewed,preview.completion)}${loss?'<p>'+preview.lines.map(l=>escape(l.sheet+' '+l.code+' '+l.name)+'：本次差額 '+escape(l.delta)+' 瓶').join('；')+'</p>':''}${editable&&options.receiptRows?receiptAddMarkup:''}${editable?'</form>':''}${reviewed.action==='訂貨'&&options.orderRows?orderAddMarkup:''}`,
    async()=>{if(writing||sequence!==reviewSequence)return;
     if(editable){let next;try{next=readEdited();}catch(e){status(e.message);options.onPreviewError?.(e.message);return;}if(next.lines.some((l,i)=>l.quantity!==reviewed.lines[i].quantity)){options.onDraftChange(next);return directReview(next,ask,onSuccess,status,options);}}
-    writing=true;const controls=[...document.querySelectorAll('#content input,#content select,#content button')].map(el=>[el,el.disabled]);controls.forEach(([el])=>el.disabled=true);status(order?(reviewed.action==='取消訂貨'?'正在取消訂單…':'正在同步訂單…'):'正在入帳與讀回核對，請勿重複送出…');let screen;try{screen=beginProcessing({action:reviewed.action});
+    writing=true;const controls=[...document.querySelectorAll('#content input,#content select,#content button')].map(el=>[el,el.disabled]);controls.forEach(([el])=>el.disabled=true);status(order?(reviewed.action==='取消訂貨'?'正在取消訂單…':'正在同步訂單…'):'正在入帳與讀回核對，請勿重複送出…');let screen,requested=false;try{screen=beginProcessing({action:reviewed.action});
     if(options.beforeCommit){
      const reserve=()=>options.beforeCommit(reviewed);
      // Two tabs sharing the pending record must check and reserve it together.
-     if((order||reviewed.action==='進貨')&&globalThis.navigator?.locks)await navigator.locks.request('tcm-cloud-pending-v1',reserve);
+     if((order||reversing||reviewed.action==='進貨')&&globalThis.navigator?.locks)await navigator.locks.request('tcm-cloud-pending-v1',reserve);
      else await reserve();
     }
     let result;
-    try{result=await runDirect('commit',reviewed,preview.token);}
+    const input=loss?reviewed:{...reviewed,...(options.onCloudConflict?{reportCloudConflict:true}:{}),...(options.refreshView?{refreshView:options.refreshView}:{})};
+    requested=true;
+    try{result=await runDirect('commit',input,preview.token);}
     finally{markCatalogWrite();}
+    if(!loss&&result?.rejected){
+     if(result.rejected!=='CLOUD_PREVIEW_CHANGED'||result.written!==false||!reviewed.id||result.id!==reviewed.id||!options.onCloudConflict)throw Error('送出結果不完整，請核對原交易');
+     const editable=await options.onCloudConflict(restoreNewSubmission);
+     const detail=editable||'請先核對原交易與其他分頁的處理狀態，避免重複登錄。';
+     screen.close();
+     status('雲端資料已變動，這次未入帳。'+detail);
+     ask('<h3>雲端資料已變動，這次未入帳</h3><p>'+escape(detail)+'</p>',()=>{},editable?'返回修改':'返回核對',null);
+     return;
+    }
+    if(!loss&&(options.refreshView||options.onCloudConflict)){
+     const fields=['sheet','code','name','quantity','unitPriceCents','after'];
+     if(!reviewed.id||result?.id!==reviewed.id||!Array.isArray(result.lines)||!result.lines.length||
+      result.lines.length!==preview.lines.length||result.lines.some((line,i)=>!line||fields.some(key=>line[key]!==preview.lines[i][key])))
+      throw Error('讀回明細與預覽不符，請核對原交易');
+    }
     if(loss){
      if(result?.rejected){
       if(result.rejected!=='LOSS_PREVIEW_CHANGED'||result.written!==false||!options.onLossConflict)throw Error('送出結果不完整，請核對原交易');
@@ -223,7 +271,18 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
     const reversalInfo=reversing?'<p>'+actorReason+'</p>'+(restored?'<p>已還原的庫存表欄位</p><ul>'+restored+'</ul>':'<p>原表單價與更新日期保持不變。</p>'):'';
     const warningHtml=notice?'<p role="status" class="loss-warning">'+escape(notice)+'</p>':'';
     screen.close();ask('<h3>同步完成・工作表已讀回核對</h3><p>'+escape(completionMessage||'已完成')+'</p>'+cancellationInfo+reversalInfo+warningHtml+lossCompletionPreview(reviewed,result.completion,true)+'<div class="tablewrap"><table class="direct-review-table"><thead><tr><th>品項</th><th>本次數量／累計</th><th>目前庫存</th>'+priceHead+'</tr></thead><tbody>'+updates+'</tbody></table></div>'+(priced?priceTotal(posted,order,reversing):'')+'<p>'+escape(reviewed.action==='進貨'?receiptLabel(result.time):transactionLabel({...reviewed,id:result.id},result.time)||'')+'</p>'+orderOutputNote,options.onContinue||(()=>{}),options.completionLabel||options.returnLabel||'完成',options.onContinue?options.returnLabel:null);
-   }catch(e){screen?.close();status(e.message+'；請重新預覽同一筆資料，輸入仍保留。');ask('<h3>結果尚待核對</h3><p>'+escape(e.message)+'</p><p>'+(order?'尚未確認同步結果，請點「重新確認同步結果」。':'請保留同一筆交易，先查詢同步結果；不要另外建立或重複送出。')+'</p>',()=>{},'返回核對',null);}finally{screen?.close();writing=false;controls.forEach(([el,disabled])=>{if(el.isConnected)el.disabled=disabled;});}},options.reviewLabel??(reversing?'確認沖銷這筆進貨':order?(reviewed.action==='取消訂貨'?'確認取消訂貨並還原':'確認訂貨並同步 Google Sheet'):reviewed.completionSheets?'確認入帳並完成正常品項登錄':'確認入帳'),options.returnLabel,returnFromPreview);
+   }catch(e){
+    screen?.close();
+    const next=!requested?'本次尚未送出，請先核對其他分頁或原交易的狀態，再重新預覽。':
+     reviewed.action==='訂貨'?'請至交易紀錄核對原單。若廠商訂貨顯示「處理上一筆訂貨」，請先查詢結果，請勿重複送出。':
+     cancelling?'請回到廠商訂貨，按「重新確認同步結果」核對原單，請勿重複送出。':
+     '請保留同一筆交易，先查詢同步結果，請勿另外建立或重複送出。';
+    status(e.message+'。'+next);
+    ask('<h3>結果尚待核對</h3><p>'+escape(e.message)+'</p><p>'+next+'</p>',()=>{},'返回核對',null);
+   }finally{
+    screen?.close();writing=false;controls.forEach(([el,disabled])=>{if(el.isConnected)el.disabled=disabled;});
+    options.afterCommit?.();
+   }},options.reviewLabel??(reversing?'確認沖銷這筆進貨':order?(reviewed.action==='取消訂貨'?'確認取消訂貨並還原':'確認訂貨並同步 Google Sheet'):reviewed.completionSheets?'確認入帳並完成正常品項登錄':'確認入帳'),options.returnLabel,returnFromPreview);
   if(reviewed.action==='訂貨'&&options.orderRows)bindOrderAdd(document.querySelector('#confirm-detail'),options.orderRows,()=>reviewed.lines,async line=>{
    const next={...reviewed,lines:[...reviewed.lines,line]};options.onOrderAdd(line);options.onOrderDraft(next);document.querySelector('#confirm').close();await directReview(next,ask,onSuccess,status,options);
   });

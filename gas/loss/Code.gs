@@ -38,19 +38,65 @@ function loss3Draft_(input,sources){
  for(const l of d.lines){if(!names.includes(l.sheet)||typeof l.code!=='string'||!l.code.trim()||typeof l.name!=='string'||!l.name.trim())throw Error('品項資料不完整');LossCumulative.lossUnits(l.total);}
  return d;
 }
+// Cached tab IDs and titles choose ranges only. Re-read the enabled registry,
+// all supplier headers and every relevant value on each preview and commit.
+function loss3ParallelSnapshot_(input){
+ if(typeof CacheService==='undefined'||typeof UrlFetchApp==='undefined'||!UrlFetchApp.fetchAll||typeof erpRegistryRows_!=='function')return;
+ const hints=JSON.parse(CacheService.getUserCache().get('daily-layout-v1-'+LOSS3.inventory)||'null');
+ if(!Array.isArray(hints)||!hints.length||hints.length>50||
+    !hints.every(([id,name])=>Number.isSafeInteger(id)&&id>=0&&typeof name==='string'&&/^.+(?:單方|複方|OTC)$/.test(name)))return;
+ const names=new Map(hints);
+ if(names.size!==hints.length||new Set(names.values()).size!==names.size)return;
+ const draft=loss3Draft_(input,hints.map(([,name])=>({name})));
+ const selected=new Set([...draft.lines.map(l=>l.sheet),...(draft.completionSheets||[])]);
+ const records=[LOSS3.log,LOSS_LEDGER,PERIOD_STATUS],a1=(name,range)=>"'"+name.replace(/'/g,"''")+"'!"+range;
+ const grid=[...records.map(name=>a1(name,'A1')),...hints.map(([,name])=>a1(name,selected.has(name)?'B:G':'B1:G2'))];
+ const ranges=[...records,'廠商設定'].map((name,i)=>a1(name,['A:N','A:K','A:F','A:E'][i]));
+ const base='https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(LOSS3.inventory);
+ const options={headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true};
+ const replies=UrlFetchApp.fetchAll([
+  {...options,url:base+':getByDataFilter?fields='+encodeURIComponent('spreadsheetId,'+loss3InputFields_()),
+   method:'post',contentType:'application/json',payload:JSON.stringify({dataFilters:grid.map(a1Range=>({a1Range}))})},
+  {...options,url:base+'/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING&'+ranges.map(r=>'ranges='+encodeURIComponent(r)).join('&')}
+ ]);
+ if(replies.length!==2||replies.some(r=>r.getResponseCode()!==200))return;
+ const [data,logs]=replies.map(r=>JSON.parse(r.getContentText()));
+ if(data.spreadsheetId!==LOSS3.inventory||logs.spreadsheetId!==LOSS3.inventory||data.sheets?.length!==grid.length||logs.valueRanges?.length!==ranges.length)return;
+ const values=logs.valueRanges.map(({range,values=[]},i)=>{
+  const title=String(range).split('!')[0].replace(/^'|'$/g,'').replace(/''/g,"'");
+  if(title!==(records[i]||'廠商設定')||!new RegExp('!A1?:'+ranges[i].slice(-1)+'[0-9]*$').test(range)||!Array.isArray(values))throw Error('耗損紀錄來源不完整');
+  return values;
+ });
+ const {sources}=erpRegistryRows_(values.pop(),true);
+ if(sources.length!==hints.length)return;
+ const byId=new Map(data.sheets.map(s=>[s.properties.sheetId,s]));
+ if(byId.size!==grid.length)return;
+ for(const source of sources){
+  const tab=byId.get(source.gid),name=names.get(source.gid),header=tab?.data?.[0];
+  if(!name||tab?.properties.title!==name||tab.data.length!==1||header.startRow||header.startColumn!==1||!header.rowData)return;
+  source.name=name;
+  const rows=header.rowData.slice(0,2).map(row=>['',...(row.values||[]).map(cell=>cell.effectiveValue?.stringValue??'')]);
+  erpSupplierHeaders_(name,rows);
+ }
+ const sheets=data.sheets.filter(s=>records.includes(s.properties.title)||selected.has(s.properties.title));
+ const inputs=loss3BatchInputs_(draft,sources,{sheets,values});
+ if(inputs)return {draft,sources,inputs};
+}
+
+function loss3InputFields_(){return 'sheets(properties(title,sheetId,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(effectiveValue,userEnteredValue(formulaValue),effectiveFormat(numberFormat(type))))))';}
 // Fresh per invocation, including inside the commit lock. Use typed cells for
 // inventory identities, formula guards and stock, and a compact values batch for
 // the append-only records. Neither the page cache nor a previous preview is used.
-function loss3BatchInputs_(draft,sources){
+function loss3BatchInputs_(draft,sources,parallel){
  if(typeof Sheets==='undefined'||!Sheets.Spreadsheets?.Values?.batchGet||!Sheets.Spreadsheets.get||
     typeof PERIOD_STATUS==='undefined'||typeof lossLedgerIndex_!=='function')return;
  const api=Sheets.Spreadsheets,names=[...new Set([...draft.lines.map(l=>l.sheet),...(draft.completionSheets||[])])];
  const a1=(name,range)=>"'"+name.replace(/'/g,"''")+"'!"+range;
  const records=[LOSS3.log,LOSS_LEDGER,PERIOD_STATUS];
  const ranges=[...records.map(name=>a1(name,'A1')),...names.map(name=>a1(name,'B:G'))];
- const fields='sheets(properties(title,sheetId,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(effectiveValue,userEnteredValue(formulaValue),effectiveFormat(numberFormat(type))))))';
- let result;
- if(typeof loss3StoredGrid_==='function'&&typeof UrlFetchApp!=='undefined'){
+ const fields=loss3InputFields_();
+ let result=parallel;
+ if(!result&&typeof loss3StoredGrid_==='function'&&typeof UrlFetchApp!=='undefined'){
   try{result=loss3StoredGrid_(ranges,fields);}
   catch(error){/* The same typed request can use the advanced service. */}
  }
@@ -99,6 +145,7 @@ function loss3BatchInputs_(draft,sources){
   erpSupplierHeaders_(name,values);
   sheets.set(name,{tab:ref(name),values,formulas});
  }
+ if(parallel)return loss3Records_(parallel.values,sheets,ref);
  const request=records.map((name,i)=>a1(name,['A:N','A:K','A:F'][i]));
  const {valueRanges}=api.Values.batchGet(LOSS3.inventory,{
   ranges:request,valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'FORMATTED_STRING'
@@ -125,7 +172,11 @@ function loss3NativeInputs_(){
  return {ss,log,events,sheets:new Map(),ledger:lossLedgerRead_(ss)};
 }
 function loss3Read_(input){
- loss3Actor_();const sources=erpOrderSources_(),draft=loss3Draft_(input,sources);
+ loss3Actor_();
+ let parallel;
+ try{parallel=loss3ParallelSnapshot_(input);}catch{/* A changed layout or unavailable transport requires full live validation. */}
+ if(parallel)return loss3Plan_(parallel.draft,parallel.sources,parallel.inputs);
+ const sources=erpOrderSources_(),draft=loss3Draft_(input,sources);
  const inputs=loss3BatchInputs_(draft,sources)||loss3NativeInputs_();
  return loss3Plan_(draft,sources,inputs);
 }

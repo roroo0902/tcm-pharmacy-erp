@@ -16,7 +16,7 @@ function fixture(initial=old){
  const HIDDEN_RESULT='tcm-order-hidden-result-v1';let hidden=null;
  const deps={orderLabel,KEY,HIDDEN_RESULT,localStorage:{getItem:k=>k===HIDDEN_RESULT?hidden:raw,setItem:(k,value)=>{if(k===HIDDEN_RESULT){hidden=value;return;}raw=value;writes.push(JSON.parse(value));}},$,quantities:qty,prices,manualLines,
   ask:(...args)=>{request.prompt=args;},draw(){},esc:String,orderPrintControl:()=>'',bindOrderPrint(){rendered++;},status:m=>{last=m;},load:async()=>{loads++;},busy:false,loadFailed:false,alive:true,
-  isProcessing:()=>false,checkingPending:false,recoveringPrevious:false,rows:[],clearShortage:()=>{handoffs++;},
+  isProcessing:()=>false,checkingPending:false,recoveringPrevious:false,rows:[],updates:{pending:false},clearShortage:()=>{handoffs++;},
   directReview:(d,ask,success,status,opts)=>{request={d,ask,success,status,opts};},
   recoverPendingTransaction:async args=>recover?.(args),allLines:()=>({length:qty.size,map:f=>[...qty].map(([k,v])=>f({code:k,quantity:Number(v)}))}),
   cloudDraft,findPostedTransaction:(rows,draft)=>rows.find(r=>r[0]===draft.id),directLog:async()=>{byId++;return {text:async()=>JSON.stringify([['交易編號','交易JSON'],...await reader()])};},

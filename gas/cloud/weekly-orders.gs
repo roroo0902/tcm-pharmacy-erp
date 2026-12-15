@@ -19,7 +19,7 @@ function erpWeeklyTransition_(draft,line,current,events,sheetId){
  const active=last.active.filter(a=>a.id!==draft.reverses);
  return {...last,before:current,after:active.length?active[active.length-1].quantity:last.baseline,active};
 }
-function erpWeeklyRead_(draft,ss,tabs,events,plan){
+function erpWeeklyRead_(draft,ss,tabs,events,plan,prepared){
  const requests=[],changes=[];
  if(plan.duplicate||!['訂貨','取消訂貨'].includes(draft.action))return {requests,changes};
  const loaded={};
@@ -28,12 +28,13 @@ function erpWeeklyRead_(draft,ss,tabs,events,plan){
   if(draft.action==='取消訂貨'&&!events.some(e=>e.draft.id===draft.reverses&&(e.weekly||[]).some(w=>w.key===line.sheet+'|'+line.code)))continue;
   let t=loaded[line.sheet];
   if(!t){
-   const sh=ss.getSheetByName(line.sheet);
-   if(!sh&&draft.action==='取消訂貨')throw Error('原訂貨分頁不存在，取消未寫入');
-   if(sh){
-    const n=Math.max(2,sh.getLastRow()),range=sh.getRange(1,1,n,4),v=range.getValues(),f=range.getFormulas();
+   const tab=prepared?.get(line.sheet),sh=ss?.getSheetByName(line.sheet);
+   if(!sh&&!tab&&draft.action==='取消訂貨')throw Error('原訂貨分頁不存在，取消未寫入');
+   if(tab||sh){
+    const n=tab?.next??Math.max(2,sh.getLastRow()),range=sh?.getRange(1,1,n,4);
+    const v=tab?.v||range.getValues(),f=tab?.f||range.getFormulas();
     if(v[0][1]!=='編號'||v[0][2]!=='藥品名稱'||String(v[1][3]).replace(/\s/g,'')!=='本周訂貨量')throw Error(line.sheet+' 訂貨表頭已變動');
-    t={id:sh.getSheetId(),v,f,max:sh.getMaxRows(),next:n};
+    t=tab||{id:sh.getSheetId(),v,f,max:sh.getMaxRows(),next:n};
    }else{
     const index=CloudTransaction.CLOUD_SHEETS.indexOf(line.sheet),id=index>=0?918410100+index:100000000+(Array.from(line.sheet).reduce((n,c)=>(n*31+c.charCodeAt(0))>>>0,0)%800000000);
     if(ss.getSheets().some(x=>x.getSheetId()===id))throw Error('新訂貨分頁編號衝突');

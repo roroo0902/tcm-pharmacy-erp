@@ -969,3 +969,61 @@ test('fixed dates query only selected days and never change stocks or shared def
  assert.deepEqual(h.state(source.name).values,before);assert.deepEqual(h.state('訂貨統計設定').values,settings);assert.equal(h.batches.length,0);
  assert.throws(()=>h.ctx.periodSaveSettings_({start:dates[1],end:dates[1]}),/共用預設/);
 });
+
+function parallelLoss(){
+ const h=refreshHarness(),ctx=h.ctx,book=vm.runInContext('LOSS3.inventory',ctx),requests=[];
+ const table=h.state('廠商設定');
+ const fallback=()=>{throw Error('separate reads required');};
+ ctx.erpOrderSources_=fallback;
+ ctx.UrlFetchApp.fetchAll=options=>{
+  requests.push(options);
+  return options.map(option=>{
+   assert.equal(option.followRedirects,false);
+   const url=new URL(option.url);
+   assert.equal(url.origin,'https://sheets.googleapis.com');
+   let data;
+   if(option.method==='post'){
+    const ranges=JSON.parse(option.payload).dataFilters.map(f=>f.a1Range);
+    assert.ok(ranges.includes("'驗收單方'!B:G"));
+    assert.ok(ranges.includes("'新''複方'!B1:G2"));
+    data=ctx.Sheets.Spreadsheets.get(book,{ranges,fields:url.searchParams.get('fields')});
+   }else{
+    const args={ranges:url.searchParams.getAll('ranges'),valueRenderOption:url.searchParams.get('valueRenderOption'),dateTimeRenderOption:url.searchParams.get('dateTimeRenderOption')};
+    assert.equal(args.valueRenderOption,'UNFORMATTED_VALUE');
+    assert.equal(args.dateTimeRenderOption,'FORMATTED_STRING');
+    data=ctx.Sheets.Spreadsheets.Values.batchGet(book,args);
+   }
+   data.spreadsheetId=book;
+   h.change?.(data);
+   return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(data)};
+  });
+ };
+ return Object.assign(h,{requests,table});
+}
+test('fresh daily preview and commit batch registry, all headers, inventory and journals, never cached quantities',()=>{
+ const h=parallelLoss(),d=dailyChange(),normal=fastLoss().ctx.lossV3Preview(copy(d));
+ const preview=h.ctx.lossV3Preview(d);assert.deepEqual(copy(preview),copy(normal));
+ const done=h.ctx.lossV3Commit(d,preview.token,true);assert.equal(done.readback.lines[0].stock,48);
+ assert.equal(h.batches.length,1);assert.equal(h.requests.length,2);assert.ok(h.requests.every(group=>group.length===2));
+ assert.equal(h.rawReads.length,1);
+ assert.throws(()=>h.ctx.lossV3Commit(d,preview.token,true),/資料已變動/);
+ assert.equal(h.batches.length,1);assert.equal(h.requests.length,3);
+});
+test('parallel reads retain formula, stock, revision, identity, source and completion guards',()=>{
+ for(const failure of ['id','header','disabled','unselected','missing','moved','formula','stock','renamed','malformed','date']){
+  const h=parallelLoss(),d=dailyChange(),p=h.ctx.lossV3Preview(d);
+  if(failure==='id')h.change=x=>x.spreadsheetId='other';
+  if(failure==='header')h.table.values[0][0]='changed';
+  if(failure==='disabled')h.table.values[2][0]=false;
+  if(failure==='unselected')h.other.values[0][1]='changed';
+  if(failure==='missing')h.change=x=>x.valueRanges?.pop();
+  if(failure==='moved')h.table.values[2][3]=501;
+  if(failure==='formula')h.state(source.name).formulas={2:{6:'=50'}};
+  if(failure==='stock')h.state(source.name).values[2][6]++;
+  if(failure==='renamed')h.state(source.name).values[3][3]='changed';
+  if(failure==='malformed')h.change=x=>{if(x.valueRanges)x.valueRanges[0].range='wrong!A1:N22';};
+  if(failure==='date')h.state('每日耗損明細').values[1][0]=new Date();
+  assert.throws(()=>h.ctx.lossV3Commit(d,p.token,true),/separate reads required|變動|公式|欄位|無效|表頭|不完整/,failure);
+  assert.equal(h.batches.length,0,failure);
+ }
+});

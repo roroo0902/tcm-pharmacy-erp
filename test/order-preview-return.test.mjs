@@ -17,7 +17,7 @@ const previous=cloudDraft({kind:'tcm-cloud',version:2,currency:'TWD',id:'ERP-pre
  lines:[{sheet:'科達單方',code:'P',name:'上一筆',quantity:2,unitPriceCents:12000}]});
 const manual={sheet:'其他廠商複方',code:'',name:'手動品項',quantity:3,manual:true,unitPriceCents:0};
 
-function orderForm(initial=null){
+function orderForm(initial=null,updates={pending:false},load=async()=>{}){
  let raw=initial===null?null:JSON.stringify(initial),uuid=0,resubmitting;
  const rows=['科達單方','天明複方','富田單方'].map((name,i)=>({name,code:'A1',drug:'測試藥'+i,bottles:10,unitPriceCents:20000}));
  const quantities=new Map([[orderKey(rows[0]),'2'],[orderKey(rows[1]),'3']]);
@@ -36,7 +36,7 @@ function orderForm(initial=null){
    post:async(loseReply=false)=>{await options.beforeCommit(draft);posted.push(draft);events.set(draft.id,{draft});if(!loseReply)await success();}}),
   KEY:'pending',HIDDEN_RESULT:'hidden',localStorage:{getItem:key=>key==='pending'?raw:null,setItem:(_,value)=>{raw=value;writes.push(value);}},
   directLog:()=>assert.fail(),openExistingOrderMail:noop,orderPrintControl:()=>'',bindOrderPrint:noop,orderRpc:async()=>({state:'unsent'}),
-  esc:String,ask:noop,status:noop,draw:noop,summary:noop,load:async()=>{},isProcessing:()=>false,beginProcessing:()=>({close:noop}),
+  esc:String,ask:noop,status:noop,draw:noop,summary:noop,updates,load,isProcessing:()=>false,beginProcessing:()=>({close:noop}),
   chooseOrderFollowup:async()=> 'merge',lookupPostedTransaction:async d=>events.get(d.id)||null,orderMergeTable:()=>'',
   recoverPendingTransaction:async o=>{const current=JSON.parse(raw),event=events.get(current.id);recoveries.push(current.id);
    if(event){raw=JSON.stringify({...event.draft,verified:true});await o.onResolved({alreadyPosted:true,posted:event.draft});}},
@@ -50,6 +50,16 @@ function orderForm(initial=null){
   swap:v=>{raw=JSON.stringify(v);},
   submit:async()=>{await $('#order-grid-form').onsubmit({preventDefault(){}});if(resubmitting)await resubmitting;}};
 }
+
+test('an order preview waits for a pending cross-tab refresh and retains the manual price',async()=>{
+ let loads=0;
+ const updates={pending:true},f=orderForm(null,updates,async()=>{if(++loads===2)updates.pending=false;});
+ await f.submit();assert.equal(f.previews.length,0);assert.equal(f.writes.length,0);
+ await f.submit();assert.equal(f.previews.length,1);
+ assert.deepEqual(f.previews[0].draft.lines.map(l=>[l.quantity,l.unitPriceCents]),[[2,1275],[3,0]]);
+ assert.equal(f.previews[0].draft.actor,actor);
+ assert.equal(f.writes.length,0);assert.equal(loads,2);
+});
 
 test('return preserves date, employee, cross-sheet prices and quantities including manual preview additions',async()=>{
  for(const initial of [null,{...previous,verified:true}]){

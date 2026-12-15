@@ -8,8 +8,8 @@ import {operationResult} from './operation-result.mjs';
 import {lookupPostedTransaction,recoverPendingTransaction} from './pending-recovery.mjs';
 import {chooseReceiptMode} from './receipt-choice.mjs';
 import {seedShortage,shortageLinks,clearShortage} from './shortage-handoff.mjs?v=release20261120r1';
-import {watchSupplierCatalog} from './catalog-events.mjs';
-import {loadReceiptGridCatalog,supplierSelection} from './supplier-catalog.mjs?v=receiptread20261119';
+import {watchSupplierCatalog,gridUpdates} from './catalog-events.mjs';
+import {loadReceiptGridCatalog,supplierSelection,parseSupplierCatalog} from './supplier-catalog.mjs?v=receiptread20261119';
 import {priceCents,money,pricingTotal} from './receipt-pricing.mjs?v=compact20261030';
 import {quantitySteppers} from './quantity-stepper.mjs?v=stepper20261029';
 import {directEnabled,directReview,directLog} from './direct-sync.mjs?v=release20261120r1';
@@ -144,7 +144,7 @@ export function mountReceiptGrid({esc,fmt,ask}){
 }
 </style><section class="panel" id="receipt-panel">
  <div class="receipt-heading"><h2><span class="receipt-crates" aria-hidden="true"><i></i></span>進貨登錄</h2><a class="secondary" href="#items">＋ 新增品項</a><div class="receipt-sync"><button type="button" id="receipt-refresh" class="secondary">重新讀取工作表</button></div></div>
- <p id="receipt-summary" role="status"></p><p id="receipt-state" role="status">正在讀取共用廠商與品項…</p>
+ <p id="receipt-summary" role="status"></p><p id="receipt-state" role="status">正在讀取共用廠商與品項…</p><p id="receipt-changed" class="panel" role="status" hidden>其他分頁已送出異動，請核對最新庫存與單價。 <button class="secondary" type="button" id="receipt-keep">更新並保留輸入</button></p>
  <form id="receipt-form"><div class="receipt-fields"><label>進貨日期<input id="receipt-date" type="date" value="${today()}" max="${today()}" required></label><label>經手人<select id="receipt-actor" data-staff required disabled><option value="">正在讀取員工名冊…</option></select></label></div>
  <div class="receipt-filters"><div>${filterHeading('廠商','receipt-brand-label')}<div id="receipt-brands" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="receipt-brand-label"></div></div><div>${filterHeading('類別','receipt-category-label')}<div id="receipt-categories" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="receipt-category-label"></div></div></div>
  <label class="receipt-list-search">藥品清單<input id="receipt-search" type="search" aria-label="搜尋進貨品項" placeholder="搜尋藥品名稱或編號"></label>
@@ -205,6 +205,10 @@ export function mountReceiptGrid({esc,fmt,ask}){
   c.querySelectorAll('[data-after]').forEach(el=>{const v=quantities.get(el.dataset.after),r=summaryRows.get(el.dataset.after),n=Number(v);el.textContent=v==null||v===''?'—':!Number.isInteger(n)||n<1||n>1000000?'數量無效':!Number.isInteger(r?.bottles)||r.bottles<0?'待核對':fmt(r.bottles+n)+' 瓶';});
  }
  const refreshStatus=createRefreshStatus($('#receipt-refresh'));
+ const keepInputs=()=>{if(alive&&!loading&&!checkingPending&&!isProcessing())return load(false,{showDialog:true,fresh:true});};
+ const updates=gridUpdates($('#receipt-changed'),keepInputs,()=>!activePreview&&!quantities.size&&!prices.size&&
+  !document.querySelector('dialog[open]')&&!document.activeElement?.matches('input,textarea'));
+ $('#receipt-keep').onclick=keepInputs;
  let catalogScreen;
  const closeCatalogScreen=()=>{catalogScreen?.close();catalogScreen=null;};
  let readError='';
@@ -232,14 +236,15 @@ export function mountReceiptGrid({esc,fmt,ask}){
   for(const key of removed)prices.delete(key);
   return next;
  }
- async function load(refresh=false,{showDialog=false,compact=true,fresh=false,retryTransient=false}={}){
+ async function load(refresh=false,{showDialog=false,compact=true,fresh=false,retryTransient=false,catalog,previewReceipt}={}){
   closeCatalogScreen();
+  const readComplete=!catalog&&updates.startRead();
   let readAt;const run=++ticket;loading=true;refreshStatus.start();loadFailed=false;status('正在讀取 '+(brand+category||'共用廠商與品項')+'…');$('#receipt-submit').disabled=true;
   try{
    if(showDialog&&!isProcessing())catalogScreen=beginProcessing({reading:true,receiptGuild:!compact,receiptCompact:compact,catalogMessage:"正在讀取廠商與品項…"});
    let data;
    try{
-    data=await loadReceiptGridCatalog({fresh:fresh||refresh===true});
+    data=catalog?{...parseSupplierCatalog(catalog),readAt:new Date()}:await loadReceiptGridCatalog({fresh:fresh||refresh===true,...(previewReceipt?{previewReceipt}:{})});
    }catch(error){
     if(!retryTransient||!alive||run!==ticket||!temporaryReceiptReadError(error))throw error;
     status('讀取暫時中斷，正在重新讀取廠商與品項…');
@@ -255,6 +260,8 @@ export function mountReceiptGrid({esc,fmt,ask}){
    readError='';
    if(!shortageSeeded){shortageHandoff=seedShortage('receive',rows,quantities,receiptKey)||null;shortageSeeded=true;}
    draw();catalogStatus();
+   if(readComplete)readComplete();
+   return data.receiptPreview;
   }
   catch(e){
    if(alive&&run===ticket){
@@ -427,8 +434,9 @@ export function mountReceiptGrid({esc,fmt,ask}){
    await send(original);
   }finally{checkingPending=false;}
  }
- function send(d,plan){
+ function send(d,plan,receiptPreview){
   const priorRecord=localStorage.getItem(KEY),separateRecord=localStorage.getItem(SEPARATE);
+  const newReceipt=!plan&&!ownedNormalReceipt;
   const currentOnly=!plan||(plan.input&&!plan.merge);
   const key=plan?.key||KEY,preview={};
   activePreview=preview;
@@ -463,8 +471,19 @@ export function mountReceiptGrid({esc,fmt,ask}){
     }
     if(!plan)consumeOwnedNormal(d,d,false);
     else if(plan.input)consumeCurrent(plan.input);
-    if(alive){showPending();await load();}
-   },plan?pendingStatus:status,{requireUnposted:!!plan,onPreviewError:warnPreview,reviewIntro:reviewed=>reviewed.note?`<p>備註：${esc(reviewed.note)}</p>`:'',receiptRows:()=>rows,beforeCommit:recordSubmission,onReturn:returnToForm,onDiscard:currentOnly?()=>{
+    if(alive){showPending();await load(false,{catalog:result.catalog});}
+   },plan?pendingStatus:status,{
+    receiptPreview,refreshView:'receipt',refreshOwner:load,afterCommit:()=>{if(alive)summary();},
+    onCloudConflict:newReceipt?async release=>{
+     const released=await release(submitted,priorRecord,localStorage,()=>localStorage.getItem(SEPARATE)===separateRecord&&ownedNormalReceipt?.id===d.id);
+     if(released)ownedNormalReceipt=null;
+     if(!alive)return;
+     showPending();
+     if(!released)return;
+     await load(false,{fresh:true});
+     return loadFailed?'已保留輸入，請重新讀取工作表後再預覽。':'已更新庫存，實收數量、手動單價及經手人已保留。請重新預覽。';
+    }:undefined,
+    requireUnposted:!!plan,onPreviewError:warnPreview,reviewIntro:reviewed=>reviewed.note?`<p>備註：${esc(reviewed.note)}</p>`:'',receiptRows:()=>rows,beforeCommit:recordSubmission,onReturn:returnToForm,onDiscard:currentOnly?()=>{
     if(!alive||activePreview!==preview||submitted)return;
     ask('<h3>確定放棄本次進貨草稿？</h3><p>放棄後會清除這次填寫的實收內容。</p>',()=>{
      if(!alive||activePreview!==preview||submitted)return;
@@ -575,10 +594,15 @@ export function mountReceiptGrid({esc,fmt,ask}){
   if(loading||loadFailed||checkingPending||isProcessing())return;
   try{
    // Inherited prices and stock are always refreshed before building a new receipt.
+   let candidate,prepared;
    if(directEnabled()&&quantities.size){
-    await load(false,{showDialog:true,fresh:true});
+    if(!ownedNormalReceipt&&!localStorage.getItem(SEPARATE)&&(!localStorage.getItem(KEY)||savedTransaction(KEY)?.verified)){
+     try{candidate=currentDraft();}catch{/* The live catalog may resolve a missing value. */}
+    }
+    prepared=await load(false,{showDialog:true,fresh:true,previewReceipt:candidate});
     if(alive&&loadFailed&&readError)$('#receipt-pending-status').scrollIntoView?.({block:'nearest'});
     if(!alive||loadFailed||loading)return;
+    if(updates.pending){status('讀取期間其他分頁已送出異動，請再預覽一次。');return;}
    }
    const previousRecord=localStorage.getItem(KEY),separateRecord=localStorage.getItem(SEPARATE);
    const prior=JSON.parse(previousRecord||'null'),separate=JSON.parse(separateRecord||'null');
@@ -612,10 +636,11 @@ export function mountReceiptGrid({esc,fmt,ask}){
     });
     return;
    }
-   const d=currentDraft();
+   const d=currentDraft(candidate?.id);
+   const reusable=candidate&&prepared?.id===d.id&&sameDraft(d,candidate);
    pendingStatus('');
-   await send(d);
+   await send(d,undefined,reusable?prepared:undefined);
   }catch(e){status(e.message);warnPreview(e.message);}
  };
- const stopCatalogWatch=watchSupplierCatalog(load);const sync=()=>{load();};draw();showPending();window.addEventListener('erp-synced',sync);load(false,{showDialog:true,retryTransient:true}).then(()=>{if(alive)openEntry();});return protectDraft(()=>{alive=false;closeEntry?.();closeCatalogScreen();stopCatalogWatch();ticket++;abort.abort();window.removeEventListener('erp-synced',sync);},()=>quantities.size>0||prices.size>0);
+ const stopCatalogWatch=watchSupplierCatalog(load,window,updates.changed);const sync=event=>{if(event.detail?.refreshed!==load)load();};draw();showPending();window.addEventListener('erp-synced',sync);load(false,{showDialog:true,retryTransient:true}).then(()=>{if(alive)openEntry();});return protectDraft(()=>{alive=false;closeEntry?.();closeCatalogScreen();stopCatalogWatch();ticket++;abort.abort();window.removeEventListener('erp-synced',sync);},()=>quantities.size>0||prices.size>0);
 }

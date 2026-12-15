@@ -496,3 +496,126 @@ test('order forecast adds quantity without changing actual backend stock',async 
   assert.equal(line.after,before);
  }
 });
+
+test('a new order or receipt is editable only if the server confirms this ID did not write',async t=>{
+ const m=await client(t);
+ for(const action of ['進貨','訂貨','沖銷','取消訂貨'])for(const state of ['different ID','unknown','malformed','stale','displaced']){
+  const line={sheet:'測試單方',name:'甲',code:'001',quantity:2,before:14,after:16};
+  const d={kind:'tcm-cloud',id:'ERP-new-order',action,lines:[line],actor:'測試'};
+  const dialogs=[],calls=[];let changed=0,success=0;
+  globalThis.fetch=async(url,init)=>{
+   const [op,input]=JSON.parse(init.body).parameters;calls.push([op,input]);
+   if(op==='preview')return response({token:'snapshot',lines:[line]});
+   if(state==='unknown')throw Error('雲端資料已變動，請重新預覽');
+   return response({rejected:'CLOUD_PREVIEW_CHANGED',id:state==='different ID'?'ERP-prior':d.id,written:state==='malformed'?undefined:false});
+  };
+  await m.directReview(d,(html,fn,label)=>dialogs.push({html,fn,label}),()=>success++,()=>{},{
+   refreshView:'order',beforeCommit:reviewed=>assert.deepEqual(reviewed,d),
+   onCloudConflict:async()=>{changed++;return state==='stale'?'請重新預覽。':'';}
+  });
+  await dialogs[0].fn();
+  const dialog=dialogs.at(-1),known=['stale','displaced'].includes(state);
+  assert.equal(success,0);assert.equal(changed,Number(known));
+  assert.deepEqual(calls,[['preview',d],['commit',{...d,reportCloudConflict:true,refreshView:'order'}]]);
+  assert.match(dialog.html,known?/這次未入帳/:/結果尚待核對/);
+  assert.equal(dialog.label,state==='stale'?'返回修改':'返回核對');
+  if(!known&&action==='訂貨')assert.match(dialog.html,/處理上一筆訂貨/);
+ }
+});
+test('the server never stores refresh flags or turns an optional refresh failure into a failed write',()=>{
+ const {c}=server();let writes=0;
+ const d={kind:'tcm-cloud',id:'ERP-new',action:'訂貨'};
+ c.erpCommit=(draft,token,report)=>{writes++;assert.deepEqual({...draft},d);assert.equal(report,true);return {id:d.id,message:'ok'};};
+ c.erpSupplierInventoryCatalog_=()=>{throw Error('read interrupted')};
+ const post=()=>c.erpDirect('commit',{...d,reportCloudConflict:true,refreshView:'order'},'snapshot');
+ assert.equal(post().message,'ok');assert.equal(writes,1);
+ c.erpSupplierInventoryCatalog_=()=>({updated:true});
+ assert.equal(post().catalog.updated,true);assert.equal(writes,2);
+ c.erpCommit=()=>({id:d.id,rejected:'CLOUD_PREVIEW_CHANGED',written:false});
+ assert.equal(post().catalog,undefined);
+});
+
+test('history uses only configured books, validates each range, and pads all display cells',()=>{
+ const {c}=server();let fail='',calls=0;
+ c.ScriptApp={getOAuthToken:()=> 'fixture'};
+ c.UrlFetchApp={fetchAll:requests=>{
+  calls++;assert.equal(requests.length,2);
+  return requests.map(r=>{
+   const url=new URL(r.url),book=url.pathname.split('/').at(-2),ranges=url.searchParams.getAll('ranges');
+   assert.equal(url.origin,'https://sheets.googleapis.com');assert.equal(r.followRedirects,false);
+   assert.deepEqual(ranges,book==='stock'?["'inventory'!A:I","'loss'!A:N"]:["'orders'!A:I"]);
+   return {getResponseCode:()=>fail==='network'?503:200,getContentText:()=>JSON.stringify({
+    spreadsheetId:fail==='id'?'wrong':book,valueRanges:ranges.map(range=>({range:fail==='range'?'other!A1:I20':range,values:[[book,range]]}))
+   })};
+  });
+ }};
+ const data=c.erpDirect('readHistory',{book:'untrusted'});
+ assert.equal(calls,1);assert.equal(data.loss[0].length,14);
+ assert.equal(data.inventory[0][0],'stock');assert.equal(data.orders[0].length,9);assert.equal(data.orders[0][8],'');
+ for(fail of ['network','id','range'])assert.throws(()=>c.erpDirect('readHistory'));
+});
+test('a rejected draft restores only its own reservation, never a prior unresolved request',async t=>{
+ const m=await client(t),key='tcm-cloud-pending-v1';
+ const pending=JSON.stringify({id:'ERP-new'}),done=JSON.stringify({id:'ERP-old',verified:true});
+ const other=JSON.stringify({id:'ERP-next'});
+ for(const [current,before,expected,safe] of [[pending,null,null,true],[pending,done,done,true],[other,done,other,false],[pending,other,pending,false],[null,null,null,false]]){
+  let raw=current;const storage={getItem:k=>k===key?raw:null,setItem:(k,v)=>{assert.equal(k,key);raw=v;},removeItem:k=>{assert.equal(k,key);raw=null;}};
+  assert.equal(await m.restoreNewSubmission(pending,before,storage),safe);
+  assert.equal(raw,expected);
+ }
+});
+
+test('preview with receipt catalog stays read-only, scoped, optional and bound to the exact ID',()=>{
+ const {c,calls}=server();
+ const d={kind:'tcm-cloud',id:'ERP-preview',action:'進貨',lines:[{quantity:3}]};
+ c.erpReceiptGrid_=()=>({catalog:{sources:['fixture']}});
+ const read=previewReceipt=>c.erpDirect('readOrderCatalog',{receipt:true,previewReceipt});
+ const result=read(d);
+ assert.equal(result.receiptPreview.id,d.id);assert.equal(result.receiptPreview.token,'token');
+ assert.equal(read({...d,action:'訂貨'}).receiptPreview,undefined);
+ c.erpPreview=()=>{throw Error('no longer matches')};
+ assert.equal(read(d).receiptPreview,undefined);assert.equal(read(d).sources[0],'fixture');
+ assert.equal(calls.filter(Array.isArray).length,0);
+});
+test('a bundled receipt preview cannot be reused after the operator edits the quantity',async t=>{
+ const m=await client(t);let confirm,inputs=[],previews=0,commits=0;
+ const root={querySelectorAll:s=>s==='[data-review-qty]'?inputs:[],querySelector:()=>({textContent:'',outerHTML:''})};
+ globalThis.document.querySelector=s=>s==='#confirm-detail'?root:{textContent:''};
+ const line={sheet:'科達單方',code:'A',name:'甲',quantity:2};
+ const d={kind:'tcm-cloud',version:1,action:'進貨',id:'same',lines:[line]};
+ globalThis.fetch=async(u,init)=>{
+  const [op,payload,token]=JSON.parse(init.body).parameters;
+  if(op==='commit'){commits++;assert.equal(token,'edited');assert.equal(payload.lines[0].quantity,4);return response({id:d.id,message:'ok',lines:payload.lines});}
+  previews++;return response({token:'edited',lines:payload.lines});
+ };
+ const options={receiptPreview:{id:d.id,token:'initial',lines:[line]},onDraftChange:()=>{}};
+ await m.directReview(d,(_html,ok)=>{confirm=ok;inputs=[{value:previews?'4':'2',addEventListener(){}}];},()=>{},()=>{},options);
+ assert.equal(previews,0);inputs[0].value='4';await confirm();
+ assert.equal(previews,1);assert.equal(commits,0);
+ await confirm();assert.equal(commits,1);
+});
+
+test('an incomplete transaction acknowledgement never clears the form or announces success',async t=>{
+ const m=await client(t);
+ const line={sheet:'測試單方',name:'甲',code:'001',quantity:2,before:14,after:16};
+ const d={kind:'tcm-cloud',id:'ERP-this-order',action:'訂貨',lines:[line],actor:'測試'};
+ for(const result of [{},{id:'ERP-other',lines:[line]},{id:d.id,lines:[]},{id:d.id,lines:[{...line,code:'002'}]},{id:d.id,lines:[{...line,quantity:1}]}]){
+  const dialogs=[];let success=0;
+  globalThis.fetch=async(url,init)=>response(JSON.parse(init.body).parameters[0]==='preview'?{token:'p',lines:[line]}:result);
+  await m.directReview(d,(html,fn)=>dialogs.push({html,fn}),()=>success++,()=>{},{refreshView:'order'});
+  await dialogs[0].fn();
+  assert.equal(success,0);assert.match(dialogs.at(-1).html,/結果尚待核對/);
+ }
+});
+test('a reservation lost to another tab does not direct the user to a nonexistent submission',async t=>{
+ const m=await client(t),dialogs=[],calls=[];
+ const line={sheet:'測試單方',name:'甲',code:'001',quantity:2,before:14,after:14};
+ globalThis.fetch=async(url,init)=>{calls.push(JSON.parse(init.body).parameters[0]);return response({token:'p',lines:[line]})};
+ await m.directReview({kind:'tcm-cloud',id:'ERP-race',action:'訂貨',lines:[line],actor:'測試'},(html,fn)=>dialogs.push({html,fn}),()=>assert.fail(),()=>{},{
+  refreshView:'order',beforeCommit:()=>{throw Error('訂單狀態已變更，請重新預覽。')}
+ });
+ await dialogs[0].fn();
+ assert.deepEqual(calls,['preview']);
+ assert.match(dialogs.at(-1).html,/尚未送出/);
+ assert.doesNotMatch(dialogs.at(-1).html,/按「處理上一筆訂貨」/);
+});

@@ -65,3 +65,22 @@ test('a malformed or non-review handoff cannot start an order action',async()=>{
   assert.equal(orderEntryRequest({...valid,...bad}),null);
  }
 });
+
+test('an early sidebar click wins over a late hosted page response and its order shortcut',async()=>{
+ for(const page of ['orders','receive','loss']){
+  let respond;
+  const google={script:{run:{},url:{getLocation:fn=>respond=fn}}},loc={hash:''};
+  const result=restoreGooglePage(google,loc);
+  loc.hash='#'+page;
+  respond({parameter:{page:'history',orderId:'ERP-12345678-aaaa',output:'pdf'}});
+  assert.equal(await result,undefined);
+  assert.equal(loc.hash,'#'+page);
+ }
+});
+test('a valid sidebar selection made before the hosted script starts survives page restore',async()=>{
+ const google={script:{run:{},url:{getLocation:fn=>fn({parameter:{page:'overview'}})}}};
+ const loc={hash:'#orders'};await restoreGooglePage(google,loc);
+ assert.equal(loc.hash,'#orders');
+ const unknown={hash:'#outside'};await restoreGooglePage(google,unknown);
+ assert.equal(unknown.hash,'overview');
+});

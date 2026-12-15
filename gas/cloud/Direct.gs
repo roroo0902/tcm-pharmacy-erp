@@ -4,6 +4,15 @@ function erpDirect(operation,input,token){
  const allowed=(PropertiesService.getScriptProperties().getProperty('ERP_ALLOWED_EMAILS')||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
  if(!email||!allowed.includes(email.toLowerCase()))throw Error('此帳號尚未獲准使用藥庫站內同步');
  loss3Actor_();
+ if(operation==='readOrderCatalog'&&input?.receipt===true&&input.previewReceipt){
+  const catalog=typeof erpReceiptGrid_==='function'?erpReceiptGrid_(false).catalog:erpSupplierInventoryCatalog_();
+  const candidate=input.previewReceipt;
+  if(candidate.kind==='tcm-cloud'&&candidate.action==='進貨'&&candidate.id){
+   try{catalog.receiptPreview={...erpPreview(erpDirectCanonical_(candidate)),id:candidate.id};}
+   catch(error){/* Always return the fresh form data. Invalid drafts require a new review. */}
+  }
+  return catalog;
+ }
  if(operation==='readStaff'){
   if(typeof Sheets!=='undefined'&&Sheets.Spreadsheets?.Values?.get){
    const rows=Sheets.Spreadsheets.Values.get(LOSS3.inventory,"'員工名冊'!B:B",{valueRenderOption:'FORMATTED_VALUE'}).values||[];
@@ -34,6 +43,7 @@ function erpDirect(operation,input,token){
   for(const name of LOSS3.names)sheets[name]=erpDirectValues_(ss.getSheetByName(name),input?.overview===true?13:undefined);
   return {sheets};
  }
+ if(operation==='readHistory')return erpHistoryRead_();
  if(operation==='readLog'){
   const logs={inventory:[ERP.inventory,ERP.log],orders:[ERP.orders,ERP.orderLog],loss:[LOSS3.inventory,LOSS3.log]};
   if(!input||!Object.prototype.hasOwnProperty.call(logs,input.log))throw Error('紀錄種類無效');
@@ -51,8 +61,96 @@ function erpDirect(operation,input,token){
   // calculated cell is needed, the client still makes a separate execution.
   return lossV3Commit(serialized,token,true);
  }
- if(input.kind==='tcm-cloud'&&operation!=='prepareLoss')return operation==='preview'?erpPreview(input):erpCommit(input,token);
+ if(input.kind==='tcm-cloud'&&operation!=='prepareLoss'){
+  const {reportCloudConflict,refreshView,...draft}=input;
+  if(operation==='preview')return erpPreview(draft);
+  const posted=erpCommit(draft,token,reportCloudConflict===true);
+  // Optional UI data is read after releasing the transaction lock. A failed
+  // refresh must not obscure the outcome of a committed, verified write.
+  if(!posted.rejected)try{
+   if(refreshView==='order'&&draft.action==='訂貨')posted.catalog=erpSupplierInventoryCatalog_();
+   if(refreshView==='receipt'&&draft.action==='進貨')posted.catalog=typeof erpReceiptGrid_==='function'?erpReceiptGrid_(false).catalog:erpSupplierInventoryCatalog_();
+   if(refreshView==='history'&&['取消訂貨','沖銷'].includes(draft.action))posted.history=erpHistoryRead_();
+  }catch(error){/* the page can retry the read independently */}
+  return posted;
+ }
  throw Error('交易種類無效');
+}
+// The three app-written logs use plain text and four unformatted integral
+// loss columns. Any other cell shape needs the calculated display value.
+function erpStoredHistory_(){
+ if(typeof erpQuickBundle_!=='function'||ERP.inventory!==LOSS3.inventory)return;
+ const logs=[[ERP.log,'inventory',9],[LOSS3.log,'loss',14],[ERP.orderLog,'orders',9]];
+ const ranges=logs.map(([name,,width])=>({name,a1:width===9?'A:I':'A:N',col:0}));
+ const books=erpQuickBundle_([{id:ERP.inventory,ranges:ranges.slice(0,2)},{id:ERP.orders,ranges:ranges.slice(2)}],'history');
+ if(!books)return;
+ const result={};
+ for(const [name,key,width] of logs){
+  const rows=books[key==='orders'?1:0].get(name).rows;
+  const values=erpStoredLogRows_(rows,key,width);
+  if(!values)return;
+  result[key]=values;
+ }
+ return result;
+}
+function erpOrderHistoryRows_(){
+ const data=erpQuickBundle_([{id:ERP.orders,ranges:[{name:ERP.orderLog,a1:'A:I',col:0}]}],'history');
+ if(!data)return;
+ return erpStoredLogRows_(data[0].get(ERP.orderLog).rows,'orders',9);
+}
+function erpStoredLogRows_(rows,key,width){
+ const values=[];
+ for(const row of rows){
+  const output=Array(width).fill('');
+  for(const [i,cell] of (row.values||[]).entries()){
+   const value=cell.userEnteredValue;
+   if(i>=width)return;
+   if(!value)continue;
+   if(value.stringValue!==undefined)output[i]=value.stringValue;
+   else if(key==='loss'&&i>=6&&i<=9&&Number.isSafeInteger(value.numberValue)&&Math.abs(value.numberValue)<=1000000&&!cell.userEnteredFormat?.numberFormat)output[i]=String(value.numberValue);
+   else return;
+  }
+  if(output.some(Boolean)&&(!output[0]||!output[1]))return;
+  values.push(output);
+ }
+ while(values.length&&values[values.length-1].every(v=>v===''))values.pop();
+ if(values[0]?.slice(0,2).join('|')!==(key==='loss'?'版本ID|交易JSON_V3':'交易編號|交易JSON'))return;
+ return values;
+}
+// Fixed read-only projections for the history page. Do not accept spreadsheet IDs or ranges from the browser.
+function erpHistoryRead_(){
+ try{
+  const stored=erpStoredHistory_();
+  if(stored)return stored;
+ }catch{/* Unknown layouts and service failures fall back to formatted values. */}
+ const books=new Map();
+ for(const [id,key,name,last,width] of [[ERP.inventory,'inventory',ERP.log,'I',9],[LOSS3.inventory,'loss',LOSS3.log,'N',14],[ERP.orders,'orders',ERP.orderLog,'I',9]]){
+  if(!books.has(id))books.set(id,[]);
+  books.get(id).push({key,name,last,width});
+ }
+ const requests=[...books],headers={Authorization:'Bearer '+ScriptApp.getOAuthToken()};
+ const replies=UrlFetchApp.fetchAll(requests.map(([id,logs])=>({
+  url:'https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'/values:batchGet?valueRenderOption=FORMATTED_VALUE&'+
+   logs.map(({name,last})=>'ranges='+encodeURIComponent("'"+name.replace(/'/g,"''")+"'!A:"+last)).join('&'),
+  headers,followRedirects:false,muteHttpExceptions:true
+ })));
+ const result={},invalid=()=>{throw Error('紀錄來源未完整讀取');};
+ if(replies.length!==requests.length)invalid();
+ for(const [i,reply] of replies.entries()){
+  if(reply.getResponseCode()!==200)invalid();
+  const [id,logs]=requests[i],data=JSON.parse(reply.getContentText());
+  if(data.spreadsheetId!==id||data.valueRanges?.length!==logs.length)invalid();
+  for(const [j,{key,name,last,width}] of logs.entries()){
+   const {range,values=[]}=data.valueRanges[j];
+   const title=String(range).split('!')[0].replace(/^'|'$/g,'').replace(/''/g,"'");
+   if(title!==name||!new RegExp('!A1?:'+last+'[0-9]*$').test(range)||!Array.isArray(values)||values.length>10000)invalid();
+   result[key]=values.map(row=>{
+    if(!Array.isArray(row)||row.length>width)invalid();
+    return Array.from({length:width},(_,k)=>row[k]??'');
+   });
+  }
+ }
+ return result;
 }
 function erpStaffRows_(rows){
  if(rows.length>10000)throw Error('員工名冊範圍過大');

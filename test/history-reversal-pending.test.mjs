@@ -75,9 +75,12 @@ test('actual app positive button plus direct-review path checks pending immediat
   const localStorage={getItem:k=>{assert.equal(k,KEY);return raw;},setItem:(k,v)=>{assert.equal(k,KEY);writes.push(v);raw=v;}};
   const showAsk=new Function('$','let pending=null;\n'+ui+'\nreturn showAsk;')($);
   const google={script:{run:{withSuccessHandler(ok){return {withFailureHandler(){return {erpHosted(op,draft,token){
-   calls.push({op,draft,token});
+   const {refreshView,reportCloudConflict,...data}=draft;
+   assert.equal(refreshView,op==='commit'?'history':undefined);
+   assert.equal(reportCloudConflict,op==='commit'?true:undefined);
+   calls.push({op,draft:data,token});
    const lines=draft.lines.map(l=>({...l,before:6,after:4}));
-   if(op==='commit'){assert.deepEqual(JSON.parse(raw),draft);assert.equal(token,'fixture-token');}
+   if(op==='commit'){assert.deepEqual(JSON.parse(raw),data);assert.equal(token,'fixture-token');}
    ok(op==='preview'?{token:'fixture-token',lines}:{message:'mock readback',id:draft.id,lines});
   }};}};}}}};
   const direct=new Function('transactionLabel','globalThis','google','document','window','DIRECT','markCatalogWrite','beginProcessing','isProcessing','lossCompletionPreview',

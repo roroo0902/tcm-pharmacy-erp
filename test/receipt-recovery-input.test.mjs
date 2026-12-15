@@ -1,3 +1,4 @@
+import {gridUpdates} from '../web/catalog-events.mjs';
 import * as stockFilters from '../web/stock-filters.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,6 +22,7 @@ const closeTick=()=>new Promise(setImmediate);
 
 async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer=setTimeout,summaryCells=false,lookupKey=receiptKey}={}){
  const storage=new Map(initial?[[KEY,JSON.stringify(initial)]]:[]);
+ let notifyWrite;
  const dom=new Map(),dialogs=[],warnings=[],writes=[],links=[],external=[];
  const $=sel=>{
   if(!dom.has(sel))dom.set(sel,{innerHTML:'',textContent:'',dataset:{},value:({'#receipt-date':'2026-01-19','#receipt-actor':'QA'})[sel]||'',
@@ -60,16 +62,16 @@ async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer
  const deps={cloudDraft,localStorage,directLog,directReview,csvRows:JSON.parse};
  const recover=new Function(...Object.keys(deps),sourceOf('pending-recovery.mjs')+'\nreturn {lookupPostedTransaction,recoverPendingTransaction}')( ...Object.values(deps));
  const mountDeps={...stockFilters,receiptEntryDialog:()=>()=>{},...deps,...recover,receiptKey:lookupKey,receiptLines,sortReceiptRows,receiptPrice,priceCents,money,pricingTotal,
-  document:{querySelector:()=>host,body:{append(){}},createElement:()=>({append(input){this.input=input;},submit(){external.push(JSON.parse(this.input.value));},remove(){}})},
+  document:{querySelector:selector=>selector==='dialog[open]'?null:host,body:{append(){}},createElement:()=>({append(input){this.input=input;},submit(){external.push(JSON.parse(this.input.value));},remove(){}})},
   navigator:{locks:{request:async(_key,fn)=>fn()}},LOSS_ENDPOINT:'https://example.invalid',window:{addEventListener(){},removeEventListener(){}},crypto:{randomUUID:()=>issued++?oldId.slice(4):normalId.slice(4)},
-  setTimeout:retryTimer,loadReceiptGridCatalog:readCatalog||(async()=>({sources:catalog,rows:catalog.map(r=>({...r,bottles:stock}))})),watchSupplierCatalog:()=>()=>{},
+  setTimeout:retryTimer,loadReceiptGridCatalog:readCatalog||(async()=>({sources:catalog,rows:catalog.map(r=>({...r,bottles:stock}))})),gridUpdates,watchSupplierCatalog:(_changed,_target,write)=>{notifyWrite=write;return ()=>{};},
   supplierSelection:(_sources,brand)=>{const selected=catalog.find(r=>r.brand===brand)||catalog[0];return {source:selected,brand:selected.brand,category:selected.category,brands:catalog.map(r=>r.brand),categories:[selected.category]};},
   beginProcessing:()=>({close(){}}),isProcessing:()=>false,showReceiptReviewWarning:x=>warnings.push(x),createRefreshStatus:()=>({start(){},finish(){}}),
   supplyLayout:'',protectDraft:(fn,dirty)=>Object.assign(fn,{hasUnsavedChanges:dirty}),operationResult:()=>'',quantitySteppers(){},sheetUrl:()=> '#',
   seedShortage:()=>null,shortageLinks:()=>links.slice(),clearShortage:()=>links.splice(0),today:()=> '2026-01-19',directEnabled:()=>direct};
  const mount=new Function(...Object.keys(mountDeps),sourceOf('receive-grid.mjs')+'\nreturn mountReceiptGrid;')(...Object.values(mountDeps));
  const prompts=[];const close=mount({esc:String,fmt:String,ask:(...args)=>prompts.push(args)});await closeTick();
- return {storage,dialogs,prompts,close,warnings,writes,$,external,
+ return {storage,dialogs,prompts,close,warnings,writes,$,external,notifyWrite:()=>notifyWrite(),
   qty:(v,i=0)=>{const {qty}=inputs[i];qty.value=v;qty.oninput();},price:(v,i=0)=>{const {price}=inputs[i];price.value=v;price.oninput();},links,
   submit:()=>$('#receipt-form').onsubmit({preventDefault(){}}),recover:()=>$('#receipt-process').onclick(),ledger:d=>ledger.push(d),stock:()=>stock,race:f=>{afterWrite=f}};
 }
@@ -415,4 +417,42 @@ test('authorization and invalid sheet headers keep their original error without 
   assert.ok(f.$('#receipt-state').textContent.includes(reason));
   f.close();
  }
+});
+
+test('use a combined preview only for a new receipt matching the just-refreshed catalog and manual edits',async()=>{
+ for(const mode of ['same','manual','price changed','different id','pending']){
+  const calls=[];
+  const f=await fixture({initial:mode==='pending'?draft(oldId,1):undefined,readCatalog:async options=>{
+   calls.push(options);
+   const d=options.previewReceipt;
+   const receiptPreview=d&&{id:mode==='different id'?oldId:d.id,token:'fresh',lines:d.lines};
+   const unitPriceCents=calls.length===1?12000:mode==='price changed'||mode==='manual'?14500:12000;
+   return {sources:[source],rows:[{...row,unitPriceCents}],receiptPreview};
+  }});
+  f.qty('2');if(mode==='manual')f.price('121.5');
+  await f.submit();
+  assert.equal(calls.length,2);assert.equal(calls[1].fresh,true);
+  assert.equal(!!calls[1].previewReceipt,mode!=='pending');
+  if(mode!=='pending'){
+   const {options,initial}=f.dialogs.at(-1);
+   assert.equal(initial.lines[0].unitPriceCents,mode==='manual'?12150:mode==='price changed'?14500:12000);
+   assert.equal(options.receiptPreview?.token,['same','manual'].includes(mode)?'fresh':undefined);
+   if(options.receiptPreview)assert.equal(options.receiptPreview.id,initial.id);
+  }
+  assert.equal(f.writes.length,0);f.close();
+ }
+});
+
+test('other-tab writes refresh idle receipts but leave draft quantities and manual prices intact',async()=>{
+ let reads=0;
+ const f=await fixture({summaryCells:true,readCatalog:async()=>({sources:[source],rows:[{...row,bottles:4+(++reads)}]})});
+ assert.equal(reads,1);
+ await f.notifyWrite();assert.equal(reads,2);assert.equal(f.$('#receipt-changed').hidden,true);
+ f.qty('3');f.price('121.5');
+ await f.notifyWrite();assert.equal(reads,2);assert.equal(f.$('#receipt-changed').hidden,false);
+ await f.$('#receipt-keep').onclick();await closeTick();
+ assert.equal(reads,3);assert.equal(f.$('#receipt-changed').hidden,true);
+ assert.match(f.$('#receipt-summary').textContent,/3 瓶.*364.5/);
+ assert.equal(f.$('after0').textContent,'10 瓶');
+ f.close();
 });

@@ -10,7 +10,7 @@ import {loadSupplierCatalog,supplierSelection} from './supplier-catalog.mjs?v=go
 import {itemRegistration,customSupplier} from './item-registration.mjs';
 import {notifySupplierCatalogChanged,watchSupplierCatalog} from './catalog-events.mjs';
 import {findPostedTransaction} from '../src/pending-transaction.mjs';
-import {directEnabled,directReview,directLog,runDirect} from './direct-sync.mjs?v=release20261120r1';
+import {directEnabled,directReview,directLog,directHistory,runDirect} from './direct-sync.mjs?v=release20261120r1';
 import {SHEET_ID,csvRows} from './sheets-data.mjs?v=compact20261030';
 import {cloudDraft} from '../src/cloud-transaction.mjs?v=compact20261030';
 import {LOSS_ENDPOINT} from './loss-cloud.mjs';
@@ -199,10 +199,17 @@ export function mountCloudHistory({esc,ask}){
      pendingRaw=JSON.stringify(reviewed);
      localStorage.setItem(KEY,pendingRaw);
     };
-    if(directEnabled())return await directReview(d,ask,async({time}={})=>{
+    if(directEnabled())return await directReview(d,ask,async({time,history}={})=>{
      if(pendingRaw!==undefined&&readRaw()===pendingRaw)localStorage.setItem(KEY,JSON.stringify({...JSON.parse(pendingRaw),verified:true,orderTime:time}));
-     if(alive)await load();
-    },status,{beforeCommit:persist});
+     if(alive)await load(history);
+    },status,{
+     refreshView:'history',refreshOwner:load,beforeCommit:persist,
+     onCloudConflict:async release=>{
+      const released=await release(pendingRaw,saved);
+      if(alive)await load();
+      if(released)return '請重新選取原交易，核對最新資料再預覽。';
+     }
+    });
     // Legacy handoff keeps this ID resumable when the user confirms on the external page.
     const f=document.createElement('form');f.method='POST';f.target='_blank';f.action=LOSS_ENDPOINT;
     const i=document.createElement('input');i.type='hidden';i.name='payload';i.value=JSON.stringify(d);
@@ -212,7 +219,13 @@ export function mountCloudHistory({esc,ask}){
   if(isOrder)readReason=bindOrderCancelReason();
  }
  const readFilters=()=>({type:c.querySelector('#history-type').value,test:showTests?'測試':'非測試',from:c.querySelector('#history-from').value,to:c.querySelector('#history-to').value,drug:c.querySelector('#history-drug').value,actor:c.querySelector('#history-actor').value});
- async function load(){const request=++loadGeneration;historyLoading=true;c.querySelector('#history-export').disabled=true;c.querySelector('#history-export-status').textContent='正在讀取紀錄，完成後即可匯出。';const out=c.querySelector('#history-list');out.textContent='讀取中…';const sources=[{id:SHEET_ID,gid:904291001,title:'建檔／進貨'},{id:ORDER_SHEET,gid:904291002,title:'訂貨'},{id:SHEET_ID,gid:918000103,title:'耗損'}];const result=await Promise.all(sources.map(async s=>{try{const r=directEnabled()?await directLog(s.title==='訂貨'?'orders':s.title==='耗損'?'loss':'inventory'):await fetch(`https://docs.google.com/spreadsheets/d/${s.id}/export?format=csv&gid=${s.gid}&range=A1:N5000`,{cache:'no-store',credentials:'omit',signal:abort.signal});if(!r.ok||!r.headers.get('content-type')?.includes('text/csv'))throw Error('尚未建立紀錄或讀取失敗');const rows=csvRows(await r.text());return {s,rows:rows.slice(1)};}catch(e){return {s,error:e.message};}}));if(!alive||request!==loadGeneration)return;historyLoading=false;const entries=historyEntries(result),incomplete=result.some(x=>x.error);c.querySelector('#history-errors').innerHTML=result.filter(x=>x.error).map(x=>'<p>'+esc(x.s.title)+'：'+esc(x.error)+'；此來源尚未完整讀取。</p>').join('');
+ async function load(snapshot){const request=++loadGeneration;historyLoading=true;c.querySelector('#history-export').disabled=true;c.querySelector('#history-export-status').textContent='正在讀取紀錄，完成後即可匯出。';const out=c.querySelector('#history-list');out.textContent='讀取中…';const sources=[{id:SHEET_ID,gid:904291001,title:'建檔／進貨'},{id:ORDER_SHEET,gid:904291002,title:'訂貨'},{id:SHEET_ID,gid:918000103,title:'耗損'}];
+ const history=directEnabled()?await directHistory(snapshot):null;
+ if(!alive||request!==loadGeneration)return;
+ const result=await Promise.all(sources.map(async s=>{try{
+  const log=s.title==='訂貨'?'orders':s.title==='耗損'?'loss':'inventory';
+  if(history)return {s,rows:history[log].slice(1)};
+  const r=directEnabled()?await directLog(log,{fresh:true}):await fetch(`https://docs.google.com/spreadsheets/d/${s.id}/export?format=csv&gid=${s.gid}&range=A1:N5000`,{cache:'no-store',credentials:'omit',signal:abort.signal});if(!r.ok||!r.headers.get('content-type')?.includes('text/csv'))throw Error('尚未建立紀錄或讀取失敗');const rows=csvRows(await r.text());return {s,rows:rows.slice(1)};}catch(e){return {s,error:e.message};}}));if(!alive||request!==loadGeneration)return;historyLoading=false;const entries=historyEntries(result),incomplete=result.some(x=>x.error);c.querySelector('#history-errors').innerHTML=result.filter(x=>x.error).map(x=>'<p>'+esc(x.s.title)+'：'+esc(x.error)+'；此來源尚未完整讀取。</p>').join('');
  function draw(){const filters=readFilters();out.innerHTML=renderHistory(entries,filters);bindOrderPrint(out,{onCancelOrder:id=>{
   const entry=entries.find(e=>e.id===id&&e.action==='訂貨'&&e.valid&&!e.reversed);
   if(!alive||!entry){actionStatus.textContent='請重新讀取交易紀錄，核對本筆訂單。';return;}
@@ -223,5 +236,6 @@ export function mountCloudHistory({esc,ask}){
   e.currentTarget.textContent=showTests?'返回一般交易紀錄':'處理已隱藏的測試交易';
   if(!historyLoading)drawHistory?.();
  };
- c.querySelector('#history-refresh').onclick=load;window.addEventListener('erp-synced',load);load();return()=>{alive=false;window.removeEventListener('erp-synced',load);abort.abort();};
+ const sync=event=>{if(event.detail?.refreshed!==load)load();};
+ c.querySelector('#history-refresh').onclick=()=>load();window.addEventListener('erp-synced',sync);load();return()=>{alive=false;window.removeEventListener('erp-synced',sync);abort.abort();};
 }

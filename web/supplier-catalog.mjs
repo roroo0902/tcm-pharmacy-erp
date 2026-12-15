@@ -26,8 +26,8 @@ export function parseSupplierCatalog(data){
  return {sources:data.sources,rows,sheets:data.sheets};
 }
 async function readSupplierRows(request={supplierGrid:true}){
- const catalog=parseSupplierCatalog(await runDirect('readOrderCatalog',request));
- return {...catalog,readAt:new Date()};
+ const raw=await runDirect('readOrderCatalog',request);
+ return {...parseSupplierCatalog(raw),readAt:new Date(),...(request.previewReceipt?{receiptPreview:raw.receiptPreview}:{})};
 }
 export function loadSupplierCatalog(options){
  return hostedEnabled()?supplierCache.read(readSupplierRows,options):readSupplierRows();
@@ -35,6 +35,11 @@ export function loadSupplierCatalog(options){
 // Photo matching needs the extra vendor-code columns; manual receipt entry does not.
 export const loadReceiptCatalog=loadSupplierCatalog;
 export function loadReceiptGridCatalog(options){
+ // A preview belongs to exactly one click. Never coalesce or cache it with a catalog read.
+ if(options?.previewReceipt){
+  receiptGridCache.clear();
+  return createReadCache(0).read(()=>readSupplierRows({receipt:true,previewReceipt:options.previewReceipt}),{fresh:true});
+ }
  // A direct OAuth request gets the same timeout without sharing account data across sessions.
  const cache=hostedEnabled()?receiptGridCache:createReadCache(0);
  return cache.read(()=>readSupplierRows({receipt:true}),options);

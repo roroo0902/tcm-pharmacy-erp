@@ -125,3 +125,40 @@ test('existing and merged orders show each original Taipei timestamp through sel
  h.c.erpOrderPdfMailSend(preview.token);
  for(const label of [previous,current])assert.ok(h.sent[0].body.includes(label));
 });
+
+test('merge status hashes each legacy plan once per order, never once per email',()=>{
+ const h=mergedFixture();
+ h.roster.push(...Array.from({length:20},(_,i)=>['同仁'+i,'staff'+i+'@example.invalid']));
+ const oldHash=h.c.loss3Hash_;let plans=0,keys=0;
+ h.c.loss3Hash_=value=>{if(Array.isArray(value))plans++;else keys++;return oldHash(value);};
+ assert.equal(h.c.erpOrderOutputOptions(id).orders[0].sent,false);
+ assert.deepEqual([plans,keys],[0,0]);
+ const event=h.c.erpOrderPdfMailPreview({id:h.previous.id,row:2,test:true});
+ h.c.erpOrderPdfMailSend(event.token);
+ h.props.delete('order-mail-sent-'+h.previous.id);
+ h.props.delete('order-mail-state-'+h.previous.id);
+ plans=keys=0;
+ assert.equal(h.c.erpOrderOutputOptions(id).orders[0].sent,true);assert.ok(plans<=2);
+ plans=keys=0;assert.equal(h.c.erpOrderFollowupStatus(id).state,'unsent');
+ assert.equal(plans,2);assert.equal(keys,21*4);
+});
+test('output data is fresh per click and must check ID, roster rows, timestamps and cancellation even on compact reads',()=>{
+ const h=mergedFixture();let reads=0,staffReads=0;
+ h.c.erpOrderHistoryRows_=()=>{reads++;return [['交易編號','交易JSON'],...h.events.map(({draft})=>[draft.id,JSON.stringify({draft}),'','','','','','','2026-12-15T01:02:03.000Z'])];};
+ h.c.Sheets={Spreadsheets:{Values:{get(book,range,options){
+  assert.equal(book,'inventory');assert.equal(range,"'員工名冊'!B:C");assert.equal(options.valueRenderOption,'FORMATTED_VALUE');
+  staffReads++;return {values:h.roster};
+ }}}};
+ h.c.SpreadsheetApp.openById=()=>{throw Error('native');};
+ assert.equal(h.c.erpOrderOutputOptions(id).orders[0].time,'2026-12-15T01:02:03.000Z');
+ assert.equal(h.c.erpOrderPdfStaff().staff[0].row,2);assert.ok(staffReads>=1);
+ const source=h.c.erpOrderPdfEditSource({id});assert.equal(source.id,id);
+ assert.equal(h.c.erpOrderPdfDraftPreview({id,draft:source}).groups.length,2);
+ assert.equal(h.c.erpOrderPdfDownload({id,draft:source}).files.length,2);
+ h.events.push({draft:{id:'ERP-cancel13',action:'取消訂貨',reverses:id}});
+ assert.throws(()=>h.c.erpOrderPdfDownload({id,draft:source}),/取消/);
+ assert.equal(reads,5);
+ h.c.erpOrderHistoryRows_=()=>[['交易編號','交易JSON'],['wrong ID',JSON.stringify({draft})]];
+ assert.throws(()=>h.c.erpOrderOutputOptions(id),/編號不一致/);
+ assert.equal(h.sent.length,0);
+});

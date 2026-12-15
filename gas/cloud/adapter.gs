@@ -14,52 +14,63 @@ function erpEnteredCell_(value,formula='',timeZone){
 function erpRestoreCell_(id,row,col,value){
  return {updateCells:{start:{sheetId:id,rowIndex:row,columnIndex:col},rows:[{values:[Object.keys(value).length?{userEnteredValue:value}:{}]}],fields:'userEnteredValue'}};
 }
-function erpRead_(input){
+function erpRead_(input,full=false){
  loss3Actor_();const draft=CloudTransaction.cloudDraft(input);
- if(['建檔','訂貨','取消訂貨'].includes(draft.action)||draft.lines.some(l=>l.create)){const allowed=erpOrderSources_().map(s=>s.name);if(draft.lines.some(l=>!l.manual&&!allowed.includes(l.sheet)&&draft.action!=='建檔'))throw Error('廠商來源未啟用或欄位格式不符');if(draft.action==='建檔')for(const l of draft.lines)if(!allowed.includes(l.sheet)){const inv=SpreadsheetApp.openById(ERP.inventory);if(inv.getSheetByName(l.sheet))throw Error('廠商來源未啟用或欄位格式不符');erpNewSupplierName_(l.sheet);}}
+ let sources;
+ if(['建檔','訂貨','取消訂貨'].includes(draft.action)||draft.lines.some(l=>l.create)){sources=erpOrderSources_();const allowed=sources.map(s=>s.name);if(draft.lines.some(l=>!l.manual&&!allowed.includes(l.sheet)&&draft.action!=='建檔'))throw Error('廠商來源未啟用或欄位格式不符');if(draft.action==='建檔')for(const l of draft.lines)if(!allowed.includes(l.sheet)){const inv=SpreadsheetApp.openById(ERP.inventory);if(inv.getSheetByName(l.sheet))throw Error('廠商來源未啟用或欄位格式不符');erpNewSupplierName_(l.sheet);}}
  if(draft.date>Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd'))throw Error('不可登錄未來日期');
- const ss=SpreadsheetApp.openById(['訂貨','取消訂貨'].includes(draft.action)?ERP.orders:ERP.inventory),title=['訂貨','取消訂貨'].includes(draft.action)?ERP.orderLog:ERP.log,log=ss.getSheetByName(title);
+ const order=['訂貨','取消訂貨'].includes(draft.action),bookId=order?ERP.orders:ERP.inventory,title=order?ERP.orderLog:ERP.log;
+ const quick=!full&&erpQuickCapture_(draft,title,sources);
+ const ss=quick?null:SpreadsheetApp.openById(bookId),log=ss?.getSheetByName(title);
  if(log&&log.getRange(1,1).getValue()!=='交易編號')throw Error('紀錄表頭異常');
- const events=log&&log.getLastRow()>1?log.getRange(2,2,log.getLastRow()-1,1).getValues().map(r=>JSON.parse(r[0])):[];
- const inv=SpreadsheetApp.openById(ERP.inventory),tabs={},rows=[];
+ const events=quick?quick.events:log&&log.getLastRow()>1?log.getRange(2,2,log.getLastRow()-1,1).getValues().map(r=>JSON.parse(r[0])):[];
+ const inv=quick?null:SpreadsheetApp.openById(ERP.inventory),tabs={},rows=[];
  const lastLoss=new Map();
  if(draft.action==='沖銷'){
-  const loss=LOSS3.log&&inv.getSheetByName(LOSS3.log);
-  if(loss&&loss.getLastRow()>1)for(const r of loss.getRange(2,4,loss.getLastRow()-1,11).getValues()){
+  const loss=LOSS3.log&&inv?.getSheetByName(LOSS3.log);
+  const updates=quick?quick.corrections:loss&&loss.getLastRow()>1?loss.getRange(2,4,loss.getLastRow()-1,11).getValues():[];
+  for(const r of updates){
    const key=JSON.stringify(r.slice(0,3)),time=r[10] instanceof Date?r[10].toISOString():String(r[10]||'');
    if(time>(lastLoss.get(key)||''))lastLoss.set(key,time);
   }
  }
  for(const name of [...new Set(draft.lines.map(l=>l.sheet))]){
-  const sh=inv.getSheetByName(name);if(!sh){
+  const tab=quick?.tabs?.get(name),sh=inv?.getSheetByName(name);
+  if(!tab&&!sh){
    if(draft.lines.filter(l=>l.sheet===name).every(l=>l.manual))continue;
    if(draft.action!=='建檔')throw Error('缺少庫存分頁');
    const supplier=erpNewSupplierName_(name),used=new Set(inv.getSheets().map(s=>s.getSheetId()).concat(Object.values(tabs).map(t=>t.sh.getSheetId()),[ERP.logId]));let id=100;while(used.has(id))id++;
    tabs[name]={isNew:true,supplier,sh:{getSheetId:()=>id,getMaxRows:()=>2},v:[],f:[]};continue;
   }
-  const v=sh.getDataRange().getValues(),f=sh.getDataRange().getFormulas();if(v[0][1]!=='編號'||v[0][3]!=='藥品名稱'||v[1][6]!=='未拆封')throw Error('庫存欄位異常');
+  const v=tab?.v||sh.getDataRange().getValues(),f=tab?.f||sh.getDataRange().getFormulas();
+  if(v[0][1]!=='編號'||v[0][3]!=='藥品名稱'||v[1][6]!=='未拆封')throw Error('庫存欄位異常');
   if(draft.version===2&&v[0][4]!=='價格')throw Error('E欄價格表頭異常，尚未入帳');
   tabs[name]={sh,v,f};for(let r=2;r<v.length;r++)if(v[r][1]||v[r][3]){
    const code=String(v[r][1]).trim(),drug=String(v[r][3]).trim();
-   rows.push({sheet:name,code,name:drug,stock:v[r][6],formula:f[r][6],price:v[r][4],priceFormula:f[r][4],row:r,sheetId:sh.getSheetId(),
+   rows.push({sheet:name,code,name:drug,stock:v[r][6],formula:f[r][6],price:v[r][4],priceFormula:f[r][4],row:r,sheetId:tab?.id??sh.getSheetId(),
     ...(['進貨','沖銷'].includes(draft.action)?{updateDate:erpEnteredCell_(v[r][5],f[r][5],()=>inv.getSpreadsheetTimeZone()),lastLossAt:lastLoss.get(JSON.stringify([name,code,drug]))}:{} )});
   }
  }
  if(draft.shortageLinks?.length&&!events.some(e=>e.draft.id===draft.id)){const state=shortageRead_(),allocations=state.events.filter(e=>e.allocation).map(e=>e.allocation);for(const a of draft.shortageLinks){const r=state.records.find(r=>r.id===a.shortageId),line=draft.lines.find(l=>l.sheet===a.sheet&&l.code===a.code);if(!r||r.sheet!==a.sheet||r.code!==a.code||r.name!==line.name||['closed','cancelled','deferred'].includes(r.status))throw Error('缺藥追蹤紀錄已變動，請重新確認');const progress=Shortage.shortageProgress(r,allocations,state.orders,state.receipts);if(a.quantity>(draft.action==='訂貨'?progress.toOrder:progress.outstanding))throw Error('關聯數量超過待補或待到貨數量，請回缺藥管理重新核對');}}
 
  const plan=CloudTransaction.cloudPlan(draft,rows,events);
- const weekly=erpWeeklyRead_(draft,ss,tabs,events,plan);
- return {draft,ss,title,log,events,tabs,plan,weekly,token:loss3Hash_({draft,plan,rows,weekly})};
+ const weekly=erpWeeklyRead_(draft,ss,tabs,events,plan,quick?.weekly);
+ const logId=quick?.logId??log?.getSheetId();
+ return {draft,ss,bookId,title,log,logId,events,tabs,plan,weekly,token:loss3Hash_({draft,plan,rows,weekly})};
 }
 function erpPreview(input){const s=erpRead_(input);return {token:s.token,...s.plan};}
-function erpCommit(input,token){
+function erpCommit(input,token,reportConflict=false){
  const lock=LockService.getScriptLock();if(!lock.tryLock(30000))throw Error('其他交易處理中，請重新預覽');
  try{
   const s=erpRead_(input);if(s.plan.duplicate){const registration=erpFinishRegistration_(s.draft),time=s.events?.find(e=>e.draft.id===s.draft.id)?.time;return {registration,message:'此交易已入帳，沒有重複寫入。'+(s.draft.action==='建檔'?'對應分頁已完成並讀回核對。':''),id:s.draft.id,displayId:CloudTransaction.transactionLabel(s.draft,time),lines:s.plan.lines,time};}
-  if(!token||token!==s.token)throw Error('雲端資料已變動，請重新預覽');
+  if(!token||token!==s.token){
+   // Only this branch can promise no write. Duplicate IDs were handled above under the same lock.
+   if(token&&reportConflict===true)return {id:s.draft.id,rejected:'CLOUD_PREVIEW_CHANGED',written:false};
+   throw Error('雲端資料已變動，請重新預覽');
+  }
   erpRegistrationSheets_(s.draft,true);
-  const requests=[],id=s.log?s.log.getSheetId():['訂貨','取消訂貨'].includes(s.draft.action)?ERP.orderLogId:ERP.logId;
-  if(!s.log){requests.push({addSheet:{properties:{sheetId:id,title:s.title,gridProperties:{rowCount:1000,columnCount:9,frozenRowCount:1}}}});['交易編號','交易JSON','日期','操作','經手人','備註',s.draft.action==='訂貨'||s.draft.action==='取消訂貨'?'品項摘要':'執行說明','狀態','時間'].forEach((v,c)=>requests.push(loss3Cell_(id,0,c,v)));requests.push({repeatCell:{range:{sheetId:id,startRowIndex:0,endRowIndex:1},cell:{userEnteredFormat:{backgroundColor:{red:0.13,green:0.24,blue:0.34},textFormat:{bold:true,foregroundColor:{red:1,green:1,blue:1}}}},fields:'userEnteredFormat'}});}
+  const requests=[],id=s.logId??s.log?.getSheetId()??(['訂貨','取消訂貨'].includes(s.draft.action)?ERP.orderLogId:ERP.logId);
+  if(s.logId==null&&!s.log){requests.push({addSheet:{properties:{sheetId:id,title:s.title,gridProperties:{rowCount:1000,columnCount:9,frozenRowCount:1}}}});['交易編號','交易JSON','日期','操作','經手人','備註',s.draft.action==='訂貨'||s.draft.action==='取消訂貨'?'品項摘要':'執行說明','狀態','時間'].forEach((v,c)=>requests.push(loss3Cell_(id,0,c,v)));requests.push({repeatCell:{range:{sheetId:id,startRowIndex:0,endRowIndex:1},cell:{userEnteredFormat:{backgroundColor:{red:0.13,green:0.24,blue:0.34},textFormat:{bold:true,foregroundColor:{red:1,green:1,blue:1}}}},fields:'userEnteredFormat'}});}
   const guard='erp_'+loss3Hash_(s.draft.id);requests.push({addNamedRange:{namedRange:{namedRangeId:guard,name:guard,range:{sheetId:id,startRowIndex:0,endRowIndex:1,startColumnIndex:0,endColumnIndex:1}}}});
   const nextRows={};
   for(const [name,t] of Object.entries(s.tabs))if(t.isNew){
@@ -94,18 +105,20 @@ function erpCommit(input,token){
   const summary=s.draft.lines.map(l=>l.sheet+' '+l.code+' '+l.name+' '+l.quantity+'瓶'+(priced?(l.unitPriceCents===undefined?'（單價未提供）':' × NT$'+(l.unitPriceCents/100).toFixed(2)+' = NT$'+(l.unitPriceCents*l.quantity/100).toFixed(2)):'')).join('；')+(priced?'；'+(missing?'已填單價小計':['訂貨','取消訂貨'].includes(s.draft.action)?'訂貨金額合計':'進貨金額合計')+' NT$'+(total/100).toFixed(2)+(missing?'（'+missing+'項未提供單價）':''):'');
   const values=[s.draft.id,JSON.stringify(event),s.draft.date,s.draft.action,s.draft.actor,s.draft.note,s.draft.action==='進貨'?CloudTransaction.receiptExplanation(event).text:summary,s.draft.action==='訂貨'?'待發送・未入庫':s.draft.action==='取消訂貨'?'已取消・未發送':'已入帳',event.time];
   requests.push({appendCells:{sheetId:id,rows:[{values:values.map(v=>({userEnteredValue:{stringValue:v}}))}],fields:'userEnteredValue'}});
-  Sheets.Spreadsheets.batchUpdate({requests},s.ss.getId());
-  SpreadsheetApp.flush();
-  const check=erpRead_(s.draft);if(!check.plan.duplicate)throw Error('寫入結果待核對，請用同一交易編號重新預覽');
-  for(const l of s.plan.lines)if(s.draft.action==='建檔'){const v=check.tabs[l.sheet].v[l.row];if(!v||String(v[1]).trim()!==l.code||String(v[3]).trim()!==l.name||v[6]!==l.after)throw Error('建帳後品項或庫存讀回不一致，請用同一交易編號核對，勿另建交易');}
-  for(const l of s.plan.lines)if(['進貨','沖銷'].includes(s.draft.action)){
-   const tab=check.tabs[l.sheet],v=tab?.v?.[l.row];
-   const expectedPrice=s.draft.action==='進貨'&&l.unitPriceCents!==undefined?l.unitPriceCents/100:l.priceAfter;
-   if(!v||String(v[1]).trim()!==l.code||String(v[3]).trim()!==l.name||v[6]!==l.after||
-      (expectedPrice!==undefined&&v[4]!==expectedPrice)||
-      (l.updateDateAfter!==undefined&&JSON.stringify(erpEnteredCell_(v[5],tab.f?.[l.row]?.[5],()=>s.ss.getSpreadsheetTimeZone()))!==JSON.stringify(l.updateDateAfter)))throw Error('入帳後價格、更新日期或庫存讀回不一致，請用同一交易編號核對，勿另建交易');
+  Sheets.Spreadsheets.batchUpdate({requests},s.bookId??s.ss.getId());
+  if(s.ss||!erpQuickCheck_(s,values)){
+   SpreadsheetApp.flush();
+   const check=erpRead_(s.draft,true);if(!check.plan.duplicate)throw Error('寫入結果待核對，請用同一交易編號重新預覽');
+   for(const l of s.plan.lines)if(s.draft.action==='建檔'){const v=check.tabs[l.sheet].v[l.row];if(!v||String(v[1]).trim()!==l.code||String(v[3]).trim()!==l.name||v[6]!==l.after)throw Error('建帳後品項或庫存讀回不一致，請用同一交易編號核對，勿另建交易');}
+   for(const l of s.plan.lines)if(['進貨','沖銷'].includes(s.draft.action)){
+    const tab=check.tabs[l.sheet],v=tab?.v?.[l.row];
+    const expectedPrice=s.draft.action==='進貨'&&l.unitPriceCents!==undefined?l.unitPriceCents/100:l.priceAfter;
+    if(!v||String(v[1]).trim()!==l.code||String(v[3]).trim()!==l.name||v[6]!==l.after||
+       (expectedPrice!==undefined&&v[4]!==expectedPrice)||
+       (l.updateDateAfter!==undefined&&JSON.stringify(erpEnteredCell_(v[5],tab.f?.[l.row]?.[5],()=>check.ss.getSpreadsheetTimeZone()))!==JSON.stringify(l.updateDateAfter)))throw Error('入帳後價格、更新日期或庫存讀回不一致，請用同一交易編號核對，勿另建交易');
+   }
+   erpWeeklyVerify_(check.ss||s.ss,s.weekly?.changes||[]);
   }
-  erpWeeklyVerify_(s.ss,s.weekly?.changes||[]);
   const registration=erpFinishRegistration_(s.draft);
   return {registration,id:s.draft.id,displayId:CloudTransaction.transactionLabel(s.draft,event.time),lines:s.plan.lines,time:event.time,message:'Google 工作表已寫入並讀回核對。'+(s.draft.action==='建檔'?'庫存、訂貨名冊與列印分頁已準備完成；尚未訂貨。':'')+(s.draft.action==='訂貨'?'既有品項本周訂貨量已同步；手動新增品項保存於訂貨紀錄，不建立庫存。訂單待發送，尚未入庫。':s.draft.action==='取消訂貨'?'訂單已取消，本周訂貨量已還原，沒有庫存異動。':'')};
  }finally{lock.releaseLock();}

@@ -35,14 +35,20 @@ export function autoOpenGoogle(storage,search,hash){
 }
 // The outer Apps Script URL and inner HtmlService frame have different hashes.
 // Read only the allow-listed page parameter; never accept an external redirect URL.
+export function selectedHostedPage(location){
+ const hash=location.hash;
+ return hash?.startsWith('#')&&pages.has(hash.slice(1))?hash.slice(1):'';
+}
 export function restoreGooglePage(google,location){
- if(!google?.script?.run||!google.script.url?.getLocation)return Promise.resolve();
+ if(!google?.script?.run||!google.script.url?.getLocation||selectedHostedPage(location))return Promise.resolve();
  return new Promise(resolve=>{
   let settled=false;
   const timer=setTimeout(()=>{settled=true;resolve();},4000);
   google.script.url.getLocation(info=>{
    if(settled)return;settled=true;
    clearTimeout(timer);
+   // A sidebar click during startup takes precedence over the outer URL.
+   if(selectedHostedPage(location))return resolve();
    if(info?.parameter?.page)location.hash=safePage(info.parameter.page);
    resolve(orderEntryRequest(info?.parameter));
   });

@@ -93,6 +93,25 @@ test('daily loss lists the current E-column prices, including free items, with n
  assert.equal(listed()[0],18000);
 });
 
+test('a fresh loss page learns only the tab layout and a failed fast refresh still reads changed live values',()=>{
+ const h=fixture(),cache=new Map();
+ h.ctx.CacheService={getUserCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v)})};
+ let storedReads=0;
+ h.ctx.loss3StoredGrid_=()=>{storedReads++;throw Error('offline');};
+ assert.equal(h.read().loss[0].posted,5);
+ assert.equal(storedReads,0);
+ assert.deepEqual(JSON.parse([...cache.values()][0]),[[9,sheet]]);
+ h.events[1][4]=8;
+ h.raw[2][3]=140;h.formulas[2][3]=140;
+ h.raw[2][5]=2;h.formulas[2][5]=2;
+ const refreshed=h.read();
+ assert.equal(storedReads,1);
+ assert.equal(refreshed.loss[0].posted,8);
+ assert.equal(refreshed.loss[0].stock,2);
+ assert.equal(refreshed.sheets[sheet][2][4],'140');
+ assert.equal(h.released(),2);
+});
+
 test('an empty day skips ledger detail but rechecks the sheet on the next read',()=>{
  const h=fixture();
  h.table[2]=[['2026-12-01'],['2026-12-01'],['2026-12-01']];

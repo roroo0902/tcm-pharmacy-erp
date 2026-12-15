@@ -277,9 +277,13 @@ function erpDailyLossGrid_(input,initial=false){
   throw Error('其他交易處理中，請重新讀取');
  }
  try{
+  const stored=erpDailyStored_(date);
+  if(stored)return erpDailyResult_(date,stored);
   const data=erpDailyBulk_(date);
   if(!data&&initial)return;
-  return erpDailyResult_(date,data||erpDailyTyped_(date));
+  const grid=erpDailyResult_(date,data||erpDailyTyped_(date));
+  erpDailyRememberLayout_(grid.sources);
+  return grid;
  }finally{lock.releaseLock();}
 }
 function erpDailyResult_(date,{sources,grids,ledger,latestStatus,completionError}){
@@ -366,32 +370,55 @@ function loss3VerifyWrites_(s,requests,result){
  }
 }
 
-// Confirm the persisted cells with one independent Sheets API read under the
-// write lock. Requesting calculated values here waits for every historical
-// display formula. Only plain data can use this path; a formula, typed date
-// or nonstandard grid falls back to the separate calculated preview and grid.
-function loss3CommitReadback_(s,requests){
- if(s.ss||typeof erpRegistryRows_!=='function'||s.sources.length>50||s.recordCounts.some(n=>n>5000)){
-  loss3VerifyWrites_(s,requests);
-  return;
- }
- const {sources,draft,recordCounts}=s,records=[LOSS3.log,LOSS_LEDGER,PERIOD_STATUS];
- const books=[...records,'廠商設定',...sources.map(v=>v.name)];
- const ranges=books.map((name,i)=>"'"+name.replace(/'/g,"''")+"'!"+(['A:N','A:K','A:F','A:E'][i]||'B:G'));
- const fields='sheets(properties(title,sheetId,gridProperties(rowCount)),data(startRow,startColumn,rowData(values(userEnteredValue,userEnteredFormat(numberFormat(type))))))';
- let result;
- try{result=loss3StoredGrid_(ranges,fields);}
- catch(error){/* Only the read may be retried via the advanced service. */}
- loss3VerifyWrites_(s,requests,result);
- if(!result)return;
- const fail=()=>{throw Error('寫後讀回與送出內容不符，請核對原交易');};
+function erpDailyRememberLayout_(sources){
+ // Hints contain only sheet IDs and titles. Every value, including the
+ // enabled supplier registry, is read from Sheets under the script lock.
+ try{
+  if(sources.length&&sources.length<=50)CacheService.getUserCache().put('daily-layout-v1-'+LOSS3.inventory,
+   JSON.stringify(sources.map(s=>[s.gid,s.name])),1800);
+ }catch{/* Cache availability must never prevent a working read. */}
+}
+
+function erpDailyStored_(date){
+ try{
+  const hints=JSON.parse(CacheService.getUserCache().get('daily-layout-v1-'+LOSS3.inventory)||'null');
+  if(!Array.isArray(hints)||!hints.length||hints.length>50||
+     !hints.every(([id,name])=>Number.isSafeInteger(id)&&id>=0&&typeof name==='string'&&/^.+(?:單方|複方|OTC)$/.test(name)))return;
+  const books=[LOSS_LEDGER,PERIOD_STATUS,'廠商設定',...hints.map(pair=>pair[1])];
+  const ranges=books.map((name,i)=>"'"+name.replace(/'/g,"''")+"'!"+(['A:K','A:F','A:E'][i]||'B:G'));
+  const result=loss3StoredGrid_(ranges,loss3StoredFields_());
+  if(!result)return;
+  const data=loss3StoredTables_(result,books,hints.map(([gid])=>({gid})));
+  if(!data)return;
+  const {grids,tables:[entries,states,config]}=data;
+  if(entries[0]?.join('|')!==LOSS_LEDGER_HEADERS.join('|')||states[0]?.join('|')!==PERIOD_HEADERS.join('|'))return;
+  const {sources}=erpRegistryRows_(config,true);
+  if(sources.length!==hints.length)return;
+  for(const [i,source] of sources.entries()){
+   const [gid,name]=hints[i];
+   if(source.gid!==gid||source.brand+source.category!==name)return;
+   source.name=name;
+  }
+  const ledger={latest:lossLedgerIndex_(entries.slice(1),date)},latestStatus=new Map();
+  for(const r of states.slice(1))if(r.some(x=>x!=='')&&loss3Date_(r[0])===date)latestStatus.set(r[1],r);
+  return {sources,grids,ledger,latestStatus};
+ }catch{/* Read-only optimization. Use the calculated path for any uncertainty. */}
+}
+
+function loss3StoredFields_(){
+ return 'sheets(properties(title,sheetId,gridProperties(rowCount)),data(startRow,startColumn,rowData(values(userEnteredValue,userEnteredFormat(numberFormat(type))))))';
+}
+
+function loss3StoredTables_(result,books,sources,{deferStock=false,deferPrice=false}={}){
+ const fail=()=>{throw Error('讀回的工作表不完整或已變更');};
+ const firstSource=books.length-sources.length;
  const tabs=new Map((result.sheets||[]).map(sh=>[sh.properties.title,sh]));
  const ref=name=>({getSheetId:()=>tabs.get(name).properties.sheetId});
  const value=v=>v?.stringValue??v?.numberValue??v?.boolValue??'';
  const grids=new Map(),sheets=new Map(),tables=[];
  if(tabs.size!==books.length)fail();
  for(const [i,name] of books.entries()){
-  const sh=tabs.get(name),g=sh?.data?.[0],inventory=i>=4;
+  const sh=tabs.get(name),g=sh?.data?.[0],inventory=i>=firstSource;
   if(!sh||sh.data?.length!==1||g.startRow||(g.startColumn||0)!==(inventory?1:0)||!g.rowData)fail();
   if(sh.properties.gridProperties.rowCount>10000)return;
   const rows=[],formulas=[];
@@ -404,7 +431,7 @@ function loss3CommitReadback_(s,requests){
      // Formula stock is never writable. Only the new client's read-only
      // display may defer it. Identities, headers and journals cannot wait.
      if(!inventory||rows.length<2||![2,4,5,6].includes(r.length))return;
-     if(r.length===6&&draft.deferFormulaStock!==true)return;
+     if(r.length===6&&!deferStock||r.length===4&&!deferPrice)return;
      if(r.length>=4)guards[r.length]=true;
     }
     const v=value(cell.userEnteredValue);
@@ -420,13 +447,38 @@ function loss3CommitReadback_(s,requests){
   // A formatted but empty tail is returned by grid data, unlike Values.batchGet.
   while(rows.length&&rows[rows.length-1].every(v=>v===''))rows.pop();
   if(!inventory){tables.push(rows);continue;}
-  const {gid}=sources[i-4];
+  const {gid}=sources[i-firstSource];
   if(sh.properties.sheetId!==gid)fail();
   erpSupplierHeaders_(name,rows);
   sheets.set(name,{tab:ref(name),values:rows,formulas});
   const shown=rows.map(r=>['',String(r[1]??''),'',String(r[3]??''),String(r[4]??''),'',String(r[6]??'')]);
   grids.set(gid,{values:rows,rows:shown,stock:lossStockRows_(rows,formulas)});
  }
+ return {grids,sheets,tables,ref};
+}
+
+// Confirm the persisted cells with one independent Sheets API read under the
+// write lock. Requesting calculated values here waits for every historical
+// display formula. Only plain data can use this path; a formula, typed date
+// or nonstandard grid falls back to the separate calculated preview and grid.
+function loss3CommitReadback_(s,requests){
+ if(s.ss||typeof erpRegistryRows_!=='function'||s.sources.length>50||s.recordCounts.some(n=>n>5000)){
+  loss3VerifyWrites_(s,requests);
+  return;
+ }
+ const {sources,draft,recordCounts}=s,records=[LOSS3.log,LOSS_LEDGER,PERIOD_STATUS];
+ const books=[...records,'廠商設定',...sources.map(v=>v.name)];
+ const ranges=books.map((name,i)=>"'"+name.replace(/'/g,"''")+"'!"+(['A:N','A:K','A:F','A:E'][i]||'B:G'));
+ const fields=loss3StoredFields_();
+ let result;
+ try{result=loss3StoredGrid_(ranges,fields);}
+ catch(error){/* Only the read may be retried via the advanced service. */}
+ loss3VerifyWrites_(s,requests,result);
+ if(!result)return;
+ const fail=()=>{throw Error('寫後讀回與送出內容不符，請核對原交易');};
+ const parsed=loss3StoredTables_(result,books,sources,{deferStock:draft.deferFormulaStock===true,deferPrice:true});
+ if(!parsed)return;
+ const {grids,sheets,tables,ref}=parsed;
  const enabled=erpRegistryRows_(tables[3],true).sources;
  if(enabled.length!==sources.length||enabled.some((v,i)=>['gid','brand','category'].some(k=>sources[i][k]!==v[k])))fail();
  // In addition to checking the written cells, reject extra rows and tab swaps.

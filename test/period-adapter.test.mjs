@@ -388,6 +388,64 @@ function fastLoss(){
  h.ctx.SpreadsheetApp.openById=()=>{throw Error('unexpected full inventory read');};
  return h;
 }
+function refreshHarness(){
+ const h=fastLoss(),data=new Map();
+ h.ctx.CacheService={getUserCache:()=>({get:key=>data.get(key),put:(key,value)=>data.set(key,value)})};
+ h.ctx.erpDailyBulk_=()=>{throw Error('calculated fallback');};
+ h.ctx.erpDailyRememberLayout_(h.ctx.erpOrderSources_());
+ const reload=()=>h.ctx.erpDailyLossGrid_({date:dates[2]});
+ return {...h,data,reload};
+}
+test('fresh daily refresh reads persisted inventory, prices, ledger and completion, caching only the supplier layout',()=>{
+ const h=refreshHarness(),d=dailyChange();
+ assert.equal(h.data.size,1);
+ const info=JSON.parse([...h.data.values()][0]);
+ assert.deepEqual(info,h.ctx.erpOrderSources_().map(s=>[s.gid,s.name]));
+ const primary=h.state(source.name);
+ primary.values[2][4]=120;primary.values[3][4]=0;
+ const day=h.reload();
+ assert.equal(day.loss[0].stock,50);
+ assert.equal(day.loss[0].posted,2);
+ assert.equal(day.sheets[source.name][2][4],'120');
+ assert.equal(day.sheets[source.name][3][4],'0');
+ assert.equal(h.rawReads.length,1);
+ assert.ok(!h.rawReads[0].ranges.some(a=>a.includes('更正紀錄')));
+ assert.ok(h.rawReads[0].ranges.includes("'新''複方'!B:G"));
+ assert.doesNotMatch(h.rawReads[0].fields,/effectiveValue|formattedValue/);
+ const p=h.ctx.lossV3Preview(d);
+ const {readback}=h.ctx.lossV3Commit(d,p.token,true);
+ const {readAt,...fresh}=h.reload(),{readAt:posted,...expected}=readback.grid;
+ assert.deepEqual(copy(fresh),copy(expected));assert.equal(fresh.loss[0].stock,48);
+ assert.equal(fresh.loss[0].posted,4);
+ primary.values[2][4]=180;primary.values[2][6]=13;primary.formulas[3]={5:'=TODAY()'};
+ const updated=h.reload();
+ assert.equal(updated.loss[0].stock,13);
+ assert.equal(updated.sheets[source.name][2][4],'180');
+ assert.match(updated.loss[1].error,/庫存或更新日期/);
+ assert.equal(updated.loss[1].posted,null);
+ assert.equal(h.batches.length,1);
+});
+test('fresh daily refresh falls back on formula displays, incomplete reads, changed layout and invalid metadata',()=>{
+ for(const change of [
+  h=>h.state(source.name).formulas[2]={6:'=7+7'},
+  h=>h.state(source.name).formulas[2]={4:'=12+2'},
+  h=>h.state(source.name).formulas[2]={3:'="藥"'},
+  h=>h.state('廠商設定').values[1][0]=false,
+  h=>h.state('廠商設定').values[2][3]=798,
+  h=>h.state('廠商設定').values[2][1]='新名',
+  h=>h.state(source.name).id=555,
+  h=>h.state(source.name).values[2][1]=90,
+  h=>h.state('每日耗損明細').values[0][0]='未知',
+  h=>h.state('耗損登錄狀態').values[0][0]='未知',
+  h=>h.ctx.UrlFetchApp.fetch=()=>({getResponseCode:()=>503}),
+  h=>h.ctx.CacheService.getUserCache=()=>{throw Error('cache');},
+  h=>h.data.clear(),
+ ]){
+  const h=refreshHarness();change(h);
+  assert.throws(h.reload,/calculated fallback/);
+  assert.equal(h.batches.length,0);
+ }
+});
 test('daily batches match native preview and commit, including untouched rows, quoted tabs and repeat submissions',()=>{
  const h=fastLoss(),native=periodBatchHarness(),d=dailyChange();
  d.lines.push({sheet:h.other.name,code:'009',name:'另一組',total:3});

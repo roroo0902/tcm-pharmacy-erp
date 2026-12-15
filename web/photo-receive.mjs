@@ -86,6 +86,7 @@ function updatePhotoReviewCount(root,lines){
  count.textContent=[active.length+' 項','已核對 '+checked,'待配對 '+unmatched,...(pending?['待核對 '+pending]:[]),...(excluded?['已排除 '+excluded]:[])].join('　');
 }
 
+import {mountArrivals} from './arrival-review.mjs';
 export function mountPhotoReceive({esc,fmt,ask}){
  const root=document.querySelector('#content');
  let alive=true,run=0,rows=[],sources=[],recognized=[],basket=[],pastedImage=null,loading=false,selected='',pending=null,catalogReady=false;
@@ -192,6 +193,7 @@ export function mountPhotoReceive({esc,fmt,ask}){
  $('#ai-note').onchange=()=>{if($('#ai-note').value!=='其他')previousNote=$('#ai-note').value;showOtherNote();};
  $('#ai-note-back').onclick=()=>{$('#ai-note').value=previousNote;showOtherNote();$('#ai-note').focus?.();};
  const noteValue=()=>$('#ai-note').value==='其他'?['其他',$('#ai-note-other').value.trim()].filter(Boolean).join('：'):$('#ai-note').value.trim();
+ const arrivals=mountArrivals(root,$('#ai-status'),esc,{review:true,photo:true,scope:()=>sources.filter(s=>s.brand===selected).map(s=>s.name)});
  const status=text=>{if(alive)$('#ai-status').textContent=text;};
  function updatePhotoControls(){
   const locked=!selected||!catalogReady||loading||!!editing||!!submission;
@@ -572,5 +574,5 @@ export function mountPhotoReceive({esc,fmt,ask}){
  };
  window.addEventListener('erp-synced',onSync);
  drawResult();drawBasket();showPending();load();
- return protectDraft(()=>{alive=false;run++;if(photoUrl)URL.revokeObjectURL(photoUrl);if(chooser.open)chooser.close();clearChoices();if(catalogDialog.open)catalogDialog.close();window.removeEventListener('erp-synced',onSync);},()=>loading||brandDrafts.size>0||basket.length>0||recognized.some(line=>!line.removed)||Boolean(pastedImage)||Boolean($('#ai-image')?.files?.length)||Boolean($('#ai-note')?.value?.trim())||Boolean($('#ai-note-other')?.value?.trim()));
+ return protectDraft(()=>{alive=false;arrivals.stop();run++;if(photoUrl)URL.revokeObjectURL(photoUrl);if(chooser.open)chooser.close();clearChoices();if(catalogDialog.open)catalogDialog.close();window.removeEventListener('erp-synced',onSync);},()=>loading||brandDrafts.size>0||basket.length>0||recognized.some(line=>!line.removed)||Boolean(pastedImage)||Boolean($('#ai-image')?.files?.length)||Boolean($('#ai-note')?.value?.trim())||Boolean($('#ai-note-other')?.value?.trim()));
 }

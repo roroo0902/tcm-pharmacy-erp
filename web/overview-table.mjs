@@ -1,3 +1,4 @@
+import {arrivalCell} from './arrival-fields.mjs';
 const columns = [
   ['code', '編號', 'overview-code'],
   ['drug', '藥品名稱', 'overview-name'],
@@ -24,8 +25,8 @@ function renderRow(row, esc, stale) {
     price,
     esc(row.stockRaw || '未填') + (Number.isFinite(row.bottles) ? ' 瓶' : ''),
     esc(row.updated || '未填'),
-    esc(row.stockout || '—'),
-    esc(row.shortage || '—'),
+    arrivalCell(row,esc,'status'),
+    arrivalCell(row,esc,'rate'),
     warning + (stale ? '<span class="pill out">舊資料・同步失敗</span>' : '')
   ];
   const cells = columns.map(([key, label, classes], index) => {

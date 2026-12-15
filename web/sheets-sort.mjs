@@ -17,6 +17,7 @@ export function sortSheetRows(rows,key='code',direction='asc',referenceYear){
  case 'posted':return Number.isFinite(r.posted)?r.posted:null;
  case 'stockout':return text(r.stockout);
  case 'shortage':{
+  if(Object.hasOwn(r,'rate'))return r.rate;
   const rate=text(r.shortage);
   if(!rate)return text(r.stockout)?101:null;
   const match=rate.match(/^(\d+(?:\.\d+)?)\s*[%％]$/);

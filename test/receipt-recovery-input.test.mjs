@@ -61,7 +61,7 @@ async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer
  };
  const deps={cloudDraft,localStorage,directLog,directReview,csvRows:JSON.parse};
  const recover=new Function(...Object.keys(deps),sourceOf('pending-recovery.mjs')+'\nreturn {lookupPostedTransaction,recoverPendingTransaction}')( ...Object.values(deps));
- const mountDeps={...stockFilters,receiptEntryDialog:()=>()=>{},...deps,...recover,receiptKey:lookupKey,receiptLines,sortReceiptRows,receiptPrice,priceCents,money,pricingTotal,
+ const mountDeps={mountArrivals:()=>({apply:rows=>rows,stop(){}}),arrivalCell:row=>row.stockout||row.shortage||"",...stockFilters,receiptEntryDialog:()=>()=>{},...deps,...recover,receiptKey:lookupKey,receiptLines,sortReceiptRows,receiptPrice,priceCents,money,pricingTotal,
   document:{querySelector:selector=>selector==='dialog[open]'?null:host,body:{append(){}},createElement:()=>({append(input){this.input=input;},submit(){external.push(JSON.parse(this.input.value));},remove(){}})},
   navigator:{locks:{request:async(_key,fn)=>fn()}},LOSS_ENDPOINT:'https://example.invalid',window:{addEventListener(){},removeEventListener(){}},crypto:{randomUUID:()=>issued++?oldId.slice(4):normalId.slice(4)},
   setTimeout:retryTimer,loadReceiptGridCatalog:readCatalog||(async()=>({sources:catalog,rows:catalog.map(r=>({...r,bottles:stock}))})),gridUpdates,watchSupplierCatalog:(_changed,_target,write)=>{notifyWrite=write;return ()=>{};},

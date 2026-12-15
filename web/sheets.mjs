@@ -1,3 +1,4 @@
+import {mountArrivals} from './arrival-review.mjs';
 import {sourceCards,sourceCardStyles} from './source-cards.mjs';
 import {stockFilterStyles,filterHeading} from './stock-filters.mjs';
 import {mountOverviewPicker} from './overview-picker.mjs';
@@ -58,12 +59,13 @@ export function mountSheets({esc,fmt}){
  document.addEventListener('keyup',event=>{
   if(event.key==='Tab')closeOtherPickers(event);
  },{signal:controller.signal});
+ const arrivals=mountArrivals(content,$('#cloud-status'),esc,{redraw:draw});
  function draw(){if(!alive)return;
  const brands=renderBrands([...new Set(sources.map(s=>s.brand))]);
  const forBrands=s=>matchesInventoryScope(s,{brands});
  const categoriesOf=groups=>[...new Set(groups.filter(forBrands).map(s=>s.category))];
  const categories=renderCategories(categoriesOf(sources),categoriesOf(registry));
- const all=sources.flatMap(s=>snapshots.get(s.gid)?.rows??[]);const q=$('#cloud-search').value.toLowerCase();const filters={q,brands,categories,status:statusFilter,sortKey,sortDirection,sortYear};const matching=filterInventory(all,filters),list=selectInventory(all,filters);const exportReady=!busy&&!errors.size&&snapshots.size===sources.length&&list.length>0;$('#cloud-export').disabled=!exportReady;$('#cloud-export-status').textContent=busy?'正在同步，完成後即可匯出。':errors.size||snapshots.size!==sources.length?'來源尚未完整同步，請同步成功後再匯出。':!list.length?'目前沒有符合條件的品項。':'匯出目前條件的全部品項（含其他頁），依目前排序排列。';$('#cloud-export').onclick=()=>{if(!exportReady||busy)return;try{const file=exportInventory(all,filters,[...snapshots].map(([gid,v])=>({name:sources.find(s=>s.gid===gid).name,time:v.time})));const url=URL.createObjectURL(new Blob([file.bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=file.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);$('#cloud-export-status').textContent='已產生 '+file.count+' 筆品項的 Excel，請確認瀏覽器下載完成。';}catch(e){$('#cloud-export-status').textContent=e.message;}};const pages=Math.max(1,Math.ceil(list.length/50));page=Math.min(page,pages-1);$('#cloud-prev').disabled=page===0;$('#cloud-next').disabled=page===pages-1;$('#cloud-page').textContent=`第 ${page+1} / ${pages} 頁 · ${list.length} 筆`;
+ const all=arrivals.apply(sources.flatMap(s=>snapshots.get(s.gid)?.rows??[]));const q=$('#cloud-search').value.toLowerCase();const filters={q,brands,categories,status:statusFilter,sortKey,sortDirection,sortYear};const matching=filterInventory(all,filters),list=selectInventory(all,filters);const exportReady=!busy&&!errors.size&&snapshots.size===sources.length&&list.length>0;$('#cloud-export').disabled=!exportReady;$('#cloud-export-status').textContent=busy?'正在同步，完成後即可匯出。':errors.size||snapshots.size!==sources.length?'來源尚未完整同步，請同步成功後再匯出。':!list.length?'目前沒有符合條件的品項。':'匯出目前條件的全部品項（含其他頁），依目前排序排列。';$('#cloud-export').onclick=()=>{if(!exportReady||busy)return;try{const file=exportInventory(all,filters,[...snapshots].map(([gid,v])=>({name:sources.find(s=>s.gid===gid).name,time:v.time})));const url=URL.createObjectURL(new Blob([file.bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=file.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);$('#cloud-export-status').textContent='已產生 '+file.count+' 筆品項的 Excel，請確認瀏覽器下載完成。';}catch(e){$('#cloud-export-status').textContent=e.message;}};const pages=Math.max(1,Math.ceil(list.length/50));page=Math.min(page,pages-1);$('#cloud-prev').disabled=page===0;$('#cloud-next').disabled=page===pages-1;$('#cloud-page').textContent=`第 ${page+1} / ${pages} 頁 · ${list.length} 筆`;
  const scopedSources=sources.filter(source=>matchesInventoryScope(source,filters));
  const singleSource=scopedSources.length===1?scopedSources[0]:
   (!busy&&!errors.size&&list.length&&list.every(row=>row.gid===list[0].gid)?list[0]:null);
@@ -136,6 +138,7 @@ export function mountSheets({esc,fmt}){
  async function sync({showDialog=false,initial,previous}={}){
   if(busy||!alive)return;
   busy=true;
+  arrivals.refresh();
   $('#cloud-export').disabled=true;
   $('#cloud-export-status').textContent='正在同步，完成後即可匯出。';
   $('#cloud-refresh').disabled=true;
@@ -208,6 +211,6 @@ export function mountSheets({esc,fmt}){
  const previous=hostedEnabled()&&previousOverview();
  if(previous)showCatalog(previous);else draw();
  sync({initial,previous,showDialog:!initial&&!previous});
- return()=>{alive=false;loadingScreen?.close();loadingScreen=null;window.removeEventListener('erp-synced',onSynced);controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
+ return()=>{alive=false;arrivals.stop();loadingScreen?.close();loadingScreen=null;window.removeEventListener('erp-synced',onSynced);controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
 }
 

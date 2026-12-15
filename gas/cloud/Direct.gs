@@ -31,6 +31,8 @@ function erpDirect(operation,input,token){
  if(operation==='saveLossPeriodSettings')return periodSaveSettings_(input);
  if(operation==='readLossDay')return periodDay_(input);
  if(operation==='completeLossDay')return periodComplete_(input);
+ if(operation==='readArrivals')return arrivalRead_();
+ if(operation==='saveArrival')return arrivalSave_(input);
  if(operation==='readShortage')return input?.view==='summary'?shortageSummary_():shortageRead_();
  if(operation==='saveShortage')return shortageSave_(input);
  if(operation==='readOrderCatalog'&&input?.supplierGrid===true)return erpReceiptGrid_(false,true).catalog;

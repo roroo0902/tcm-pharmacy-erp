@@ -81,6 +81,18 @@ test('daily bulk reads enforce formula, date, duplicate and stock guards and pre
  assert.match(duplicate.error,/沒有可完成/);
 });
 
+test('daily loss lists the current E-column prices, including free items, with no extra batch',()=>{
+ const h=fixture();
+ for(const grid of [h.raw,h.formulas]){
+  grid[2][3]=120.55;grid[3][3]=0;grid[4][3]='';grid[5][3]='NT$ 1,320.50';
+ }
+ const listed=()=>verifiedLossCatalog(h.read(),date).rows.map(r=>r.unitPriceCents);
+ assert.deepEqual([...listed().slice(0,4)],[12055,0,undefined,132050]);
+ assert.ok(h.calls.length<=6);
+ h.raw[2][3]=180;h.formulas[2][3]='=90*2';
+ assert.equal(listed()[0],18000);
+});
+
 test('an empty day skips ledger detail but rechecks the sheet on the next read',()=>{
  const h=fixture();
  h.table[2]=[['2026-12-01'],['2026-12-01'],['2026-12-01']];

@@ -243,7 +243,8 @@ function erpDailyValueGrids_(sources){
    if([4,5].some(k=>typeof item[k]==='string'&&item[k].startsWith('=')&&item[k]===formula[k]))return;
    const guard=formula.slice(4,6).some(v=>typeof v==='string'&&v.startsWith('='));
    if(!guard&&typeof item[5]==='number'&&item[5]!==formula[5])return;
-   rows.push(['',code,'',name,n===0?price:'','',bottles]);
+   // E is for review only. Keep numeric precision, including an explicit 0.
+   rows.push(['',code,'',name,typeof item[3]==='number'?String(item[3]):price,'',bottles]);
    values.push(['',item[0]??'','',item[2]??'']);
    stock.push({bottles:typeof item[5]==='number'?item[5]:null,guard});
   }
@@ -398,16 +399,19 @@ function loss3CommitReadback_(s,requests){
    const r=inventory?['']:[],guards=[];
    for(const cell of cells){
     if(cell.userEnteredValue?.formulaValue){
-     // The daily grid does not consume C/E data or the displayed F date.
+     // C is unused and E is display-only. Leave calculated prices for
+     // the same background refresh as locked stock, without a second write.
      // Formula stock is never writable. Only the new client's read-only
      // display may defer it. Identities, headers and journals cannot wait.
      if(!inventory||rows.length<2||![2,4,5,6].includes(r.length))return;
      if(r.length===6&&draft.deferFormulaStock!==true)return;
-     if(r.length>=5)guards[r.length]=true;
+     if(r.length>=4)guards[r.length]=true;
     }
     const v=value(cell.userEnteredValue);
-    if(typeof v==='number'&&(!inventory||[1,3,6].includes(r.length))&&
-       ['DATE','DATE_TIME','TIME'].includes(cell.userEnteredFormat?.numberFormat?.type))return;
+    if(typeof v==='number'&&['DATE','DATE_TIME','TIME'].includes(cell.userEnteredFormat?.numberFormat?.type)){
+     if(!inventory||[1,3,6].includes(r.length))return;
+     if(r.length===4){r.push('');continue;}
+    }
     r.push(v);
    }
    if(inventory&&(typeof r[1]==='number'||typeof r[3]==='number'))return;
@@ -420,7 +424,7 @@ function loss3CommitReadback_(s,requests){
   if(sh.properties.sheetId!==gid)fail();
   erpSupplierHeaders_(name,rows);
   sheets.set(name,{tab:ref(name),values:rows,formulas});
-  const shown=rows.map((r,n)=>['',String(r[1]??''),'',String(r[3]??''),n?'':r[4],'',String(r[6]??'')]);
+  const shown=rows.map(r=>['',String(r[1]??''),'',String(r[3]??''),String(r[4]??''),'',String(r[6]??'')]);
   grids.set(gid,{values:rows,rows:shown,stock:lossStockRows_(rows,formulas)});
  }
  const enabled=erpRegistryRows_(tables[3],true).sources;
@@ -439,7 +443,9 @@ function loss3CommitReadback_(s,requests){
  for(const row of inputs.status.rows)if(loss3Date_(row[0])===draft.date)latestStatus.set(row[1],row);
  const grid=erpDailyResult_(draft.date,{sources,grids,ledger:inputs.ledger,latestStatus});
  for(const row of grid.loss){
-  if(sheets.get(row.sheet).formulas[row.row-1]?.[6]){
+  const guards=sheets.get(row.sheet).formulas[row.row-1];
+  if(guards?.[4])row.pendingPrice=true;
+  if(guards?.[6]){
    if(!row.error||row.stock!==null||row.posted!==null)fail();
    row.pendingFormula=true;
   }

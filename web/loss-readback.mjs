@@ -6,19 +6,27 @@ export function verifiedLossCatalog(data,date){
   const x=map.get(JSON.stringify([r.name,r.code,r.row]));
   if(!x||x.name!==r.drug)throw Error('品項位置變更，請重新讀取');
   // An RPC can omit null fields. Show the same pending records as the initial JSON.
-  return {...r,bottles:x.stock??null,posted:x.error?null:x.posted??null,postedError:x.error||'',pendingFormula:!!(x.error&&x.pendingFormula)};
+  return {...r,bottles:x.stock??null,posted:x.error?null:x.posted??null,postedError:x.error||'',pendingFormula:!!(x.error&&x.pendingFormula),pendingPrice:!!x.pendingPrice};
  }),readAt:data.readAt,completion:data.completion};
 }
-// Formula cells are locked on both reads. A later display-only refresh
-// cannot replace a booked count, a draft, or an item that has moved.
+// A late formula result can fill in reference prices and locked stock,
+// never a booked count, a draft, or an item that has moved.
 export function fillLossFormulaDisplays(rows,fresh){
  const byId=new Map(fresh.map(row=>[row.id,row]));
  for(const row of rows){
+  const next=byId.get(row.id);
+  const matches=next&&['name','code','drug'].every(k=>row[k]===next[k]);
+  if(row.pendingPrice){
+   row.pendingPrice=false;
+   if(matches&&!next.pendingPrice){
+    row.unitPriceCents=next.unitPriceCents;
+    row.priceWarning=next.priceWarning;
+   }else row.priceWarning='單價待核對';
+  }
   if(!row.pendingFormula)continue;
   row.pendingFormula=false;
-  const next=byId.get(row.id);
-  if(!row.postedError||!next?.postedError||next.pendingFormula||next.posted!==null||
-     !Number.isInteger(next.bottles)||['name','code','drug','postedError'].some(k=>row[k]!==next[k]))continue;
+  if(!matches||!row.postedError||row.postedError!==next.postedError||next.pendingFormula||next.posted!==null||
+     !Number.isInteger(next.bottles))continue;
   row.bottles=next.bottles;
  }
 }

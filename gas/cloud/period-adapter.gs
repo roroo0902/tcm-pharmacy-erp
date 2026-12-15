@@ -43,7 +43,7 @@ function periodInventoryGrids_(ss,sources,{daily=false,sheet}={}){
  }
  const ranges=sources.flatMap(({name},i)=>{
   const last=bounds?.[i],headersOnly=sheet&&name!==sheet;
-  const columns=daily?['B1:B'+last,'D1:D'+last,'E1','F1:G'+last]:
+  const columns=daily?['B1:B'+last,'D1:D'+last,'E1:E'+last,'F1:G'+last]:
    [headersOnly?'B1':'B:B',headersOnly?'D1':'D:D','E1',sheet?'F1:G2':'F:G'];
   return columns.map(range=>titles[i]+range);
  });

@@ -1,6 +1,20 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';import {lossCalculation,createLossLoader,readLossWithTimeout} from '../web/loss-readback.mjs';
 test('readback calculations retain typed total against new posted and stock',()=>{assert.deepEqual(lossCalculation('5',{posted:2,bottles:10}),{delta:'扣 3 瓶',after:'7 瓶',insufficient:false});assert.deepEqual(lossCalculation('1',{posted:2,bottles:10}),{delta:'加回 1 瓶',after:'11 瓶',insufficient:false});assert.equal(lossCalculation('5',{posted:3,bottles:9}).after,'7 瓶');assert.equal(lossCalculation('',{posted:2,bottles:10}).after,'—');assert.equal(lossCalculation('-1',{posted:2,bottles:10}).delta,'數量無效');assert.equal(lossCalculation('1',{posted:null,bottles:10}).delta,'無法核對');});
 
+test('late E formula display is identity checked and never changes the booked count or stock',async()=>{
+ const {fillLossFormulaDisplays,verifiedLossCatalog}=await import('../web/loss-readback.mjs');
+ const date='2026-12-15',sheet='甲單方';
+ const read=()=>verifiedLossCatalog({date,sources:[{name:sheet,gid:1,brand:'甲',category:'單方'}],
+  sheets:{[sheet]:[['','編號','','藥品名稱'],['','','','','','','未拆封'],['','A','','甲藥','','','10']]},
+  loss:[{sheet,row:3,code:'A',name:'甲藥',posted:1,stock:10,pendingPrice:true}]},date).rows[0];
+ for(const [change,expected] of [[{},18000],[{unitPriceCents:0},0],[{code:'B'},undefined],[{id:'1:4'},undefined],[{pendingPrice:true},undefined]]){
+  const r=read();
+  assert.equal(r.pendingPrice,true);
+  fillLossFormulaDisplays([r],[{...r,pendingPrice:false,unitPriceCents:18000,bottles:9,posted:2,...change}]);
+  assert.equal(r.unitPriceCents,expected);assert.equal(r.pendingPrice,false);
+  assert.equal(r.bottles,10);assert.equal(r.posted,1);
+ }
+});
 test('initial JSON and a refresh with omitted nulls agree on pending loss rows and genuine zeros',async()=>{
  const {verifiedLossCatalog}=await import('../web/loss-readback.mjs');
  const date='2026-12-13',sheet='甲單方';

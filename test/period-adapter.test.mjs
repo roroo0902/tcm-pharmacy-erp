@@ -597,6 +597,24 @@ test('formula dates and unused columns retain a fast receipt with guarded stock 
  assert.match(readback.grid.loss.find(l=>l.code==='009').error,/庫存或更新日期/);
  assert.equal(readback.grid.loss.find(l=>l.code==='QA1').posted,4);
 });
+test('the hosted receipt retains reference prices without changing E or waiting on a price formula',()=>{
+ const h=fastLoss(),d=dailyChange();
+ const primary=h.state(source.name),secondary=h.state(h.other.name);
+ primary.values[2][4]=120.55;primary.values[3][4]=0;
+ secondary.values[2][4]=180;secondary.formulas[2]={4:'=90*2'};
+ const p=h.ctx.lossV3Preview(d);
+ const {readback}=h.ctx.lossV3Commit(d,p.token,true);
+ assert.ok(readback);assert.equal(h.rawReads.length,3);
+ const {sheets,loss}=readback.grid;
+ assert.equal(String(sheets[source.name][2][4]),'120.55');
+ assert.equal(String(sheets[source.name][3][4]),'0');
+ assert.equal(sheets[h.other.name][2][4],'');
+ assert.equal(loss.find(r=>r.sheet===h.other.name&&r.row===3).pendingPrice,true);
+ assert.equal(loss.find(r=>r.sheet===source.name&&r.row===3).posted,4);
+ assert.equal(primary.values[2][4],120.55);assert.equal(primary.values[3][4],0);
+ assert.equal(secondary.formulas[2][4],'=90*2');
+ assert.ok(!JSON.stringify(readback).includes('=90*2'));
+});
 test('the hosted receipt reads back actual stored values after the batch, including untouched suppliers and partial completion',()=>{
  const h=fastLoss(),d=dailyChange();
  h.state(source.name).values.push(['','','','缺編號']);
@@ -840,10 +858,13 @@ test('daily catalog batches the required cells, validates formulas, and returns 
  }};
  vm.runInContext(fs.readFileSync('gas/cloud/Direct.gs','utf8'),h.ctx);
  state.formulas[2]=[];state.formulas[2][16]='=999';
+ state.values[2][4]=120.5;state.values[3][4]=0;
  const day=h.ctx.erpDailyLossGrid_({date:dates[2]});
  const {id,ranges,fields}=h.reads[0];
  assert.equal(id,vm.runInContext('LOSS3.inventory',h.ctx));
- assert.deepEqual(ranges,['B1:B4','D1:D4','E1','F1:G4'].map(range=>"'驗收單方'!"+range));
+ assert.deepEqual(ranges,['B1:B4','D1:D4','E1:E4','F1:G4'].map(range=>"'驗收單方'!"+range));
+ assert.equal(day.sheets[source.name][2][4],'120.5');
+ assert.equal(day.sheets[source.name][3][4],'0');
  assert.match(fields,/effectiveFormat/);
  assert.match(fields,/formulaValue/);
  assert.equal([...fields].filter(c=>c==='(').length,[...fields].filter(c=>c===')').length);

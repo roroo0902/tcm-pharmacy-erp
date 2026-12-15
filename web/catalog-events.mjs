@@ -1,5 +1,6 @@
 import {clearCatalogReads} from './recent-read.mjs';
 const WRITE_KEY='tcm-supplier-catalog-write-v1';
+export const isCatalogWrite=event=>event.key===WRITE_KEY&&!!event.newValue;
 globalThis.window?.addEventListener?.('storage',event=>{
  if(event.key===WRITE_KEY||event.key===KEY)clearCatalogReads();
 });

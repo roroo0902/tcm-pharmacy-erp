@@ -14,6 +14,7 @@ import {lossPage} from '../web/loss-pagination.mjs';
 import {lossReasons} from '../web/loss-reasons.mjs';
 import {supplierSelection} from '../web/supplier-catalog.mjs';
 import {protectDraft} from '../web/page-safety.mjs';
+import * as catalogEvents from '../web/catalog-events.mjs';
 
 const today='2026-11-26', date='2026-11-25', actor='驗收員';
 const rows=['科達','天明','富田'].map((brand,index)=>({
@@ -47,8 +48,10 @@ async function mountForm({direct=true,withPrices=false}={}){
  $('#loss-submit-complete').parentElement={parentElement:{querySelectorAll:()=>[{},{}]}};
  const document={getElementById:node,querySelector:$,querySelectorAll:sel=>sel==='.loss-qty'?quantities:sel==='.loss-price'?prices:[],createElement:()=>({})};
  const noop=()=>{};
- const deps={...stockFilters,lossEntryIssue,lossEntryNotice,assertLossAvailable,fillLossFormulaDisplays,lossResultForView,
-  document,localStorage:storage,window:{sessionStorage,addEventListener:noop,removeEventListener:noop},
+ const listeners=new Map(),reads=[];
+ let onRead=()=>({sources:rows,rows,completion:{}});
+ const deps={...stockFilters,isCatalogWrite:catalogEvents.isCatalogWrite,lossEntryIssue,lossEntryNotice,assertLossAvailable,fillLossFormulaDisplays,lossResultForView,
+  document,localStorage:storage,window:{sessionStorage,addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:type=>listeners.delete(type)},
   navigator:{locks:{request:(_key,fn)=>fn()}},
   priceCents,readLossForm,writeLossForm,lossDraft,lossCorrectionReason,lossSheets,lossSlips,lossPage,lossReasons,supplierSelection,protectDraft,
   today:()=>today,lossLayout:'',lossCompletionMarkup:'',LOSS_SHEET:'#',sheetUrl,
@@ -56,7 +59,7 @@ async function mountForm({direct=true,withPrices=false}={}){
   mountLossCompletion:()=>({show:noop,dispose:noop}),createLossResultCheck:()=>noop,showLossCheckResult:noop,
   beginProcessing:()=>({close:noop}),isProcessing:()=>false,createRefreshStatus:()=>({start:noop,finish:noop}),
   createLossLoader:read=>read,readLossWithTimeout:read=>read(),verifiedLossCatalog:data=>data,
-  runDirect:async(method)=>{assert.equal(method,'readDailyLossGrid');return {sources:rows,rows,completion:{}};},
+  runDirect:async(method,input,token,options)=>{assert.equal(method,'readDailyLossGrid');reads.push({input,options});return onRead();},
   directEnabled:()=>direct,operationResult:()=>'',showLossSlips:()=>({close:noop}),
   directReview:(draft,_ask,onSuccess,_message,options)=>previews.push({
    draft,back:options.onReturn,rejected:options.onLossConflict,receiveReply:()=>onSuccess({message:'ok'}),
@@ -104,8 +107,74 @@ async function mountForm({direct=true,withPrices=false}={}){
  await submit();
  assert.equal(previews.length,1,messages.join('\n'));
  const edit=async()=>{assert.ok($('#loss-edit').onclick);$('#loss-edit').onclick();assert.ok(confirmEdit);await confirmEdit();};
- return {$,slips,previews,posted,choose,fill,visible,submit,setPrice,sessionStorage,messages,edit};
+ return {$,slips,previews,posted,choose,fill,visible,submit,setPrice,sessionStorage,messages,edit,reads,
+  setRead(fn){onRead=fn;reads.length=0;},
+  storage(key='tcm-supplier-catalog-write-v1',newValue='now'){listeners.get('storage')({key,newValue});},
+  correct:()=>confirmCorrection(),
+ };
 }
+
+function updatedGrid(posted){
+ return {sources:rows,rows:rows.map(row=>({...row,posted,bottles:10-posted})),completion:{}};
+}
+
+test('another tab writing locks old totals, discards raced replies, and restores inputs from multiple suppliers',async()=>{
+ const f=await mountForm({withPrices:true});
+ await f.previews[0].back();
+ const pending=[];
+ f.setRead(()=>new Promise(resolve=>pending.push(resolve)));
+ f.storage('unrelated');f.storage(undefined,null);
+ assert.equal(f.reads.length,0);
+ f.storage();
+ assert.equal(f.$('#loss-submit-complete').disabled,true);
+ f.visible(0,'2');
+ assert.match(f.$('#loss-table tbody').innerHTML,/class="loss-qty"[^>]*disabled/);
+ f.storage();f.storage();await tick();
+ assert.equal(pending.length,1);
+ assert.deepEqual(f.reads[0],{input:{date},options:{fresh:true}});
+ pending[0](updatedGrid(4));await tick();
+ assert.equal(f.$('#loss-submit-complete').disabled,true);
+ assert.doesNotMatch(f.$('#loss-table tbody').innerHTML,/已入帳累計">4 瓶/);
+ assert.equal(pending.length,2);
+ pending[1](updatedGrid(1));await tick();
+ assert.equal(f.$('#loss-submit-complete').disabled,false);
+ f.visible(0,'2');
+ assert.match(f.$('#loss-table tbody').innerHTML,/已入帳累計">1 瓶/);
+ assert.match(f.$('#loss-table tbody').innerHTML,/class="loss-price"[^>]*value="132.50"/);
+ f.visible(1,'0');
+ assert.equal(f.$('#loss-actor').value,actor);
+ assert.equal(f.posted.length,0);
+});
+
+test('failed cross-tab refresh blocks stale entries until a manual retry succeeds',async()=>{
+ const f=await mountForm();
+ await f.previews[0].back();
+ f.setRead(()=>{throw Error('offline');});
+ f.storage();await tick();
+ f.visible(0,'2');
+ assert.match(f.$('#loss-state-text').textContent,/offline/);
+ assert.match(f.$('#loss-table tbody').innerHTML,/class="loss-qty"[^>]*disabled/);
+ await f.submit();assert.equal(f.previews.length,1);
+ f.setRead(()=>updatedGrid(3));
+ f.$('#loss-refresh').onclick();await tick();
+ assert.equal(f.reads[0].options.fresh,true);
+ assert.equal(f.$('#loss-submit-complete').disabled,false);
+ f.visible(0,'2');
+ assert.match(f.$('#loss-table tbody').innerHTML,/已入帳累計">3 瓶/);
+ assert.doesNotMatch(f.$('#loss-table tbody').innerHTML,/class="loss-qty"[^>]*disabled/);
+});
+
+test('a correction dialog opened before a remote write needs a new preview',async()=>{
+ const f=await mountForm();
+ await f.previews[0].back();
+ f.$('#loss-submit-complete').onclick();
+ f.setRead(()=>updatedGrid(5));f.storage();await tick();
+ f.$('#loss-reason-kind').value='unused';f.correct();await tick();
+ assert.equal(f.previews.length,1);
+ assert.match(f.$('#loss-entry-error').textContent,/重新預覽/);
+ f.visible(1,'0');
+ await f.submit();assert.equal(f.previews.length,2);
+});
 
 test('a rejected fresh attempt can recover its own draft but cannot overwrite a newer attempt',async()=>{
  for(const changed of [false,true]){

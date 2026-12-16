@@ -1,18 +1,4 @@
-// These rules are mounted with the overview so the Google-hosted shell and preview use the same layout.
-export const overviewStyles = `<style>
-#cloud-overview { color:#203b54; background:#fffdf5; }
-#cloud-overview .overview-titlebar,
-#cloud-details .detail-tools { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
-#cloud-overview .overview-titlebar {
- justify-content:space-between; border-bottom:1px solid #d8bf85; padding-bottom:14px;
-}
-#cloud-overview .section-plaque { color:#fff6dc; }
-#cloud-overview .section-plaque img { width:29px; height:34px; }
-#cloud-total { margin:12px 0 5px; font-size:1.1rem; font-weight:700; }
-#cloud-overview #cloud-status { margin:5px 0 14px; border-inline-start:3px solid #648198; }
-#cloud-overview .overview-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 24px; }
-#cloud-overview .cloud-selector-label { margin:0 0 4px; width:100%; }
-.overview-picker { position:relative; min-width:0; }
+export const pickerStyles = `.overview-picker { position:relative; min-width:0; }
 .overview-picker summary {
  display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px;
  padding:8px 14px; cursor:pointer; list-style:none; font-weight:600; background:#fffaf0;
@@ -45,6 +31,22 @@ export const overviewStyles = `<style>
 }
 #cloud-overview .overview-options label:has(:disabled) { color:#666; cursor:default; }
 .overview-options small { margin-inline-start:auto; }
+`;
+// These rules are mounted with the overview so the Google-hosted shell and preview use the same layout.
+export const overviewStyles = `<style>
+#cloud-overview { color:#203b54; background:#fffdf5; }
+#cloud-overview .overview-titlebar,
+#cloud-details .detail-tools { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+#cloud-overview .overview-titlebar {
+ justify-content:space-between; border-bottom:1px solid #d8bf85; padding-bottom:14px;
+}
+#cloud-overview .section-plaque { color:#fff6dc; }
+#cloud-overview .section-plaque img { width:29px; height:34px; }
+#cloud-total { margin:12px 0 5px; font-size:1.1rem; font-weight:700; }
+#cloud-overview #cloud-status { margin:5px 0 14px; border-inline-start:3px solid #648198; }
+#cloud-overview .overview-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 24px; }
+#cloud-overview .cloud-selector-label { margin:0 0 4px; width:100%; }
+${pickerStyles}
 #cloud-overview .overview-search {
  display:block; width:100%; margin:16px 0 0; padding-top:14px; border-top:1px solid #d8bf85; font-size:.94rem;
 }

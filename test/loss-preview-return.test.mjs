@@ -1,3 +1,4 @@
+import {categoryScope} from '../web/category-scope.mjs';
 import * as stockFilters from '../web/stock-filters.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,7 +51,10 @@ async function mountForm({direct=true,withPrices=false}={}){
  const noop=()=>{};
  const listeners=new Map(),reads=[];
  let onRead=()=>({sources:rows,rows,completion:{}});
- const deps={...stockFilters,isCatalogWrite:catalogEvents.isCatalogWrite,lossEntryIssue,lossEntryNotice,assertLossAvailable,fillLossFormulaDisplays,lossResultForView,
+ const deps={...stockFilters,categoryStyles:'',categoryFilter:()=>Object.assign((sources,brand)=>{
+   const brands=[...new Set(sources.map(s=>s.brand))];
+   return {brands,...categoryScope(sources,brands.includes(brand)?brand:brands[0],[])};
+  },{dispose(){}}),isCatalogWrite:catalogEvents.isCatalogWrite,lossEntryIssue,lossEntryNotice,assertLossAvailable,fillLossFormulaDisplays,lossResultForView,
   document,localStorage:storage,window:{sessionStorage,addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:type=>listeners.delete(type)},
   navigator:{locks:{request:(_key,fn)=>fn()}},
   priceCents,readLossForm,writeLossForm,lossDraft,lossCorrectionReason,lossSheets,lossSlips,lossPage,lossReasons,supplierSelection,protectDraft,

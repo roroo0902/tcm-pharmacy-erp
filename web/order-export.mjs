@@ -1,7 +1,7 @@
 import {createXlsx} from './xlsx-export.mjs';
 import {orderKey,orderPrice,sortOrderGrid} from './order-grid-data.mjs';
 import {priceCents} from './receipt-pricing.mjs';
-export function selectOrderExport(rows,quantities,prices,f){return sortOrderGrid(rows.filter(r=>r.brand===f.brand&&r.category===f.category&&(!f.only||quantities.has(orderKey(r)))&&`${r.code} ${r.drug}`.toLowerCase().includes(String(f.query||'').trim().toLowerCase())),quantities,prices,f.sort,f.direction,f.date);}
+export function selectOrderExport(rows,quantities,prices,f){return sortOrderGrid(rows.filter(r=>r.brand===f.brand&&(f.categories?f.categories.includes(r.category):r.category===f.category)&&(!f.only||quantities.has(orderKey(r)))&&`${r.code} ${r.drug}`.toLowerCase().includes(String(f.query||'').trim().toLowerCase())),quantities,prices,f.sort,f.direction,f.date);}
 export function orderExportRows(rows,quantities,prices,f){return selectOrderExport(rows,quantities,prices,f).map(r=>{
  const key=orderKey(r),raw=quantities.get(key)??'',q=Number(raw),valid=raw!==''&&Number.isInteger(q)&&q>=1&&q<=1000000;let p,issue=r.warning||'',price=orderPrice(r,prices),amount='';
  if(raw!==''&&!valid)issue=[issue,'確認訂量待核對'].filter(Boolean).join('；');

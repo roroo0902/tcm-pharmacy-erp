@@ -3,8 +3,9 @@ export function mountOverviewPicker(container, label, unit, onChange) {
  const details = document.createElement('details');
  details.className = 'overview-picker';
  details.name = 'overview-filters';
- details.innerHTML = `<summary aria-labelledby="${container.id}-label ${container.id}-selection"><span id="${container.id}-selection"></span></summary>
-  <div class="overview-options" role="group" aria-labelledby="${container.id}-label"></div>`;
+ const labelId = container.getAttribute?.("aria-labelledby") || container.id+"-label";
+ details.innerHTML = `<summary aria-labelledby="${labelId} ${container.id}-selection"><span id="${container.id}-selection"></span></summary>
+  <div class="overview-options" role="group" aria-labelledby="${labelId}"></div>`;
  container.append(details);
  const summary = details.querySelector('summary');
  const caption = summary.querySelector('span');
@@ -70,5 +71,9 @@ export function mountOverviewPicker(container, label, unit, onChange) {
   details.open = false;
   summary.focus();
  });
+ render.select = value => {
+  selected.clear();
+  if (value) selected.add(value);
+ };
  return render;
 }

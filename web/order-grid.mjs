@@ -1,4 +1,5 @@
-import {stockFilterStyles,filterHeading,sign,categoryButton} from './stock-filters.mjs';
+import {categoryFilter,categoryStyles} from './category-scope.mjs';
+import {stockFilterStyles,filterHeading,sign} from './stock-filters.mjs';
 import {orderLabel} from '../src/order-label.mjs';
 import {preserveLegacyRegistration} from './registration-pending.mjs';
 import {orderAddMarkup,bindOrderAdd} from './order-add.mjs';
@@ -16,7 +17,7 @@ import {periodControls,mountPeriodControls} from './period-controls.mjs?v=google
 import {seedShortage,shortageLinks,clearShortage} from './shortage-handoff.mjs?v=release20261120r1';
 import {watchSupplierCatalog,gridUpdates} from './catalog-events.mjs';
 import {reconcileOrderInputs} from './order-refresh.mjs';
-import {createSupplierLoader,loadOrderGridCatalog,supplierSelection,parseSupplierCatalog} from './supplier-catalog.mjs?v=orderread20261119';
+import {createSupplierLoader,loadOrderGridCatalog,parseSupplierCatalog} from './supplier-catalog.mjs?v=orderread20261119';
 import {directReview,directLog} from './direct-sync.mjs?v=release20261120r1';
 import {csvRows,sheetUrl} from './sheets-data.mjs';
 import {cloudDraft} from '../src/cloud-transaction.mjs';
@@ -36,7 +37,8 @@ export function mountOrderGrid({esc,fmt,ask}){
  let loadingScreen=null;let periodData=null,periodUI,periodReady=false;let shortageSeeded=false,recoveringPrevious=false;const readCatalog=createSupplierLoader(loadOrderGridCatalog);
  const status=t=>{if(alive)$('#order-grid-state').textContent=t;};
  preserveLegacyRegistration(localStorage)?.then(moved=>{if(moved&&alive)showPending();},e=>status(e.message));
- c.innerHTML=`${stockFilterStyles}${supplyLayout}<style>#order-grid td.order-period-loss{white-space:normal;min-width:180px;max-width:300px;line-height:1.6}#order-grid td.order-period-loss details{font-size:13px;line-height:1.7}#order-grid td.order-period-loss summary{cursor:pointer;min-height:44px;padding:8px}#order-grid th,#order-grid td{vertical-align:middle;text-align:right;font-variant-numeric:tabular-nums}#order-grid th:first-child,#order-grid td:first-child,#order-grid th:nth-last-child(-n+2),#order-grid td:nth-last-child(-n+2){text-align:left}#order-grid .sort-heading{color:inherit;background:transparent;border:0;padding:0;font:inherit;white-space:nowrap}#order-grid input{text-align:right;min-width:0;max-width:120px}#order-grid .order-price{width:72px}#order-grid .receipt-quantity{min-width:174px}#order-grid .quantity-stepper{grid-template-columns:26px 64px 26px 16px;gap:6px;width:150px;margin-inline:auto}#order-grid .quantity-stepper input{width:64px;height:34px;min-height:34px;font-size:14px;font-weight:400;padding:4px}#order-grid .quantity-adjust{width:26px;min-width:26px;min-height:28px;height:28px;font-size:18px;border-radius:5px}#order-grid .quantity-clear{height:22px;min-height:22px;padding:0 4px;font-size:12px;justify-self:center}#order-grid th:nth-child(5),#order-grid td:nth-child(5){text-align:center}#order-grid td small{display:block;line-height:20px;font-size:11px}#order-grid .order-price{width:72px;height:34px;min-height:34px;padding:4px 6px;font-size:14px}#order-grid th .sort-heading{width:100%;text-align:inherit}
+ const filterCategories=categoryFilter('order',()=>selectSource());let active=[];
+ c.innerHTML=`${stockFilterStyles}${categoryStyles}${supplyLayout}<style>#order-grid td.order-period-loss{white-space:normal;min-width:180px;max-width:300px;line-height:1.6}#order-grid td.order-period-loss details{font-size:13px;line-height:1.7}#order-grid td.order-period-loss summary{cursor:pointer;min-height:44px;padding:8px}#order-grid th,#order-grid td{vertical-align:middle;text-align:right;font-variant-numeric:tabular-nums}#order-grid th:first-child,#order-grid td:first-child,#order-grid th:nth-last-child(-n+2),#order-grid td:nth-last-child(-n+2){text-align:left}#order-grid .sort-heading{color:inherit;background:transparent;border:0;padding:0;font:inherit;white-space:nowrap}#order-grid input{text-align:right;min-width:0;max-width:120px}#order-grid .order-price{width:72px}#order-grid .receipt-quantity{min-width:174px}#order-grid .quantity-stepper{grid-template-columns:26px 64px 26px 16px;gap:6px;width:150px;margin-inline:auto}#order-grid .quantity-stepper input{width:64px;height:34px;min-height:34px;font-size:14px;font-weight:400;padding:4px}#order-grid .quantity-adjust{width:26px;min-width:26px;min-height:28px;height:28px;font-size:18px;border-radius:5px}#order-grid .quantity-clear{height:22px;min-height:22px;padding:0 4px;font-size:12px;justify-self:center}#order-grid th:nth-child(5),#order-grid td:nth-child(5){text-align:center}#order-grid td small{display:block;line-height:20px;font-size:11px}#order-grid .order-price{width:72px;height:34px;min-height:34px;padding:4px 6px;font-size:14px}#order-grid th .sort-heading{width:100%;text-align:inherit}
 #order-grid th:not(:first-child),#order-grid td:not(:first-child){text-align:center}
 #order-grid tbody td{vertical-align:top;padding-top:16px;padding-bottom:16px;line-height:34px}
 #order-grid tbody td:first-child{line-height:17px}
@@ -114,7 +116,7 @@ export function mountOrderGrid({esc,fmt,ask}){
  <p class="order-entry-intro">留白不訂貨，可跨廠商填寫後整批確認。<br>確認量取代目前本周訂量；訂貨不增加庫存。</p>
  <div class="order-filters">
   ${filterHeading('廠商','order-brand-label')}<div id="order-brands" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="order-brand-label"></div>
-  ${filterHeading('類別','order-category-label')}<div id="order-categories" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="order-category-label"></div>
+  ${filterHeading('類別','order-category-label')}<div id="order-categories" class="category-field" role="group" aria-labelledby="order-category-label"></div>
  </div>
 <form id="order-grid-form"><div class="grid"><label>訂貨日期<input id="og-date" type="date" value="${today()}" max="${today()}" required></label><label>經手人<select id="og-actor" data-staff required disabled><option>正在讀取員工名冊…</option></select></label></div><div class="panelhead receive-tools"><input id="og-search" aria-label="搜尋訂貨品項" placeholder="搜尋藥品名稱或編號"><button type="button" class="secondary" id="og-refresh">同步工作表庫存與單價</button><button type="button" class="secondary" id="og-export" disabled>匯出目前篩選結果</button></div><p id="og-export-status" role="status"></p>${periodControls}<div class="actions"><button type="button" id="og-fill-loss" disabled>將期間耗損量帶入訂量</button></div><p id="og-fill-note" role="status">更新耗損統計後，按「將期間耗損量帶入訂量」，將目前廠商／類別各品項的有效耗損總量填入訂貨草稿。零耗損與待核對品項保留原輸入，搜尋條件不影響帶入範圍。</p><div class="og-list-tools"><label class="check-label"><input type="checkbox" id="og-only">只顯示本次已填品項（目前廠商／類別）</label><a id="og-source" class="button" target="_blank" rel="noopener" hidden>查看原表 ↗</a></div><p id="order-grid-state" role="status">正在讀取廠商與品項…</p><p id="og-changed" class="panel" role="status" hidden>其他分頁已送出異動，請核對最新庫存與單價。 <button class="secondary" type="button" id="og-keep">更新並保留輸入</button></p><p class="muted">點表頭切換升降冪；空白固定置底。只有月日的更新欄以訂貨日期年份排序。按「同步工作表庫存與單價」會以工作表最新單價取代所有本次手動單價，保留已填數量。單價帶入庫存表，可調整本次訂貨價格；不覆寫庫存表單價。</p><div id="og-page-options"><label>每頁顯示<select id="og-page-size"><option value="10">10 項</option><option value="20">20 項</option><option value="30">30 項</option></select></label><span id="og-page-range" role="status"></span></div><div id="og-viewport" class="tablewrap"><table id="order-grid"><thead><tr>${columns.map(([key,label])=>`<th>${key==='brandCategory'?'廠牌／類別':`<button type="button" class="sort-heading" data-og-sort="${key}">${label} ↕</button>${key==='code'?'<br><button type="button" class="sort-heading" data-og-sort="drug">藥名 ↕</button>':''}`}</th>`).join('')}<th>缺藥／缺藥率</th></tr></thead><tbody></tbody></table></div><input id="og-scroll" type="range" min="0" value="0" aria-label="左右捲動訂貨品項表" aria-controls="og-viewport" hidden><nav id="og-pagination" aria-label="藥品清單分頁" hidden><button type="button" class="secondary" id="og-prev">上一頁</button><span id="og-current-page" role="status"></span><button type="button" class="secondary" id="og-next">下一頁</button></nav>${orderAddMarkup}<div id="og-manual-list"></div><div class="actions"><span id="og-recovery-status" role="status"></span><strong id="og-summary" role="status"></strong><button type="button" class="secondary" id="og-clear">清除本次輸入</button><button id="og-submit" disabled>確認並預覽整批訂貨</button></div></form><div id="og-pending"></div><p class="muted">訂單單價與金額保存於 Google 訂貨紀錄；本周訂量同步至各廠商分頁。取消訂貨會還原上一筆有效確認量或原值。每批最多 100 項。</p></section>`;
  const arrivals=mountArrivals(c,$('#order-grid-state'),esc,{rows:()=>rows});
@@ -125,24 +127,24 @@ export function mountOrderGrid({esc,fmt,ask}){
  function applyPeriod(){const map=new Map((periodData?.rows||[]).map(r=>[JSON.stringify([r.sheet,r.code]),r]));for(const r of rows){const p=map.get(JSON.stringify([r.name,r.code]));r.periodLoss=p?.name===r.drug&&Number.isFinite(p.total)?p.total:null;r.periodInfo=p?.name===r.drug?p:null;} }
  $('#og-fill-loss').onclick=()=>{
   if(busy||loadFailed||!periodReady){ $('#og-fill-note').textContent='請先更新耗損統計並完成品項讀取，再帶入訂量。';return; }
-  applyPeriod();const entries=lossOrderEntries(rows,brand,category),overwrites=entries.filter(([k])=>quantities.has(k)).length;
+  applyPeriod();const entries=active.flatMap(s=>lossOrderEntries(rows,brand,s.category)),overwrites=entries.filter(([k])=>quantities.has(k)).length;
   if(!entries.length){$('#og-fill-note').textContent='目前廠商／類別沒有可帶入的有效正數耗損量。';return;}
   const data=periodData,selected=brand+category,selectedBrand=brand,selectedCategory=category,selectedRows=rows;
   const apply=()=>{if(!alive||busy||loadFailed||periodData!==data||!periodReady||rows!==selectedRows||brand!==selectedBrand||category!==selectedCategory){if(alive)$('#og-fill-note').textContent='資料已變動，請重新帶入。';return;}orderEdited();for(const [k,q] of entries)quantities.set(k,q);draw();$('#og-fill-note').textContent=selected+'：已將 '+entries.length+' 項期間耗損帶入訂量。零耗損及待核對品項保留原輸入；尚未送出訂貨。';};
   if(overwrites)ask('<p>將 '+esc(selected)+' 的 '+entries.length+' 項耗損量帶入訂量，其中 '+overwrites+' 項會覆蓋已填訂量。其他品項保持原值。</p>',apply,'帶入期間耗損量');else apply();
  };
- function exportFilters(){return {brand,category,query:$('#og-search').value,only:$('#og-only').checked,sort,direction,date:$('#og-date').value};}
+ function exportFilters(){return {brand,category,categories:active.map(s=>s.category),query:$('#og-search').value,only:$('#og-only').checked,sort,direction,date:$('#og-date').value};}
  $('#og-export').onclick=()=>{if(busy||loadFailed)return;try{const file=exportOrder(rows,quantities,prices,exportFilters()),url=URL.createObjectURL(new Blob([file.bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=file.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);$('#og-export-status').textContent='已產生 '+file.count+' 筆訂貨品項的 Excel；僅匯出，未送出訂貨。';}catch(e){$('#og-export-status').textContent=e.message;}};
  function draw(){if(!alive)return;manualList();
   applyPeriod();
   const heading=$('[data-og-sort="periodLoss"]');if(heading)heading.textContent=(periodData?.period.label||'期間耗損量')+' ↕';
-  const selection=supplierSelection(sources,brand,category);({brand,category}=selection);const brands=selection.brands,cats=selection.categories;
+  const selection=filterCategories(sources,brand);active=selection.active;({brand,category}=selection);const brands=selection.brands;
   const link=$('#og-source');
   link.hidden=!selection.source;
   if(selection.source)link.href=sheetUrl(selection.source);
   else link.removeAttribute('href');
   $('#order-brands').innerHTML=brands.map(b=>sign(b,brand,'brand',esc)).join('');
-  $('#order-categories').innerHTML=cats.map(k=>categoryButton(k,category,esc)).join('');
+
   const list=selectOrderExport(rows,quantities,prices,exportFilters());
   const pageCount=Math.max(1,Math.ceil(list.length/pageSize));
   page=Math.min(page,pageCount);
@@ -169,7 +171,7 @@ export function mountOrderGrid({esc,fmt,ask}){
  async function load(syncPrices=false,catalog){if(busy){status('正在讀取 '+brand+category+'…');return;}
   const readComplete=!catalog&&updates.startRead();
   if(updates.pending&&!catalog)periodUI?.refresh();
-  busy=true;loadFailed=false;refreshStatus.start();summary();status('正在讀取 '+(brand+category||'廠商與品項')+'…');try{if(!isProcessing())loadingScreen=beginProcessing({reading:true,compact:true,catalogMessage:'正在向 Google 讀取'+(brand+category||'廠商與品項')+'的最新庫存與單價…'});const data=catalog?parseSupplierCatalog(catalog):await readCatalog();if(!alive)return;reconcileOrderInputs(rows,data.rows,quantities,prices);sources=data.sources;rows=arrivals.apply(data.rows);if(!shortageSeeded){seedShortage('order',rows,quantities,orderKey);shortageSeeded=true;}if(syncPrices===true)prices.clear();draw();if(readComplete)readComplete();const selected=rows.filter(r=>r.brand===brand&&r.category===category);status(brand+category+'已更新，共 '+selected.length+' 項；'+new Date().toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei'})+'。數量已保留，庫存與金額已更新。');}catch(e){loadFailed=true;status('讀取失敗：'+e.message+'；已填內容仍保留，請按重新讀取工作表重試。');}finally{loadingScreen?.close();loadingScreen=null;busy=false;if(alive){refreshStatus.finish(!loadFailed);summary();}}}
+  busy=true;loadFailed=false;refreshStatus.start();summary();status('正在讀取 '+(brand+category||'廠商與品項')+'…');try{if(!isProcessing())loadingScreen=beginProcessing({reading:true,compact:true,catalogMessage:'正在向 Google 讀取'+(brand+category||'廠商與品項')+'的最新庫存與單價…'});const data=catalog?parseSupplierCatalog(catalog):await readCatalog();if(!alive)return;reconcileOrderInputs(rows,data.rows,quantities,prices);sources=data.sources;rows=arrivals.apply(data.rows);if(!shortageSeeded){seedShortage('order',rows,quantities,orderKey);shortageSeeded=true;}if(syncPrices===true)prices.clear();draw();if(readComplete)readComplete();const selected=rows.filter(r=>active.some(s=>s.name===r.name));status(brand+category+'已更新，共 '+selected.length+' 項；'+new Date().toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei'})+'。數量已保留，庫存與金額已更新。');}catch(e){loadFailed=true;status('讀取失敗：'+e.message+'；已填內容仍保留，請按重新讀取工作表重試。');}finally{loadingScreen?.close();loadingScreen=null;busy=false;if(alive){refreshStatus.finish(!loadFailed);summary();}}}
  function resetPage(){page=1;draw();}
  function turnPage(offset){
   page+=offset;
@@ -179,7 +181,7 @@ export function mountOrderGrid({esc,fmt,ask}){
  $('#og-prev').onclick=()=>turnPage(-1);
  $('#og-next').onclick=()=>turnPage(1);
  $('#og-page-size').onchange=e=>{pageSize=Number(e.target.value);resetPage();};
- function selectSource(){ $('#og-search').value='';$('#og-only').checked=false;resetPage();if(!busy&&!loadFailed)status(brand+category+'共 '+rows.filter(r=>r.brand===brand&&r.category===category).length+' 項，已保留訂量。');}
+ function selectSource(){ $('#og-search').value='';$('#og-only').checked=false;resetPage();if(!busy&&!loadFailed)status(brand+category+'共 '+rows.filter(r=>active.some(s=>s.name===r.name)).length+' 項，已保留訂量。');}
  const recoveryStatus=(text,{untilEdit=false}={})=>{
   if(!alive)return;
   resetOrderNotice=untilEdit;
@@ -419,7 +421,7 @@ export function mountOrderGrid({esc,fmt,ask}){
    }
   });
  }
- $('#order-brands').onclick=e=>{const b=e.target.closest('[data-brand]');if(b){brand=b.dataset.brand;selectSource();}};$('#order-categories').onclick=e=>{const b=e.target.closest('[data-category]');if(b){category=b.dataset.category;selectSource();}};$('#og-search').oninput=resetPage;$('#og-only').onchange=resetPage;$('#og-date').onchange=draw;$('#og-refresh').onclick=()=>{if(!busy)load(true);};$('#og-clear').onclick=()=>{orderEdited();quantities.clear();prices.clear();manualLines=[];draw();};c.querySelectorAll('[data-og-sort]').forEach(b=>b.onclick=()=>{const key=b.dataset.ogSort;direction=sort===key&&direction==='asc'?'desc':'asc';sort=key;resetPage();});
+ $('#order-brands').onclick=e=>{const b=e.target.closest('[data-brand]');if(b){brand=b.dataset.brand;selectSource();}};$('#og-search').oninput=resetPage;$('#og-only').onchange=resetPage;$('#og-date').onchange=draw;$('#og-refresh').onclick=()=>{if(!busy)load(true);};$('#og-clear').onclick=()=>{orderEdited();quantities.clear();prices.clear();manualLines=[];draw();};c.querySelectorAll('[data-og-sort]').forEach(b=>b.onclick=()=>{const key=b.dataset.ogSort;direction=sort===key&&direction==='asc'?'desc':'asc';sort=key;resetPage();});
  $('#order-grid-form').addEventListener('invalid',e=>{
   const field=e.target;
   recoveryStatus((field.getAttribute('aria-label')||field.closest('label')?.firstChild?.textContent||'訂貨欄位')+'：'+field.validationMessage);
@@ -547,5 +549,5 @@ export function mountOrderGrid({esc,fmt,ask}){
    });
   }
  });
- const syncPeriod=()=>periodUI.refresh();window.addEventListener('erp-synced',syncPeriod);const stopCatalogWatch=watchSupplierCatalog(()=>{load();periodUI.refresh();},window,updates.changed);return protectDraft(()=>{alive=false;arrivals.stop();loadingScreen?.close();loadingScreen=null;scrollResize.disconnect();periodUI.dispose();window.removeEventListener('erp-synced',syncPeriod);stopCatalogWatch();},()=>quantities.size>0||prices.size>0||manualLines.length>0);
+ const syncPeriod=()=>periodUI.refresh();window.addEventListener('erp-synced',syncPeriod);const stopCatalogWatch=watchSupplierCatalog(()=>{load();periodUI.refresh();},window,updates.changed);return protectDraft(()=>{alive=false;filterCategories.dispose();arrivals.stop();loadingScreen?.close();loadingScreen=null;scrollResize.disconnect();periodUI.dispose();window.removeEventListener('erp-synced',syncPeriod);stopCatalogWatch();},()=>quantities.size>0||prices.size>0||manualLines.length>0);
 }

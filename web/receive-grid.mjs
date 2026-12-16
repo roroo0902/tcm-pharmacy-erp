@@ -1,4 +1,5 @@
-import {stockFilterStyles,filterHeading,sign,categoryButton} from './stock-filters.mjs';
+import {categoryFilter,categoryStyles} from './category-scope.mjs';
+import {stockFilterStyles,filterHeading,sign} from './stock-filters.mjs';
 import {receiptEntryDialog} from './receipt-entry-dialog.mjs';
 import {beginProcessing,isProcessing,showReceiptReviewWarning} from './processing-screen.mjs';
 import {createRefreshStatus} from './refresh-status.mjs';
@@ -9,7 +10,7 @@ import {lookupPostedTransaction,recoverPendingTransaction} from './pending-recov
 import {chooseReceiptMode} from './receipt-choice.mjs';
 import {seedShortage,shortageLinks,clearShortage} from './shortage-handoff.mjs?v=release20261120r1';
 import {watchSupplierCatalog,gridUpdates} from './catalog-events.mjs';
-import {loadReceiptGridCatalog,supplierSelection,parseSupplierCatalog} from './supplier-catalog.mjs?v=receiptread20261119';
+import {loadReceiptGridCatalog,parseSupplierCatalog} from './supplier-catalog.mjs?v=receiptread20261119';
 import {priceCents,money,pricingTotal} from './receipt-pricing.mjs?v=compact20261030';
 import {quantitySteppers} from './quantity-stepper.mjs?v=stepper20261029';
 import {directEnabled,directReview,directLog} from './direct-sync.mjs?v=release20261120r1';
@@ -34,7 +35,7 @@ export function mountReceiptGrid({esc,fmt,ask}){
  const c=document.querySelector('#content'),$=s=>c.querySelector(s),abort=new AbortController(),quantities=new Map(),prices=new Map();
  // Ownership is scoped to this mounted form, never written into a pending transaction.
  let ownedNormalReceipt=null,activePreview=null;
- let rows=[],sources=[],source=null,brand='',category='',sort='code',direction='asc',alive=true,loading=false,loadFailed=false,ticket=0,pending=null,checkingPending=false;
+ let rows=[],sources=[],brand='',category='',sort='code',direction='asc',alive=true,loading=false,loadFailed=false,ticket=0,pending=null,checkingPending=false;
  let shortageSeeded=false,shortageHandoff=null;
  let resetStatusOnEdit=false;
  const status=(text,{untilEdit=false}={})=>{
@@ -46,7 +47,8 @@ export function mountReceiptGrid({esc,fmt,ask}){
   ownedNormalReceipt=null;
   if(resetStatusOnEdit&&!loading&&!loadFailed)catalogStatus();
  }
- c.innerHTML=`${stockFilterStyles}${supplyLayout}<style>
+ const filterCategories=categoryFilter('receipt',()=>selected());let active=[];
+ c.innerHTML=`${stockFilterStyles}${categoryStyles}${supplyLayout}<style>
 #receipt-process[hidden]{display:none}
 #receipt-grid .receipt-price-control{display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
 #receipt-grid .receipt-price-unit{flex:none;line-height:34px}
@@ -152,20 +154,20 @@ export function mountReceiptGrid({esc,fmt,ask}){
  <div class="receipt-heading"><h2><span class="receipt-crates" aria-hidden="true"><i></i></span>進貨登錄</h2><a class="secondary" href="#items">＋ 新增品項</a><div class="receipt-sync"><button type="button" id="receipt-refresh" class="secondary">重新讀取工作表</button></div></div>
  <p id="receipt-summary" role="status"></p><p id="receipt-state" role="status">正在讀取共用廠商與品項…</p><p id="receipt-changed" class="panel" role="status" hidden>其他分頁已送出異動，請核對最新庫存與單價。 <button class="secondary" type="button" id="receipt-keep">更新並保留輸入</button></p>
  <form id="receipt-form"><div class="receipt-fields"><label>進貨日期<input id="receipt-date" type="date" value="${today()}" max="${today()}" required></label><label>經手人<select id="receipt-actor" data-staff required disabled><option value="">正在讀取員工名冊…</option></select></label></div>
- <div class="receipt-filters"><div>${filterHeading('廠商','receipt-brand-label')}<div id="receipt-brands" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="receipt-brand-label"></div></div><div>${filterHeading('類別','receipt-category-label')}<div id="receipt-categories" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="receipt-category-label"></div></div></div>
+ <div class="receipt-filters"><div>${filterHeading('廠商','receipt-brand-label')}<div id="receipt-brands" class="order-tabs stock-filter-tabs" role="group" aria-labelledby="receipt-brand-label"></div></div><div>${filterHeading('類別','receipt-category-label')}<div id="receipt-categories" class="category-field" role="group" aria-labelledby="receipt-category-label"></div></div></div>
  <label class="receipt-list-search">藥品清單<input id="receipt-search" type="search" aria-label="搜尋進貨品項" placeholder="搜尋藥品名稱或編號"></label>
  <div id="receipt-page-options"><label>每頁顯示<select id="receipt-page-size"><option value="10">10 項</option><option value="20">20 項</option><option value="30">30 項</option></select></label><label>排序<select id="receipt-mobile-sort">${[['code','藥品編號'],['quantity','進貨數量'],['bottles','未拆封瓶數'],['updated','原表更新欄']].map(([key,label])=>['asc','desc'].map(dir=>`<option value="${key}:${dir}">${label} ${dir==='asc'?'↑':'↓'}</option>`).join('')).join('')}</select></label><span id="receipt-page-range" role="status"></span></div><div class="tablewrap"><table id="receipt-grid"><thead><tr><th><button type="button" class="sort-heading" data-sort="code">藥品／編號 ↑</button></th><th>廠牌／類別</th><th class="num"><button type="button" class="sort-heading" data-sort="bottles">未拆封瓶數 ↕</button></th><th class="receipt-quantity"><button type="button" class="sort-heading" data-sort="quantity">本次實收 ↕</button></th><th class="receipt-price-cell">單價（元／瓶）</th><th class="num">進貨小計（元）</th><th class="num">入庫後瓶數</th><th><button type="button" class="sort-heading" data-sort="updated">原表更新欄 ↕</button></th><th>缺藥標記／率</th></tr></thead><tbody></tbody></table></div><nav id="receipt-pagination" aria-label="藥品清單分頁" hidden><button type="button" class="secondary" id="receipt-prev">上一頁</button><span id="receipt-current-page" role="status"></span><button type="button" class="secondary" id="receipt-next">下一頁</button></nav><div class="receipt-footer"><button id="receipt-submit" disabled>預覽本次進貨</button><div class="actions"><button type="button" class="secondary" id="receipt-clear">清除本次輸入</button><span id="receipt-pending-status" role="status"></span><button type="button" id="receipt-process" hidden>處理上一筆進貨</button></div></div></form><div id="receipt-pending"></div><p class="muted">先在站內核對各品項原庫存、進貨量與入庫後瓶數，再按「確認入帳」。進貨只增加本次填入數量。重新讀取工作表會更新庫存與原表單價，保留已填數量及手動單價。單價由原表 E 欄帶入；確認入帳後，有填單價的進貨品項會同步更新 E 欄。留白不清除原表價格，0 為零元。金額依輸入單價計算，未另計稅額、折扣或運費。</p></section>`;
- const arrivals=mountArrivals(c,$('#receipt-state'),esc,{rows:()=>rows,review:true,scope:()=>source?[source.name]:[]});
+ const arrivals=mountArrivals(c,$('#receipt-state'),esc,{rows:()=>rows,review:true,scope:()=>active.map(s=>s.name)});
  const warnPreview=(message,onReview)=>{
   if(alive&&!isProcessing())showReceiptReviewWarning(message,onReview);
  };
  let page=1,pageSize=10;
  function draw(){
   if(!alive)return;
-  const selection=supplierSelection(sources,brand,category);({brand,category,source}=selection);
+  const selection=filterCategories(sources,brand);active=selection.active;({brand,category}=selection);
   $('#receipt-brands').innerHTML=selection.brands.map(b=>sign(b,brand,'brand',esc)).join('');
-  $('#receipt-categories').innerHTML=selection.categories.map(k=>categoryButton(k,category,esc)).join('');
-  const query=$('#receipt-search').value.trim().toLowerCase(),list=sortReceiptRows(rows.filter(r=>r.name===source?.name&&`${r.drug} ${r.code}`.toLowerCase().includes(query)),quantities,sort,direction);
+
+  const query=$('#receipt-search').value.trim().toLowerCase(),list=sortReceiptRows(rows.filter(r=>active.some(s=>s.name===r.name)&&`${r.drug} ${r.code}`.toLowerCase().includes(query)),quantities,sort,direction);
   const pageCount=Math.max(1,Math.ceil(list.length/pageSize));
   page=Math.min(page,pageCount);
   const start=(page-1)*pageSize;
@@ -184,7 +186,7 @@ export function mountReceiptGrid({esc,fmt,ask}){
   c.querySelectorAll('.receipt-qty').forEach(input=>input.parentElement.querySelector('.quantity-clear').insertAdjacentHTML('beforebegin','<span class="quantity-unit">瓶</span>'));
   summary();
  }
- const catalogStatus=()=>status(`${source?.name||'尚無分類'} · ${rows.filter(r=>r.name===source?.name).length} 項 · 共 ${sources.length} 個分類 · ${quantities.size?'已保留數量；':''}單價依原表 E 欄帶入，手動修改以欄位標示為準`);
+ const catalogStatus=()=>status(`${category?brand+category:'尚無分類'} · ${rows.filter(r=>active.some(s=>s.name===r.name)).length} 項 · 共 ${sources.length} 個分類 · ${quantities.size?'已保留數量；':''}單價依原表 E 欄帶入，手動修改以欄位標示為準`);
  // Use the first matching row for display, like Array.find. The preview still
  // checks the full list for duplicates and invalid codes before any submission.
  const summaryRows=new Map();
@@ -577,7 +579,7 @@ export function mountReceiptGrid({esc,fmt,ask}){
  $('#receipt-page-size').onchange=e=>{pageSize=Number(e.target.value);resetPage();};
  const selected=()=>{$('#receipt-search').value='';resetPage();if(!loading&&!loadFailed)catalogStatus();};
  $('#receipt-brands').onclick=e=>{const b=e.target.closest('[data-brand]');if(b){brand=b.dataset.brand;selected();}};
- $('#receipt-categories').onclick=e=>{const b=e.target.closest('[data-category]');if(b){category=b.dataset.category;selected();}};
+
  $('#receipt-search').oninput=resetPage;$('#receipt-refresh').onclick=()=>{if(!loading)load(true,{showDialog:true,compact:true});};
  $('#receipt-search').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)e.preventDefault();};
  // User edits invalidate earlier-form ownership even if the value is later re-entered identically.
@@ -649,5 +651,5 @@ export function mountReceiptGrid({esc,fmt,ask}){
    await send(d,undefined,reusable?prepared:undefined);
   }catch(e){status(e.message);warnPreview(e.message);}
  };
- const stopCatalogWatch=watchSupplierCatalog(load,window,updates.changed);const sync=event=>{if(event.detail?.refreshed!==load)load();};draw();showPending();window.addEventListener('erp-synced',sync);load(false,{showDialog:true,retryTransient:true}).then(()=>{if(alive)openEntry();});return protectDraft(()=>{alive=false;arrivals.stop();closeEntry?.();closeCatalogScreen();stopCatalogWatch();ticket++;abort.abort();window.removeEventListener('erp-synced',sync);},()=>quantities.size>0||prices.size>0);
+ const stopCatalogWatch=watchSupplierCatalog(load,window,updates.changed);const sync=event=>{if(event.detail?.refreshed!==load)load();};draw();showPending();window.addEventListener('erp-synced',sync);load(false,{showDialog:true,retryTransient:true}).then(()=>{if(alive)openEntry();});return protectDraft(()=>{alive=false;filterCategories.dispose();arrivals.stop();closeEntry?.();closeCatalogScreen();stopCatalogWatch();ticket++;abort.abort();window.removeEventListener('erp-synced',sync);},()=>quantities.size>0||prices.size>0);
 }

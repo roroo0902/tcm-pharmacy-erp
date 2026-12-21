@@ -82,31 +82,34 @@ function advice(row,key,peers,esc){
 }
 
 export function checkDialog(row,all,esc,{stale=false,syncing=false}={}){
- const paused=stale||syncing;
  const keys=checksFor(row);
  const peers=keys.includes('duplicate')?relatedRows(all,row):[];
  const issues=keys.map(key=>{
   const {column,label}=checkType(key),address=column+row.row;
-  const url=paused?'':checkLink(row,key);
-  const related=key==='duplicate'&&!paused?peers.map(peer=>
-   `<div class="ic-location">${icon('duplicate')}另一筆<button type="button" class="ic-peer" data-check-peer="${esc(peer.id)}">${esc(peer.drug)} · B${peer.row} ${icon('next')}</button></div>`).join(''):'';
+  const url=stale?'':checkLink(row,key);
+  const related=key==='duplicate'&&!stale?peers.map(peer=>
+   `<div class="ic-location">${icon('duplicate')}另一筆<button type="button" class="ic-peer" ${syncing?'disabled':`data-check-peer="${esc(peer.id)}"`}>${esc(peer.drug)} · ${syncing?'…':'B'+peer.row} ${icon('next')}</button></div>`).join(''):'';
   return `<div class="ic-issue ${color(key)}">
    <strong>${icon(key)}${key==='format'?'瓶數格式異常':label}</strong>
    <p>${advice(row,key,peers,esc)}</p>
   </div>
-  ${url?`<div class="ic-location">${icon('grid')}原表位置<b>${esc(row.name)} · ${address}</b></div>${related}`:''}`;
+  ${url?`<div class="ic-location">${icon('grid')}${syncing?'同步中…':'原表位置'}<b>${esc(row.name)} · ${syncing?'…':address}</b></div>${related}`:''}`;
  }).join('');
- const links=paused?'':keys.map(key=>{
+ const links=stale?'':keys.map(key=>{
   const url=checkLink(row,key);
-  return url?`<a class="ic-open" href="${esc(url)}" target="_blank" rel="noopener noreferrer">前往原表 ${checkType(key).column}${row.row}${icon('open')}</a>`:'';
+  if(!url)return '';
+  const label=`前往原表 ${checkType(key).column}${row.row}${icon('open')}`;
+  return syncing
+   ? `<span class="ic-open" role="status"><span class="ic-size" aria-hidden="true">${label}</span><span>同步中…</span></span>`
+   : `<a class="ic-open" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
  }).join('');
- return `<div class="ic-identity">
+ const details=`<div class="ic-identity">
   <span class="ic-herb${row.category==='複方'?' ic-mix':''}" aria-hidden="true"></span>
   <div><h4>${esc(row.drug)}<small>${esc(row.code||'未填編號')}</small></h4><p>${esc(row.brand)} ／ ${esc(row.category)}</p></div>
  </div>
- ${paused?`<p class="ic-notice" role="status">${syncing?'資料同步中，確認品項後即可定位。':'這是上次的資料，請重新同步後再定位。'}</p>`:''}
- ${issues}
- <div class="ic-actions"><button type="button" data-check-close>關閉</button>${links}</div>`;
+ ${stale?'<p class="ic-notice" role="status">這是上次的資料，請重新同步後再定位。</p>':''}
+ ${issues}`;
+ return {details,links};
 }
 
 // Keep lookups scoped to the latest snapshot, including peers outside the
@@ -119,22 +122,26 @@ export function mountChecks(root,esc,onSelect,signal,isSyncing){
  dialog.innerHTML=`<div class="ic-head">
    <h3 id="ic-title"><img src="./web/assets/inventory-card-warning.png" alt="">核對明細</h3>
    <button type="button" class="ic-close" data-check-close aria-label="關閉視窗">${icon('close')}</button>
-  </div><div class="ic-body"></div>`;
+  </div><div class="ic-body"><div class="ic-details"></div>
+    <div class="ic-actions"><button type="button" data-check-close>關閉</button><div class="ic-links"></div></div>
+  </div>`;
  root.append(dialog);
- const body=dialog.querySelector('.ic-body');
- let selected='',expanded=false,rows=[],errors=new Map(),current,origin,markup='',scope;
+ const details=dialog.querySelector('.ic-details'),links=dialog.querySelector('.ic-links');
+ let selected='',expanded=false,rows=[],errors=new Map(),current,origin,markup,scope;
  const lookup=id=>rows.find(r=>r.id===id);
 
  function show(row){
   if(!row?.warning)return;
+  const switched=row.id!==current?.id;
   current=row;
   const next=checkDialog(row,rows,esc,{stale:errors.has('catalog')||errors.has(row.gid),syncing:isSyncing()});
-  if(next!==markup){
-   body.innerHTML=next;
-   markup=next;
-   dialog.scrollTop=0;
-   if(dialog.open)dialog.querySelector('.ic-close').focus({preventScroll:true});
-  }
+  // Keep both close buttons in place even if a refresh completes mid-click.
+  const active=document.activeElement;
+  if(next.details!==markup?.details)details.innerHTML=next.details;
+  if(next.links!==markup?.links)links.innerHTML=next.links;
+  markup=next;
+  if(switched)dialog.scrollTop=0;
+  if(dialog.open&&(switched||!active?.isConnected))dialog.querySelector('.ic-close').focus({preventScroll:true});
   if(!dialog.open)dialog.showModal();
  }
  function paintControls({matching,partial}){
@@ -162,8 +169,9 @@ export function mountChecks(root,esc,onSelect,signal,isSyncing){
    const row=lookup(current.id);
    if(row?.warning&&row.code===current.code&&row.drug===current.drug&&row.name===current.name)show(row);
    else{
-    current=null;markup='';
-    body.innerHTML='<p role="status">品項已更新，請關閉後重新查看清單。</p><div class="ic-actions"><button type="button" data-check-close>關閉</button></div>';
+    current=null;markup=null;
+    details.innerHTML='<p role="status">品項已更新，請關閉後重新查看清單。</p>';
+    links.replaceChildren();
     dialog.querySelector('.ic-close').focus();
    }
   }
@@ -187,7 +195,7 @@ export function mountChecks(root,esc,onSelect,signal,isSyncing){
  dialog.addEventListener('close',()=>{
   // A native close event may arrive after the user has already moved on.
   if(dialog.open)return;
-  current=null;markup='';
+  current=null;markup=null;
   if(document.activeElement!==document.body&&!dialog.contains(document.activeElement))return;
   const old=root.querySelector(`[data-check-id="${origin}"]`);
   (old||root.querySelector('#cloud-detail-title'))?.focus({preventScroll:true});

@@ -106,6 +106,7 @@ export const checkStyles=`<style>
 .ic-location b {margin-left:auto;color:#1b354d;font-size:15px;text-align:right;max-width:68%}
 #content .ic-dialog .ic-peer {margin-left:auto;min-height:35px;color:#235c85;text-decoration:underline;text-underline-offset:3px;font-weight:600;max-width:70%;text-align:right}
 .ic-actions {display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:20px}
+.ic-links {display:contents}
 #content .ic-actions button,#content .ic-actions .ic-open {
  display:inline-flex;justify-content:center;align-items:center;gap:6px;padding:0 14px;min-height:43px;
  border-radius:6px;font-size:15px;color:#314c60;font-weight:550;background:linear-gradient(#fffdf7,#f5ecd8);border:1px solid #c9b68c;
@@ -113,6 +114,10 @@ export const checkStyles=`<style>
 }
 #content .ic-actions .ic-open {background:linear-gradient(150deg,#2b506e,#1c3a54);color:white;border-color:#17324b;box-shadow:0 2px #13283c}
 #content .ic-actions .ic-open:hover {background:#315b7c}
+#content .ic-actions span.ic-open {position:relative;pointer-events:none;background:#f1eee6;color:#475867;border-color:#cdc4b1;box-shadow:none}
+.ic-open .ic-size {visibility:hidden;display:inline-flex;align-items:center;gap:6px}
+.ic-open .ic-size + span {position:absolute}
+#content .ic-dialog .ic-peer:disabled {cursor:default;text-decoration:none;color:#64717a}
 #content .ic-actions button:hover {background:#faefd3}
 @media(min-width:761px) and (max-width:1420px) {
  #cloud-table .overview-grid td.overview-warning {padding-inline:4px}

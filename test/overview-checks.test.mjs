@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSheet} from '../web/sheets-data.mjs?v=stockread20261119';
 import {overviewTable} from '../web/overview-table.mjs';
+import {checkChart,checkDialog as renderDialog} from '../web/overview-checks.mjs';
+
+const checkDialog=(...args)=>{
+ const {details,links}=renderDialog(...args);
+ return details+links;
+};
 
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const rows=parseSheet([
@@ -29,25 +35,25 @@ test('actionable badges show all checks without taking over column or mobile sor
  assert.doesNotMatch(overviewTable([rows.at(-1)],options),/data-check-id=/);
 });
 
-test('an incomplete catalog marks old badges and the modal cannot link to a stale cell',async()=>{
+test('an incomplete catalog marks old badges and the modal cannot link to a stale cell',()=>{
  const out=overviewTable(rows,{...options,errors:new Map([['catalog','離線']])});
  assert.match(out,/舊資料・同步失敗/);
- const {checkDialog}=await import('../web/overview-checks.mjs');
  const detail=checkDialog(rows[0],rows,esc,{stale:true});
  assert.match(detail,/重新同步/);
  assert.doesNotMatch(detail,/href=|data-check-peer/);
 });
 
-test('a pending catalog refresh pauses source links and peer navigation until identity is confirmed',async()=>{
- const {checkDialog}=await import('../web/overview-checks.mjs');
+test('a pending catalog refresh pauses source links and peer navigation until identity is confirmed',()=>{
  const detail=checkDialog(rows[1],rows,esc,{syncing:true});
  assert.match(detail,/同步中/);
  assert.match(detail,/負庫存/);
  assert.doesNotMatch(detail,/href=|data-check-peer|原表位置/);
+ assert.equal((detail.match(/class="ic-size"/g)||[]).length,2);
+ assert.match(detail,/class="ic-peer" disabled/);
 });
 
-test('distribution separates affected item count from issue count and supports zero, selection and partial sync',async()=>{
- const {checkChart}=await import('../web/overview-checks.mjs');
+test('distribution separates affected item count from issue count and supports zero, selection and partial sync',()=>{
+
  const out=checkChart(rows,'negative');
  assert.match(out,/5 筆.*6 項缺失/);
  assert.match(out,/data-check-type="negative"[^>]*aria-pressed="true"/);
@@ -60,8 +66,7 @@ test('distribution separates affected item count from issue count and supports z
  assert.doesNotMatch(checkChart([rows[0]],''),/NaN|Infinity/);
 });
 
-test('modal escapes raw cell contents, links B and G independently, and uses same-tab peers outside the search',async()=>{
- const {checkDialog}=await import('../web/overview-checks.mjs');
+test('modal escapes raw cell contents, links B and G independently, and uses same-tab peers outside the search',()=>{
  const detail=checkDialog(rows[1],[...rows,{...rows[2],gid:91,id:'91:4',drug:'他頁'}],esc);
  assert.match(detail,/演練&amp;單方/);
  assert.match(detail,/目前.*-4 瓶/);

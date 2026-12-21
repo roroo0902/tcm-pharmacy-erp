@@ -65,9 +65,9 @@ export function mountSheets({esc,fmt}){
  document.addEventListener('keyup',event=>{
   if(event.key==='Tab')closeOtherPickers(event);
  },{signal:controller.signal});
- const arrivals=mountArrivals(content,$('#cloud-status'),esc,{redraw:draw});
+ const arrivals=mountArrivals(content,$('#cloud-status'),esc,{redraw:()=>draw({keepScroll:true})});
  const checks=mountChecks(content,esc,()=>{statusFilter='warning';filterChanged();},controller.signal,()=>busy);
- function draw(){if(!alive)return;
+ function draw({keepScroll=false}={}){if(!alive)return;
  const brands=renderBrands([...new Set(sources.map(s=>s.brand))]);
  const forBrands=s=>matchesInventoryScope(s,{brands});
  const categoriesOf=groups=>[...new Set(groups.filter(forBrands).map(s=>s.category))];
@@ -104,12 +104,14 @@ export function mountSheets({esc,fmt}){
  });
  if(focusedCard)content.querySelector('[data-cloud-filter="'+focusedCard+'"]').focus({preventScroll:true});
  const activeSort=table.contains(document.activeElement)?document.activeElement:null;
- const scroll=table.querySelector('.tablewrap')?.scrollLeft;
+ const previousWrap=table.querySelector('.tablewrap');
+ const left=previousWrap?.scrollLeft,top=keepScroll&&previousWrap?.scrollTop;
  table.innerHTML=list.length
   ? overviewTable(list.slice(page*50,page*50+50),{sortKey,sortDirection,errors,esc})
   : `<div class="empty">${busy?'正在讀取…':errors.size===sources.length?'目前無法取得來源資料，請稍後重新同步。':'沒有符合的藥品。'}</div>`;
  const wrap=table.querySelector('.tablewrap');
- if(wrap&&scroll)wrap.scrollLeft=scroll;
+ if(wrap&&left)wrap.scrollLeft=left;
+ if(wrap&&top)wrap.scrollTop=top;
  if(activeSort?.dataset.checkId)table.querySelector('[data-check-id="'+activeSort.dataset.checkId+'"]')?.focus({preventScroll:true});
  if(activeSort?.matches('[data-overview-sort]'))table.querySelector('[data-overview-sort]')?.focus({preventScroll:true});
  if(activeSort?.dataset.sort)table.querySelector('[data-sort="'+activeSort.dataset.sort+'"]')?.focus({preventScroll:true});
@@ -198,7 +200,7 @@ export function mountSheets({esc,fmt}){
     $('#cloud-status').textContent=errors.has('catalog')?'廠商設定讀取失敗：'+errors.get('catalog')+'；保留上次資料，請重新同步。'
      :errors.size?`有 ${errors.size} 個分頁同步失敗；成功分頁已更新，舊資料已標示。`
      :`已同步 ${sources.length} 個分頁 · ${time(readAt)}`;
-    draw();
+    draw({keepScroll:true});
    }
   }
  }

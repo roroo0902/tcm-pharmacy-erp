@@ -42,6 +42,7 @@ export function arrivalLegacyRows_(groups){
 // zero-quantity delivery without an explicit manual decision.
 export function arrivalLegacyDecision_(entry,mode,used=[],paper=null){
  const {g,line,exact}=entry;
+ if(line.sheetConfirmed)throw Error('請在「舊單實收」E 欄改填或清空實收瓶數');
  const base={key:g.key,code:line.code,mode};
  if(!['exact','confirm','reopen'].includes(mode)||!!line.confirmed!==(mode==='reopen'))throw Error('此品項的核對狀態已變更');
  if(mode==='reopen')return {...base,used:[],paper:null};

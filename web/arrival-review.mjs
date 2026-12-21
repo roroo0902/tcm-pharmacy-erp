@@ -95,7 +95,7 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
   show('<h3>'+esc(b.dataset.arrivalName)+' · 訂貨與到貨紀錄</h3><p>'+esc(list[0].g.sheet)+' ／ '+esc(list[0].line.code)+' · 依最新有效訂單顯示。分批到貨合併計算，結單前不計缺藥率。</p>'+
    list.map(({g,line})=>{
     const done=g.closed||line.confirmed;
-    const origin=line.confirmed?(line.automatic?' · 自動配對':line.paper?' · 依舊單核對':' · 人工配對'):'';
+    const origin=line.confirmed?(line.sheetConfirmed?' · 舊單實收 E'+line.sheetRow:line.automatic?' · 自動配對':line.paper?' · 依舊單核對':' · 人工配對'):'';
     return `<div class="ar-row"><span>${esc(g.date)} · ${ident(g.id)}<small>訂 ${line.quantity} 瓶 · ${done?'到 '+line.received+' 瓶'+origin:'尚未結單'}</small></span><b>${describe(g,line)}</b>${done?line.choices.map(c=>'<small>進貨 '+esc(c.date)+' · '+ident(c.id)+'　'+c.quantity+' 瓶</small>').join(''):''}</div>`;
    }).join(''));
  }

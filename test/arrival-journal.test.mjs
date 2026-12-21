@@ -12,7 +12,10 @@ function simulated(){
  const add=(id,action,q,reverses)=>logs[action.includes('訂貨')?'orders':'inventory'].push([id,JSON.stringify({time:'2026-12-16T05:00:00Z',draft:{id,action,date:'2026-12-16',reverses,lines:[{sheet,name,code,quantity:q}]}})]);
  const projected=[];
  const projection={getSheetId:()=>123,getMaxRows:()=>50,getLastRow:()=>1+projected.length,getRange:()=>({getDisplayValues:()=>[['分頁與編號','藥品名稱','訂購量','實到量','狀態','訂貨日','訂單編號']]})};
- const ss={getSheets:()=>Object.keys(logs).map((t,i)=>({getName:()=>t,getSheetId:()=>i})),getSheetByName:t=>t==='缺藥比對'?projection:logs[t]?{getSheetId:()=>904295010}:null};
+ const inputRows=[];
+ const manual={getLastRow:()=>inputRows.length+1,getSheetId:()=>998,
+  getRange:(r,c,h,w)=>{assert.deepEqual([r,c,h,w],[2,1,inputRows.length,11]);return {getValues:()=>inputRows}}};
+ const ss={getSheets:()=>Object.keys(logs).map((t,i)=>({getName:()=>t,getSheetId:()=>i})),getSheetByName:t=>t==='缺藥比對'?projection:t==='舊單實收'&&inputRows.length?manual:logs[t]?{getSheetId:()=>904295010}:null};
  const ctx=vm.createContext({ERP:{orders:'orders',inventory:'inventory',log:'inventory',orderLog:'orders'},
   LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},Session:{getActiveUser:()=>({getEmail:()=>''})},
   SpreadsheetApp:{openById:()=>ss},Utilities:{DigestAlgorithm:{},Charset:{},computeDigest:(_,s)=>createHash('sha256').update(s).digest(),base64EncodeWebSafe:b=>b.toString('base64')},
@@ -37,7 +40,7 @@ function simulated(){
  const read=()=>ctx.arrivalRead_();
  const status=()=>{const r=arrivalFields(arrivalIndex(read().groups),{code,name:sheet,drug:name});return [r.stockout,r.shortage]};
  const input=(used,kind='close')=>({operationId:'AR-'+randomUUID(),key:read().groups[0].key,revision:read().revision,kind,used});
- return {code,add,read,status,input,save:ctx.arrivalSave_,sync:ctx.arrivalSync_,after:ctx.arrivalAfterCommit_,logs,projected};
+ return {code,add,read,status,input,save:ctx.arrivalSave_,sync:ctx.arrivalSync_,after:ctx.arrivalAfterCommit_,logs,projected,inputRows};
 }
 test('journal starts absent and handles partial, reopen, completion, reversal and cancellation',()=>{
  const {add,status,save,input,code,logs}=simulated();
@@ -174,4 +177,70 @@ test('legacy journal rejects stale, repeated or altered allocations and whole-or
  const fresh=request(exact());save(fresh);
  assert.throws(()=>save({...fresh,items:[]}),/衝突/);
  assert.equal(read().groups[0].closed,false);
+});
+
+const inputHeader='廠商分頁|編號|藥品名稱|訂購（瓶）|實收（瓶）|核對結果|缺藥率|訂貨日|訂單編號|比對列|有效實收'.split('|');
+const sheetLine=(code,n='',validated=n)=>['模擬單方',code,'樣品'+code,5,n,'','','2026-11-18','o',0,validated];
+
+test('manual sheets distinguish blanks from zero and survive edits, reordering and projection refreshes',()=>{
+ const {add,logs,inputRows,read,item,sync,view,request,save}=historical();
+ add('o','訂貨',{A:5,B:5,C:5,D:5,E:5,F:5});
+ inputRows.push(inputHeader,sheetLine('B',0),sheetLine('A'),sheetLine('C',2),sheetLine('D',5),sheetLine('E',8),sheetLine('F',-3,''));
+ const original=JSON.stringify(logs);
+ const display=code=>arrivalFields(arrivalIndex(read().groups),{code,name:'模擬單方',drug:'樣品'+code});
+ assert.equal(read().manualUrl,'https://docs.google.com/spreadsheets/d/inventory/edit#gid=998');
+ for(const [code,flag,pct] of [['A','待核對',''],['B','缺藥','100%'],['C','部分缺藥','60%'],['D','到齊','0%'],['E','到齊','0%'],['F','待核對','']]){
+  const row=display(code);
+  assert.deepEqual([row.stockout,row.shortage],[flag,pct]);
+ }
+ assert.equal(item('B').line.sheetRow,3);
+ assert.equal(legacyReason(item('C')),'已在試算表核對');
+ assert.throws(()=>legacyDraft(item('C'),[]),/E 欄/);
+ assert.throws(()=>save(request([{key:item('C').g.key,code:'C',mode:'reopen',used:[],paper:null}])),/E 欄/);
+ const stale=request([legacyDraft(item('A'),['2'])]);
+ inputRows[2]=sheetLine('A',4);
+ assert.throws(()=>save(stale),/已有更新/);
+ assert.equal(display('A').shortage,'20%');
+ sync();
+ assert.match(view('A')[1],/^=IFERROR\(XLOOKUP\(ROW\(\),'舊單實收'!\$J\$3:\$J,'舊單實收'!\$K\$3:\$K/);
+ assert.match(view('A')[2],/ISNUMBER\(D2\)/);
+ assert.match(view('F')[2],/ISNUMBER\(D7\)/);
+ inputRows[2]=sheetLine('A');sync();
+ assert.equal(display('A').stockout,'待核對');
+ assert.equal(JSON.stringify(logs),original);
+});
+
+test('a manual input binds to the original order only, and never replaces a web decision',()=>{
+ const {add,inputRows,read,item,sync,view,request,save}=historical();
+ add('o','訂貨',{A:5,B:5});
+ inputRows.push(inputHeader,sheetLine('A',2),sheetLine('B'));
+ save(request([legacyDraft(item('B'),['1'])]));
+ assert.match(view('A')[1],/舊單實收/);
+ assert.deepEqual(view('B'),[5,1,'部分缺藥']);
+ inputRows[2]=sheetLine('B',4);sync();
+ assert.equal(item('B').line.received,1);
+ assert.equal(item('B').line.sheetRow,undefined);
+ add('new','訂貨',{A:5},'2026-12-19');sync();
+ assert.deepEqual(view('A'),[5,'','待到貨']);
+ assert.equal(read().groups[0].lines[0].sheetRow,undefined);
+ add('cancel','取消訂貨',{A:5},'2026-12-20','new');sync();
+ assert.match(view('A')[1],/舊單實收/);
+ assert.equal(item('A').line.received,2);
+});
+
+test('ambiguous, mismatched and invalid manual cells do not close an order',()=>{
+ const {add,inputRows,read,item}=historical();
+ add('o','訂貨',{A:5});
+ inputRows.push(inputHeader,sheetLine('A',2),sheetLine('A',2));
+ assert.equal(item('A').line.confirmed,undefined);
+ inputRows.pop();
+ for(const [index,value] of [[0,'另一分頁'],[1,'另一編號'],[2,'另一藥名'],[3,4],[7,'2026-11-19'],[8,'other'],[10,'']]){
+  inputRows[1]=sheetLine('A',2);inputRows[1][index]=value;
+  assert.equal(item('A').line.confirmed,undefined);
+ }
+ for(const n of [-1,'2',true,1.2,null,NaN,Infinity]){
+  inputRows[1]=sheetLine('A',n);assert.equal(item('A').line.confirmed,undefined);
+ }
+ inputRows[0]=['無效欄位'];
+ assert.throws(read,/表頭/);
 });

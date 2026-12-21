@@ -1,7 +1,19 @@
 // A delivery is finalized per order and supplier sheet. The derived view is updated with the journal.
 const ARRIVAL_LOG='藥庫_到貨結單';
 const ARRIVAL_LEGACY_BEFORE='2026-12-15T15:38:00.000Z';
-function arrivalGroups_(orders,receipts,events){
+const ARRIVAL_MANUAL='舊單實收';
+// This sheet is a fixed list of historical orders. E is the only input. K
+// rejects invalid values (including formula results); empty is distinct from 0.
+function arrivalManualRead_(){
+ const tab=SpreadsheetApp.openById(ERP.inventory).getSheetByName(ARRIVAL_MANUAL);
+ if(!tab)return {rows:[]};
+ const last=tab.getLastRow();
+ if(last<2||last>10000)throw Error('舊單實收範圍異常，請檢查工作表');
+ const [header,...rows]=tab.getRange(2,1,last-1,11).getValues();
+ if(header.join('|')!=='廠商分頁|編號|藥品名稱|訂購（瓶）|實收（瓶）|核對結果|缺藥率|訂貨日|訂單編號|比對列|有效實收')throw Error('舊單實收表頭不符，請檢查第 2 列');
+ return {rows,url:'https://docs.google.com/spreadsheets/d/'+ERP.inventory+'/edit#gid='+tab.getSheetId()};
+}
+function arrivalGroups_(orders,receipts,events,manual=[]){
  const live=(list,action,reverse)=>{
   const undone=new Set(list.filter(e=>e.draft.action===reverse).map(e=>e.draft.reverses));
   const seen=new Set();
@@ -14,7 +26,12 @@ function arrivalGroups_(orders,receipts,events){
  const id=(...fields)=>JSON.stringify(fields);
  const valid=l=>l.sheet&&l.code&&l.name&&Number.isSafeInteger(l.quantity)&&l.quantity>0&&!l.manual&&
   !/^QA(?:[-_]|\d{8})/i.test(l.code)&&!/^校正專用/.test(l.sheet)&&!/不供調劑|驗收專用|非藥品/.test(l.name);
- const groups=new Map(),supply=new Map(),byItem=new Map(),latest=new Map(),byLine=new Map();
+ const groups=new Map(),supply=new Map(),byItem=new Map(),latest=new Map(),byLine=new Map(),inputs=new Map();
+ manual.forEach(([sheet,code,name,quantity,received,,,date,order,,validated],i)=>{
+  const key=id(order,sheet,code);
+  // Duplicate rows must never apply the first (or last) amount by accident.
+  inputs.set(key,inputs.has(key)?null:{name,quantity,received,validated,date,row:i+3});
+ });
  for(const e of events){
   if(e.kind==='legacy'){
    for(const entry of e.items)byLine.set(id(entry.key,entry.code),{...entry,operationId:e.operationId});
@@ -49,7 +66,16 @@ function arrivalGroups_(orders,receipts,events){
    g.byItem=true;
    for(const line of g.lines){
     const item=byLine.get(id(g.key,line.code));
-    if(!item)continue;
+    if(!item){
+     const match=inputs.get(id(g.id,g.sheet,line.code));
+     if(!match||match.name!==line.name||match.quantity!==line.quantity||match.date!==g.date)continue;
+     line.sheetRow=match.row;
+     const n=match.received;
+     if(Number.isSafeInteger(n)&&n>=0&&n===match.validated){
+      line.received=n;line.confirmed=true;line.sheetConfirmed=true;
+     }
+     continue;
+    }
     line.decisionId=item.operationId;
     if(item.mode==='reopen')continue;
     const links=item.used.map(([rid,n])=>({lot:supply.get(id(id(g.sheet,line.code,line.name),rid)),n}));
@@ -101,12 +127,13 @@ function arrivalGroups_(orders,receipts,events){
 function arrivalState_(){
  const t=shortageReadTables_(ERP.inventory,[ERP.log,ARRIVAL_LOG]);
  const orders=shortageReadTables_(ERP.orders,[ERP.orderLog])[ERP.orderLog];
- const events=t[ARRIVAL_LOG],groups=arrivalGroups_(orders,t[ERP.log],events);
+ const manual=arrivalManualRead_(),events=t[ARRIVAL_LOG],groups=arrivalGroups_(orders,t[ERP.log],events,manual.rows);
  const revision=Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(groups),Utilities.Charset.UTF_8));
- return {groups,revision,events,orders,receipts:t[ERP.log]};
+ return {groups,revision,events,orders,receipts:t[ERP.log],manual};
 }
 function arrivalRead_(){
- const {groups,revision}=arrivalState_();return {groups,revision};
+ const {groups,revision,manual}=arrivalState_();
+ return manual.url?{groups,revision,manualUrl:manual.url}:{groups,revision};
 }
 function arrivalCheck_(g,kind,used){
  if(g?.byItem)throw Error('歷史訂單請改用「舊單核對」，逐項確認實收');
@@ -169,7 +196,7 @@ function arrivalSave_(input){
     {updateCells:{start:{sheetId,rowIndex:0,columnIndex:0},rows:[row(['事件編號','資料JSON','更新時間'])],fields:'userEnteredValue'}});
   }
   requests.push({appendCells:{sheetId,rows:[row([operationId,data,now])],fields:'userEnteredValue'}});
-  const after=arrivalGroups_(state.orders,state.receipts,[...state.events,JSON.parse(data)]);
+  const after=arrivalGroups_(state.orders,state.receipts,[...state.events,JSON.parse(data)],state.manual.rows);
   requests.push(...arrivalProjection_(ss,after));
   Sheets.Spreadsheets.batchUpdate({requests},ERP.inventory);
   return {operationId};
@@ -179,6 +206,13 @@ function arrivalSave_(input){
 // Derived data only. J:O is the one-time archive of old handwritten values.
 const ARRIVAL_INDEX='缺藥比對';
 const ARRIVAL_HEADERS=['分頁與編號','藥品名稱','訂購量','實到量','狀態','訂貨日','訂單編號'];
+// J resolves the current index row from the entire original order identity.
+// Keep both cells live on every rebuild, even after a quantity was entered.
+function arrivalManualCells_(row){
+ const got="=IFERROR(XLOOKUP(ROW(),'舊單實收'!$J$3:$J,'舊單實收'!$K$3:$K,\"\",0),\"\")";
+ const status='=IF(ISNUMBER(D'+row+'),IF(D'+row+'=0,"缺藥",IF(D'+row+'<C'+row+',"部分缺藥","到齊")),"待核對")';
+ return [got,status].map(formulaValue=>({userEnteredValue:{formulaValue}}));
+}
 function arrivalProjection_(ss,groups){
  const tab=ss.getSheetByName(ARRIVAL_INDEX);
  if(!tab||tab.getRange(1,1,1,7).getDisplayValues()[0].join('|')!==ARRIVAL_HEADERS.join('|'))throw Error('缺藥比對表頭異常，請先核對');
@@ -187,7 +221,13 @@ function arrivalProjection_(ss,groups){
  if(rows.length+1>max)requests.push({appendDimension:{sheetId,dimension:'ROWS',length:rows.length+1-max}});
  const range=(startRowIndex,endRowIndex)=>({sheetId,startColumnIndex:0,endColumnIndex:7,startRowIndex,endRowIndex});
  const cell=v=>v===''?{}:{userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:v}};
- if(rows.length)requests.push({updateCells:{range:range(1,rows.length+1),rows:rows.map(r=>({values:r.map(cell)})),fields:'userEnteredValue'}});
+ const linked=new Set(arrivalLegacyRows_(groups).filter(r=>r.line.sheetRow).map(r=>r.g.sheet+'|'+r.line.code));
+ const data=rows.map((r,i)=>{
+  const values=r.map(cell);
+  if(linked.has(r[0]))values.splice(3,2,...arrivalManualCells_(i+2));
+  return {values};
+ });
+ if(rows.length)requests.push({updateCells:{range:range(1,rows.length+1),rows:data,fields:'userEnteredValue'}});
  if(last>rows.length+1)requests.push({repeatCell:{range:range(rows.length+1,last),cell:{},fields:'userEnteredValue'}});
  return requests;
 }

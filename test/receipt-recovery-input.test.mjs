@@ -1,3 +1,4 @@
+import {formatStockDate} from '../web/stock-date.mjs';
 import {categoryScope} from '../web/category-scope.mjs';
 import {gridUpdates} from '../web/catalog-events.mjs';
 import * as stockFilters from '../web/stock-filters.mjs';
@@ -62,7 +63,7 @@ async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer
  };
  const deps={cloudDraft,localStorage,directLog,directReview,csvRows:JSON.parse};
  const recover=new Function(...Object.keys(deps),sourceOf('pending-recovery.mjs')+'\nreturn {lookupPostedTransaction,recoverPendingTransaction}')( ...Object.values(deps));
- const mountDeps={mountArrivals:()=>({apply:rows=>rows,stop(){}}),arrivalCell:row=>row.stockout||row.shortage||"",...stockFilters,categoryStyles:'',categoryFilter:()=>Object.assign((sources,brand)=>{
+ const mountDeps={formatStockDate,mountArrivals:()=>({apply:rows=>rows,stop(){}}),arrivalCell:row=>row.stockout||row.shortage||"",...stockFilters,categoryStyles:'',categoryFilter:()=>Object.assign((sources,brand)=>{
    const brands=[...new Set(sources.map(s=>s.brand))];
    return {brands,...categoryScope(sources,brands.includes(brand)?brand:brands[0],[])};
   },{dispose(){}}),receiptEntryDialog:()=>()=>{},...deps,...recover,receiptKey:lookupKey,receiptLines,sortReceiptRows,receiptPrice,priceCents,money,pricingTotal,
@@ -79,6 +80,15 @@ async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer
   qty:(v,i=0)=>{const {qty}=inputs[i];qty.value=v;qty.oninput();},price:(v,i=0)=>{const {price}=inputs[i];price.value=v;price.oninput();},links,
   submit:()=>$('#receipt-form').onsubmit({preventDefault(){}}),recover:()=>$('#receipt-process').onclick(),ledger:d=>ledger.push(d),stock:()=>stock,race:f=>{afterWrite=f}};
 }
+
+test('進貨桌機欄位與手機庫存明細顯示相同的 MM/DD',async()=>{
+ const f=await fixture({catalog:[{...row,updated:'2026-01-09'}]});
+ try {
+  const html=f.$('#receipt-grid tbody').innerHTML;
+  assert.match(html,/<dt>原表更新欄<\/dt><dd>01\/09<\/dd>/);
+  assert.match(html,/data-label="原表更新欄">01\/09<\/td>/);
+ } finally { f.close(); }
+});
 
 test('editing one receipt line updates amounts and stock without rescanning all rows per visible cell',async()=>{
  const catalog=Array.from({length:100},(_,i)=>({...row,code:'ITEM-'+i,unitPriceCents:18000}));

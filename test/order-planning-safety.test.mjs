@@ -7,6 +7,7 @@ import * as orders from '../src/orders.mjs';
 import {cloudDraft} from '../src/cloud-transaction.mjs';
 import {lossOrderEntries} from '../web/loss-order-fill.mjs';
 import * as sort from '../web/order-sort.mjs';
+import {formatStockDate} from '../web/stock-date.mjs';
 import {protectDraft} from '../web/page-safety.mjs';
 
 const code='QA20261120A', date='2026-01-19';
@@ -53,7 +54,7 @@ function mountHarness({historical=[], directReview}={}){
    const node=$('qty:'+m[1]);node.dataset={qty:m[1]};node.value=m[2];return node;
   });
  };
- const deps={orderLabel,...pricing,...orders,...sort,protectDraft,document:{querySelector:$},localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},navigator:{locks:{request:async(_k,f)=>f()}},planningLayout:'',installPlanningMobile:()=>{},
+ const deps={formatStockDate,orderLabel,...pricing,...orders,...sort,protectDraft,document:{querySelector:$},localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},navigator:{locks:{request:async(_k,f)=>f()}},planningLayout:'',installPlanningMobile:()=>{},
   SOURCES:[source],ORDER_ENDPOINT:'fixture-disabled',today:()=>date,SHEET_ID:'other',cloudDraft,directReview,directEnabled:()=>Boolean(directReview),
   fetch:async()=>({ok:true,headers:{get:()=> 'text/csv'},text:async()=>''}),csvRows:()=>[['','編號']],
   runDirect:(name)=>{assert.equal(name,'readLossPlanning');return reply();}};
@@ -61,6 +62,16 @@ function mountHarness({historical=[], directReview}={}){
  const unmount=mount({esc:String,fmt:String,ask:(html,run,confirmLabel,cancelLabel)=>modals.push({html,run,confirmLabel,cancelLabel})});
  return {$,modals,store,unmount,reply:f=>{reply=f;}};
 }
+test('批次訂貨規劃將不含年份的原表更新日期補足兩位數',async()=>{
+ const h=mountHarness();
+ try{
+  await new Promise(setImmediate);
+  const values=grid();values[2][5]='3/8';
+  h.reply(async()=>({values}));
+  await h.$('#order-load').onclick();
+  assert.match(h.$('#order-table').innerHTML,/data-label="原表更新欄">03\/08<\/td>/);
+ }finally{h.unmount();}
+});
 test('real planning handlers block stale apply/confirmation, retain manual entry and re-enable after success',async()=>{
  const h=mountHarness(),{$}=h;
  const id=c=>orders.calculateOrderRows(grid(),source,options).rows.find(r=>r.code===c).id;

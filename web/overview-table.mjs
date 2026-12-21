@@ -1,3 +1,4 @@
+import {formatStockDate} from './stock-date.mjs';
 import {arrivalCell} from './arrival-fields.mjs';
 const columns = [
   ['code', '編號', 'overview-code'],
@@ -24,7 +25,7 @@ function renderRow(row, esc, stale) {
     esc([row.brand, row.category].filter(Boolean).join('／') || '—'),
     price,
     esc(row.stockRaw || '未填') + (Number.isFinite(row.bottles) ? ' 瓶' : ''),
-    esc(row.updated || '未填'),
+    esc(formatStockDate(row.updated) || '未填'),
     arrivalCell(row,esc,'status'),
     arrivalCell(row,esc,'rate'),
     warning + (stale ? '<span class="pill out">舊資料・同步失敗</span>' : '')

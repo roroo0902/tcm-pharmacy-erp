@@ -41,8 +41,8 @@ export function mountSheets({esc,fmt}){
  </section>
  <section class="panel" id="cloud-source-panel">
   <h2>來源與同步狀態</h2><div id="cloud-sources"></div><details><summary>資料來源與排序說明</summary>
-   <p class="muted">開啟此頁時讀取，停留頁面每 ${directEnabled()?directPollMs()/1000:60} 秒重新讀取。原表更新欄僅有月／日者照原樣顯示，同步時間不代表實際盤點時間。單價取自原表 E 欄，庫存以原表 G 欄「未拆封」瓶數為準。</p>
-   <p class="muted">點選上方統計卡可切換明細，保留搜尋、廠商與類別條件。點選欄位標題可切換升冪／降冪。完整日期依年月日排序，只有月／日者以今年（${sortYear} 年）排序。空白或無效值固定置底。</p>
+   <p class="muted">開啟此頁時讀取，停留頁面每 ${directEnabled()?directPollMs()/1000:60} 秒重新讀取。原表更新欄以 MM/DD 顯示。同步時間不代表實際盤點時間。單價取自原表 E 欄，庫存以原表 G 欄「未拆封」瓶數為準。</p>
+   <p class="muted">點選上方統計卡可切換明細，保留搜尋、廠商與類別條件。點選欄位標題可切換升冪／降冪。原表有年份時依完整日期排序，只有月／日者以今年（${sortYear} 年）排序。空白或無效值固定置底。</p>
    <p class="muted">查詢內容直接從 Google 讀取，不寫入公開 GitHub 程式庫或單機帳本。${directEnabled()?'請先登入獲准使用藥庫的 Google 帳號。':'若原表停止公開分享，此查詢會停止，需另設登入授權。'}</p>
   </details>
  </section>`;

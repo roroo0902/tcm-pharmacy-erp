@@ -79,7 +79,7 @@ export function mountSheets({esc,fmt}){
   (!busy&&!errors.size&&list.length&&list.every(row=>row.gid===list[0].gid)?list[0]:null);
  $('#cloud-original').href=singleSource?sheetUrl(singleSource):`https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`;
  $('#cloud-detail-title').textContent=inventoryLabels[statusFilter]+'明細 · '+list.length+' 筆';
- checks.update({all,matching,errors,partial:errors.size>0||!snapshots.size&&busy});
+ checks.update({all,matching,errors,warning:statusFilter==='warning',partial:errors.size>0||!snapshots.size&&busy});
  const focusedCard=document.activeElement?.dataset?.cloudFilter;
  const bottleTotal=matching.reduce((sum,row)=>sum+(row.bottles??0),0);
  const scope=brands.length||categories.length||q?'篩選結果':'全藥庫';

@@ -121,7 +121,7 @@ export function mountChecks(root,esc,onSelect,signal){
   </div><div class="ic-body"></div>`;
  root.append(dialog);
  const body=dialog.querySelector('.ic-body');
- let selected='',expanded=false,rows=[],errors=new Map(),current,origin,markup='';
+ let selected='',expanded=false,rows=[],errors=new Map(),current,origin,markup='',scope;
  const lookup=id=>rows.find(r=>r.id===id);
 
  function show(row){
@@ -136,8 +136,7 @@ export function mountChecks(root,esc,onSelect,signal){
   }
   if(!dialog.open)dialog.showModal();
  }
- function update({all,matching,errors:failed,partial}){
-  rows=all;errors=failed;
+ function paintControls({matching,partial}){
   const active=document.activeElement;
   const focused=tools.contains(active)||chart.contains(active)?active:null;
   const type=checkType(selected);
@@ -151,6 +150,10 @@ export function mountChecks(root,esc,onSelect,signal){
    const button=root.querySelector(selector);
    (button&&!button.disabled?button:root.querySelector('[data-check-toggle]'))?.focus({preventScroll:true});
   }
+ }
+ function update(data){
+  rows=data.all;errors=data.errors;scope=data;
+  paintControls(scope);
   if(dialog.open&&current){
    const row=lookup(current.id);
    if(row?.warning&&row.code===current.code&&row.drug===current.drug&&row.name===current.name)show(row);
@@ -170,7 +173,8 @@ export function mountChecks(root,esc,onSelect,signal){
   else if('checkClose' in d)dialog.close();
   else if('checkToggle' in d){
    expanded=!expanded;
-   onSelect();
+   if(scope.warning)paintControls(scope);
+   else onSelect();
   }else if('checkType' in d || 'checkClear' in d){
    selected=d.checkType&&selected!==d.checkType?d.checkType:'';
    onSelect();

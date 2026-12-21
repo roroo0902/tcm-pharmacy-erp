@@ -1,5 +1,13 @@
-import {arrivalCell,arrivalDefaults,arrivalFields,arrivalIndex,arrivalStatus} from './arrival-fields.mjs';
+import {arrivalResult_} from '../src/arrival-summary.mjs';
+import {arrivalPercent,arrivalCell,arrivalDefaults,arrivalFields,arrivalIndex} from './arrival-fields.mjs';
 import {runDirect} from './direct-sync.mjs?v=release20261120r1';
+import {markCatalogWrite} from './catalog-events.mjs';
+
+// K/L may already have changed even if the server reply was interrupted.
+async function writeArrivals(operation,input){
+ try{return await runDirect(operation,input,undefined,{fresh:true});}
+ finally{markCatalogWrite();}
+}
 
 export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,photo=false}={}){
  let index=null,data,seq=0,alive=true,saving=false,failed=false;
@@ -37,17 +45,17 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
   }
   redraw?.();
  }
- async function refresh(open=false,check=null){
+ async function refresh(open=false,check=null,rebuild=false){
   if(!alive)return;
   const ticket=++seq;
   info.textContent='正在比對訂貨及進貨…';button.disabled=true;
   try{
-   const state=await runDirect('readArrivals',null,undefined,{fresh:true});
+   const state=rebuild?await writeArrivals('syncArrivals',null):await runDirect('readArrivals',null,undefined,{fresh:true});
    if(!alive||ticket!==seq)return;
    if(!state?.revision||!Array.isArray(state.groups))throw Error('請重新整理網頁');
    if(check&&!state.groups.some(g=>g.key===check.key&&g.revision===check.operationId&&g.closed===(check.kind==='close')))throw Error('結單結果待確認，請重新核對');
    failed=false;data=state;index=arrivalIndex(state.groups);paint();
-   info.textContent=check?(check.kind==='close'?'已結單並更新缺藥率。':'已重新開啟，暫不計入缺藥率。'):review?'分批到貨請等最後一批再結單。':'缺藥率採最近 10 次已結單訂貨，點數字查看紀錄。';
+   info.textContent=check?(check.kind==='close'?'已結單並更新缺藥率。':'已重新開啟，缺藥率暫時留白。'):review?'最後一批入帳後，再核對到貨。':'當筆缺藥率＝缺少瓶數 ÷ 訂購瓶數。點比例可查明細。';
    if(open)choose();
   }catch(e){
    if(alive&&seq===ticket){data=null;index=null;failed=true;paint();info.textContent='到貨核對未完成，請重讀。'+e.message;}
@@ -60,12 +68,16 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
   dialog.scrollTop=0;
  }
  const ident=id=>esc(id.slice(-8));
+ function describe(g,line){
+  const {status,rate}=arrivalResult_({g,line});
+  return rate===null?status:status+' '+arrivalPercent(rate);
+ }
  function history(event){
   const b=event.target.closest?.('[data-arrival-history]');if(!b||!index)return;
   const list=index.get(b.dataset.arrivalHistory)?.filter(x=>x.line.name===b.dataset.arrivalName);
   if(!list?.length)return;
-  show('<h3>'+esc(b.dataset.arrivalName)+' · 訂貨與到貨紀錄</h3><p>'+esc(list[0].g.sheet)+' ／ '+esc(list[0].line.code)+' · 最近 10 次已結單中，部分或全數未到各計一次。未叫藥、取消及待核對不計。</p>'+
-   list.map(({g,line})=>`<div class="ar-row"><span>${esc(g.date)} · ${ident(g.id)}<small>訂 ${line.quantity} 瓶 · ${g.closed?'到 '+line.received+' 瓶':'尚未結單'}</small></span><b>${arrivalStatus({g,line})}</b>${g.closed?line.choices.map(c=>'<small>進貨 '+esc(c.date)+' · '+ident(c.id)+'　'+c.quantity+' 瓶</small>').join(''):''}</div>`).join(''));
+  show('<h3>'+esc(b.dataset.arrivalName)+' · 訂貨與到貨紀錄</h3><p>'+esc(list[0].g.sheet)+' ／ '+esc(list[0].line.code)+' · 依最新有效訂單顯示。分批到貨合併計算，結單前不計缺藥率。</p>'+
+   list.map(({g,line})=>`<div class="ar-row"><span>${esc(g.date)} · ${ident(g.id)}<small>訂 ${line.quantity} 瓶 · ${g.closed?'到 '+line.received+' 瓶':'尚未結單'}</small></span><b>${describe(g,line)}</b>${g.closed?line.choices.map(c=>'<small>進貨 '+esc(c.date)+' · '+ident(c.id)+'　'+c.quantity+' 瓶</small>').join(''):''}</div>`).join(''));
  }
  function choose(){
   const state=data,filter=scope?.()||[],all=state.groups.filter(g=>!filter.length||filter.includes(g.sheet));
@@ -82,7 +94,7 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
    const done=g.closed,kind=done?'open':'close';
    const save=document.createElement('button');save.type='button';save.dataset.save='1';save.textContent=done?'重新開啟':'本次到貨完成';footer.append(save);
    detail.innerHTML='<p>'+esc(g.date)+'　'+esc(g.sheet)+' · '+ident(g.id)+'</p>'+
-    (done?'<p>重新開啟後可修正配對，這次暫不列入缺藥率。</p>':'<p>僅比對已入帳的進貨。分批到貨請等收齊再結單。<strong>結單後未到齊的品項會計為缺貨。</strong></p>')+
+    (done?'<p>重新開啟後可修正配對，這次暫不列入缺藥率。</p>':'<p>僅比對已入帳的進貨。分批到貨請等最後一批。<strong>結單時，未配對的品項視為缺藥。</strong></p>')+
     g.lines.map((l,i)=>{
      const defaults=arrivalDefaults(l);
      return `<div class="ar-row"><b>${esc(l.code)}　${esc(l.name)}</b><span>訂 ${l.quantity} 瓶 · <strong data-count></strong></span>`+
@@ -101,7 +113,7 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
      });
      if(n>l.quantity)invalid=true;
      if(n<l.quantity)short++;
-     el.querySelector('[data-count]').textContent='到 '+n+' 瓶 · '+(n>l.quantity?'超過訂量':n===0?'缺貨':n<l.quantity?'部分缺貨':'正常');
+     el.querySelector('[data-count]').textContent='到 '+n+' 瓶 · '+(n>l.quantity?'超過訂量':describe({closed:true},{quantity:l.quantity,received:n}));
     });
     note.textContent=invalid?'請核對配對數量，不可超過訂量或進貨量。':g.lines.length+' 項，'+short+' 項未到齊。結單不會再次入庫。';
     save.disabled=invalid;
@@ -111,11 +123,11 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
    save.onclick=async()=>{
     if(saving)return;
     const used=totals();if(save.disabled)return;
-    if(!done&&(g.legacy||g.review||g.lines.some(l=>l.choices.some(c=>c.ambiguous)))&&!window.confirm('請確認配對內容。未分配的品項將視為未到貨，確定結單？'))return;
+    if(!done&&(g.legacy||g.review||used.length===0||g.lines.some(l=>l.choices.some(c=>c.ambiguous)))&&!window.confirm('請確認配對內容。未分配的品項將視為未到貨，確定結單？'))return;
     const input={kind,used,key:g.key,revision:state.revision,operationId:'AR-'+crypto.randomUUID()};
     saving=true;button.disabled=true;dialog.close();info.textContent='正在儲存並核對結單…';
     try{
-     await runDirect('saveArrival',input);
+     await writeArrivals('saveArrival',input);
      if(alive)await refresh(false,input);
     }catch(e){if(alive){await refresh();info.textContent='請重新核對結單狀態，勿重複提交。'+e.message;}}
     finally{saving=false;if(alive)button.disabled=false;}
@@ -126,7 +138,7 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
   if(recent.length===1){select.value=String(state.groups.indexOf(recent[0]));render();}
  }
  const sync=()=>{if(!saving&&!photo)refresh();};
- button.onclick=()=>refresh(review);
+ button.onclick=()=>refresh(review,null,!review);
  root.addEventListener('click',history);
  window.addEventListener('erp-synced',sync);
  if(photo)info.textContent='AI 進貨入帳後即可核對到貨。';

@@ -39,13 +39,44 @@ test('one order spanning suppliers can be closed separately',()=>{
  const o=event('o1');o.draft.lines.push({...o.draft.lines[0],sheet:'天明單方'});
  const [g]=read([o]);assert.equal(read([o],[],[close(g)]).filter(g=>g.closed).length,1);
 });
-test('only last ten closed orders, pending excluded, partial counts once, sorting numeric',async()=>{
+test('latest item only, no inherited percentage, safe names and numeric sorting',async()=>{
  const {arrivalIndex,arrivalFields}=await import('../web/arrival-fields.mjs');
- const line={code,name,quantity:5};
- const groups=Array.from({length:12},(_,i)=>({sheet,closed:i!==0,lines:[{...line,received:i===1?0:i===2?3:i===11?0:5}]}));
- const index=arrivalIndex(groups),r=arrivalFields(index,{code,drug:name,name:sheet});
- assert.equal(r.stockout,'待到貨');assert.equal(r.shortage,'20%（2/10）');
- assert.equal(arrivalFields(index,{code:'A2',drug:name,name:sheet}).stockout,'未叫藥');
- assert.equal(arrivalFields(index,{code:'A2',drug:name,name:sheet}).shortage,'');
- assert.equal(sortSheetRows([r,{...r,shortage:'9%（1/11）',rate:9}],'shortage','asc')[0].rate,9);
+ const groups=Array.from({length:12},(_,i)=>({sheet,closed:i!==0,lines:[{code,name,quantity:10,received:i===1?7:i===2?0:10}]}));
+ const get=(i,change={})=>arrivalFields(arrivalIndex(groups.slice(i)),{code,drug:name,name:sheet,...change});
+ assert.equal(get(0).stockout,'待到貨');assert.equal(get(0).shortage,'');
+ assert.equal(get(1).shortage,'30%');assert.equal(get(1).rate,30);assert.equal(get(1).stockout,'部分缺藥');
+ assert.equal(get(2).shortage,'100%');assert.equal(get(3).shortage,'0%');
+ assert.equal(get(1,{code:'A2'}).stockout,'');assert.equal(get(1,{name:'他廠單方'}).shortage,'');
+ assert.equal(get(1,{drug:'另一種藥'}).stockout,'待核對');
+ assert.equal(get(1,{warning:'編號重複'}).shortage,'');
+ assert.deepEqual(sortSheetRows([get(1),get(0),get(2),get(3)],'shortage','desc').map(r=>r.rate),[100,30,0,null]);
+});
+test('manual, QA and calibration items cannot enter the operational ledger view',()=>{
+ assert.deepEqual(read([event('o1',1,undefined,{manual:true}),event('o2',1,undefined,{sheet:'校正專用單方'}),event('o3',1,undefined,{code:'QA-01'})]),[]);
+});
+test('zero, partial, exact, over and missing inputs',async()=>{
+ const {arrivalResult_,arrivalRows_}=await import('../src/arrival-summary.mjs');
+ const result=(received,quantity=10)=>arrivalResult_({g:{closed:true},line:{quantity,received}});
+ assert.deepEqual(result(0),{status:'缺藥',rate:1});assert.deepEqual(result(7),{status:'部分缺藥',rate:0.3});
+ assert.deepEqual(result(10),{status:'到齊',rate:0});assert.deepEqual(result(11),{status:'到齊',rate:0});
+ for(const arg of [[0,0],[-1],[null],[undefined],[2.5]])assert.equal(result(...arg).rate,null);
+ const lines=[{name,code,quantity:5,received:0}];
+ const old={sheet,date:'2026-12-18',id:'old',lines,closed:true};
+ const newest={...old,id:'new',date:'2026-12-19',closed:false};
+ assert.deepEqual(arrivalRows_([newest,old]),[[sheet+'|'+code,name,5,'','待到貨',newest.date,'new']]);
+});
+
+test('new supplier sheets use independent K and L spill headers, with quoted titles',()=>{
+ const ctx=vm.createContext({});vm.runInContext(src,ctx);
+ const [header,rate]=ctx.arrivalNewSheet_(712,'甲"乙單方');
+ assert.equal(header.updateCells.start.columnIndex,10);
+ const [k,l]=header.updateCells.rows[0].values.map(v=>v.userEnteredValue.formulaValue);
+ assert.ok(k.includes('"甲""乙單方|"'));assert.ok(k.includes('COUNTIF(B3:B,code)'));
+ assert.ok(l.includes('K3:K'));assert.ok(l.includes('MAX(0,(qty-got)/qty)'));
+ assert.equal(rate.repeatCell.cell.userEnteredFormat.numberFormat.type,'PERCENT');
+});
+test('a missing derived tab warns after a commit without retrying any ledger write',()=>{
+ const ctx=vm.createContext({});vm.runInContext(src,ctx);
+ assert.match(ctx.arrivalAfterCommit_('訂貨').warning,/勿重複入帳/);
+ assert.equal(ctx.arrivalAfterCommit_('建檔').warning,undefined);
 });

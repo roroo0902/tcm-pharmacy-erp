@@ -122,7 +122,29 @@ function shortageSave_(input){
 }
 
 
-// A delivery is finalized per order and supplier sheet. Only this journal is writable.
+// Shared by the web UI and the private Apps Script projection. Rates are fractions.
+function arrivalResult_({g,line}){
+ const pending=status=>({status,rate:null});
+ if(!g.closed)return pending(g.review||g.legacy?'待核對':'待到貨');
+ const {quantity,received}=line;
+ if(!Number.isSafeInteger(quantity)||quantity<=0||!Number.isSafeInteger(received)||received<0)return pending('待核對');
+ const missing=Math.max(quantity-received,0);
+ return {status:received===0?'缺藥':missing?'部分缺藥':'到齊',rate:missing/quantity};
+}
+
+// Groups are ordered newest first. A newer pending order must hide any older rate.
+function arrivalRows_(groups){
+ const result=new Map();
+ for(const g of groups)for(const line of g.lines){
+  const key=g.sheet+'|'+line.code;
+  if(result.has(key))continue;
+  const {status,rate}=arrivalResult_({g,line});
+  result.set(key,[key,line.name,line.quantity,rate===null?'':line.received,status,g.date,g.id]);
+ }
+ return [...result.values()];
+}
+
+// A delivery is finalized per order and supplier sheet. The derived view is updated with the journal.
 const ARRIVAL_LOG='藥庫_到貨結單';
 function arrivalGroups_(orders,receipts,events){
  const live=(list,action,reverse)=>{
@@ -136,7 +158,7 @@ function arrivalGroups_(orders,receipts,events){
  };
  const id=(...fields)=>JSON.stringify(fields);
  const valid=l=>l.sheet&&l.code&&l.name&&Number.isSafeInteger(l.quantity)&&l.quantity>0&&!l.manual&&
-  !(l.sheet==='科達單方'&&l.code==='QA20261120A');
+  !/^QA(?:[-_]|\d{8})/i.test(l.code)&&!/^校正專用/.test(l.sheet)&&!/不供調劑|驗收專用|非藥品/.test(l.name);
  const groups=new Map(),supply=new Map(),byItem=new Map(),latest=new Map();
  for(const e of events)latest.set(e.key,e);
  for(const {draft:d,time} of live(orders,'訂貨','取消訂貨')){
@@ -186,14 +208,14 @@ function arrivalGroups_(orders,receipts,events){
   const ambiguous=lot.candidates.length>1||lot.time<g.time;
   line.choices.push({id:lot.id,date:lot.date,quantity:lot.quantity,ambiguous});
  }
- return [...groups.values()].sort((a,b)=>b.date.localeCompare(a.date)||b.time.localeCompare(a.time));
+ return [...groups.values()].sort((a,b)=>b.date.localeCompare(a.date)||String(b.time||'').localeCompare(String(a.time||'')));
 }
 function arrivalState_(){
  const t=shortageReadTables_(ERP.inventory,[ERP.log,ARRIVAL_LOG]);
  const orders=shortageReadTables_(ERP.orders,[ERP.orderLog])[ERP.orderLog];
  const events=t[ARRIVAL_LOG],groups=arrivalGroups_(orders,t[ERP.log],events);
  const revision=Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(groups),Utilities.Charset.UTF_8));
- return {groups,revision,events};
+ return {groups,revision,events,orders,receipts:t[ERP.log]};
 }
 function arrivalRead_(){
  const {groups,revision}=arrivalState_();return {groups,revision};
@@ -233,7 +255,52 @@ function arrivalSave_(input){
     {updateCells:{start:{sheetId,rowIndex:0,columnIndex:0},rows:[row(['事件編號','資料JSON','更新時間'])],fields:'userEnteredValue'}});
   }
   requests.push({appendCells:{sheetId,rows:[row([operationId,data,now])],fields:'userEnteredValue'}});
+  const after=arrivalGroups_(state.orders,state.receipts,[...state.events,JSON.parse(data)]);
+  requests.push(...arrivalProjection_(ss,after));
   Sheets.Spreadsheets.batchUpdate({requests},ERP.inventory);
   return {operationId};
  }finally{lock.releaseLock();}
+}
+
+// Derived data only. J:O is the one-time archive of old handwritten values.
+const ARRIVAL_INDEX='缺藥比對';
+const ARRIVAL_HEADERS=['分頁與編號','藥品名稱','訂購量','實到量','狀態','訂貨日','訂單編號'];
+function arrivalProjection_(ss,groups){
+ const tab=ss.getSheetByName(ARRIVAL_INDEX);
+ if(!tab||tab.getRange(1,1,1,7).getDisplayValues()[0].join('|')!==ARRIVAL_HEADERS.join('|'))throw Error('缺藥比對表頭異常，請先核對');
+ const sheetId=tab.getSheetId(),rows=arrivalRows_(groups),max=tab.getMaxRows(),last=tab.getLastRow();
+ const requests=[];
+ if(rows.length+1>max)requests.push({appendDimension:{sheetId,dimension:'ROWS',length:rows.length+1-max}});
+ const range=(startRowIndex,endRowIndex)=>({sheetId,startColumnIndex:0,endColumnIndex:7,startRowIndex,endRowIndex});
+ const cell=v=>v===''?{}:{userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:v}};
+ if(rows.length)requests.push({updateCells:{range:range(1,rows.length+1),rows:rows.map(r=>({values:r.map(cell)})),fields:'userEnteredValue'}});
+ if(last>rows.length+1)requests.push({repeatCell:{range:range(rows.length+1,last),cell:{},fields:'userEnteredValue'}});
+ return requests;
+}
+function arrivalRebuildLocked_(){
+ const state=arrivalRead_();
+ const requests=arrivalProjection_(SpreadsheetApp.openById(ERP.inventory),state.groups);
+ if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},ERP.inventory);
+ return state;
+}
+// Orders and inventory live in different workbooks. Never report a verified order
+// as failed if the derived view needs a refresh.
+function arrivalAfterCommit_(action){
+ if(!['訂貨','取消訂貨','進貨','沖銷'].includes(action))return {};
+ try{arrivalRebuildLocked_();return {};}
+ catch(e){return {warning:'本筆已入帳。請到庫存總覽按「更新缺藥率」重新同步 K、L 欄，勿重複入帳。'};}
+}
+function arrivalSync_(){
+ const lock=LockService.getScriptLock();
+ if(!lock.tryLock(30000))throw Error('其他交易處理中，請稍後再試');
+ try{return arrivalRebuildLocked_();}finally{lock.releaseLock();}
+}
+
+// New supplier tabs receive the same header-anchored spill formulas as existing tabs.
+function arrivalNewSheet_(sheetId,name){
+ const forms=["=VSTACK(\"缺藥\",MAP(B3:B,D3:D,LAMBDA(code,drug,IF(OR(code=\"\",drug=\"\"),\"\",LET(pos,IFNA(XMATCH(\"NAME_HERE|\"&TRIM(code),'缺藥比對'!$A$2:$A,0),0),IF(pos=0,\"\",IF(OR(COUNTIF(B3:B,code)<>1,NOT(EXACT(INDEX('缺藥比對'!$B$2:$B,pos),TRIM(drug)))),\"待核對\",INDEX('缺藥比對'!$E$2:$E,pos))))))))","=VSTACK(\"缺藥率\",MAP(B3:B,K3:K,LAMBDA(code,st,IF(OR(st=\"缺藥\",st=\"部分缺藥\",st=\"到齊\"),LET(pos,IFNA(XMATCH(\"NAME_HERE|\"&TRIM(code),'缺藥比對'!$A$2:$A,0),0),qty,INDEX('缺藥比對'!$C$2:$C,pos),got,INDEX('缺藥比對'!$D$2:$D,pos),IF(AND(pos>0,ISNUMBER(qty),qty>0,ISNUMBER(got),got>=0),MAX(0,(qty-got)/qty),\"\")),\"\"))))"];
+ const values=forms.map((f,i)=>({userEnteredValue:{formulaValue:f.replace('NAME_HERE',()=>name.replace(/"/g,'""'))},
+  note:i?'缺少瓶數 ÷ 訂購瓶數。未結單留白。':'依最新有效訂單，在進貨登錄核對到貨後結單。'}));
+ return [{updateCells:{start:{sheetId,rowIndex:1,columnIndex:10},rows:[{values}],fields:'userEnteredValue,note'}},
+  {repeatCell:{range:{sheetId,startRowIndex:2,startColumnIndex:11,endColumnIndex:12},cell:{userEnteredFormat:{numberFormat:{"type":"PERCENT","pattern":"[=1]0%;[=0]0%;0.0%"}}},fields:'userEnteredFormat.numberFormat'}}];
 }

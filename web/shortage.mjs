@@ -37,7 +37,7 @@ export function mountShortage({esc,ask}){
   form.addEventListener('input',validate);
   validate();
  }
- function edit(record,initial){const r=record||{id:'SH-'+crypto.randomUUID(),revision:0,status:'pending',supply:'unknown',need:0,threshold:0,priority:'normal'};ask(`<form id="shortage-edit"><div class="shortage-edit-heading"><h3>${initial?'核對開封量':record?'更新缺藥追蹤':'登記缺藥'}</h3><button type="button" class="secondary" data-close-shortage>關閉</button></div><div class="grid">${record?'<label>藥品<select name="item" disabled>'+itemOptions(key(record))+'</select></label>':substitutionPicker('item','缺藥品項',esc)}${actor()}${field('need','待補需求（瓶）',r.need,'number','min="0" max="1000000" step="1" required')}${field('threshold','低庫存門檻（瓶）',r.threshold,'number','min="0" max="1000000" step="1" required')}${select('status','開封量與缺藥狀態',Object.entries(labels).filter(([k])=>['pending','confirmed','sufficient','closed','cancelled','deferred'].includes(k)),r.status)}${select('supply','廠商供貨',Object.entries(labels).filter(([k])=>['unknown','available','unavailable'].includes(k)),r.supply)}${select('priority','處理優先順序',[['urgent','優先'],['normal','一般']],r.priority)}${field('eta','預計到貨日',r.eta||'','date')}<label class="full">條件與備註（結案／取消／暫緩請填原因）<textarea name="note" maxlength="1000">${esc(r.note||'')}</textarea></label></div></form>`,()=>{const f=new FormData(document.querySelector('#shortage-edit'));save('record',{...r,...(record?{}:item(f.get('item'))),actor:f.get('actor'),need:Number(f.get('need')),threshold:Number(f.get('threshold')),priority:f.get('priority'),status:f.get('status'),supply:f.get('supply'),eta:f.get('eta'),note:f.get('note')});},'儲存追蹤');
+ function edit(record,initial){const r=record||{id:'SH-'+crypto.randomUUID(),revision:0,status:'pending',supply:'unknown',need:0,threshold:0,priority:'normal'};ask(`<form id="shortage-edit"><div class="shortage-edit-heading"><h3>${initial?(initial.arrival?'登記缺藥':'核對開封量'):record?'更新缺藥追蹤':'登記缺藥'}</h3><button type="button" class="secondary" data-close-shortage>關閉</button></div><div class="grid">${record?'<label>藥品<select name="item" disabled>'+itemOptions(key(record))+'</select></label>':substitutionPicker('item','缺藥品項',esc)}${actor()}${field('need','待補需求（瓶）',r.need,'number','min="0" max="1000000" step="1" required')}${field('threshold','低庫存門檻（瓶）',r.threshold,'number','min="0" max="1000000" step="1" required')}${select('status','開封量與缺藥狀態',Object.entries(labels).filter(([k])=>['pending','confirmed','sufficient','closed','cancelled','deferred'].includes(k)),r.status)}${select('supply','廠商供貨',Object.entries(labels).filter(([k])=>['unknown','available','unavailable'].includes(k)),r.supply)}${select('priority','處理優先順序',[['urgent','優先'],['normal','一般']],r.priority)}${field('eta','預計到貨日',r.eta||'','date')}<label class="full">條件與備註（結案／取消／暫緩請填原因）<textarea name="note" maxlength="1000">${esc(r.note||'')}</textarea></label></div></form>`,()=>{const f=new FormData(document.querySelector('#shortage-edit'));save('record',{...r,...(record?{}:item(f.get('item'))),actor:f.get('actor'),need:Number(f.get('need')),threshold:Number(f.get('threshold')),priority:f.get('priority'),status:f.get('status'),supply:f.get('supply'),eta:f.get('eta'),note:f.get('note')});},'儲存追蹤');
   document.querySelector('[data-close-shortage]').onclick=()=>document.querySelector('#cancel').click();
   if(!record)mountSubstitutionPicker(document.querySelector('#shortage-edit [data-picker="item"]'),rows,initial,esc);
   bindTrackingRules(document.querySelector('#shortage-edit'));
@@ -80,7 +80,8 @@ export function mountShortage({esc,ask}){
    open:!['closed','cancelled'].includes(record.status)
   }));
   const openKeys=new Set(records.filter(x=>x.open).map(x=>key(x.record)));
-  const implicit=rows.filter(row=>row.bottles===0&&row.code&&!openKeys.has(row.name+'|'+row.code));
+  const delivery=row=>['缺藥','部分缺藥'].includes(row?.stockout)&&row.shortage?row.stockout+' '+row.shortage:'';
+  const implicit=rows.filter(row=>(row.bottles===0||delivery(row))&&row.code&&!openKeys.has(row.name+'|'+row.code));
   const includesMetric=(entry,k)=>{
    if(!entry.open)return false;
    const {record:r,row,p}=entry;
@@ -171,7 +172,7 @@ export function mountShortage({esc,ask}){
      <div><label for="sh-select-${id}" class="sh-drug-name">${esc(r.name)}</label><small>${esc(r.sheet+' · '+r.code)}</small>${r.note?`<small>${esc(r.note)}</small>`:''}</div>
     </div></td>
     <td class="sh-qty"><span class="sh-mobile-label">未拆封 </span><b>${row?.bottles==null?'待核對':esc(row.bottles)+' 瓶'}</b></td>
-    <td class="sh-followup"><small>${esc(labels[r.status])} · ${esc(labels[r.supply])}</small>
+    <td class="sh-followup">${open&&delivery(row)?'<strong>本筆 '+esc(delivery(row))+'</strong>':''}<small>${esc(labels[r.status])} · ${esc(labels[r.supply])}</small>
      <small>${open?'需補':'原需補'} ${r.need}　已訂 ${p.ordered}　已到 ${p.received}</small>
      ${order?`<strong>尚需訂 ${p.toOrder} 瓶</strong>`:''}${waiting?`<strong>待到 ${p.outstanding} 瓶</strong>`:''}
      ${waiting&&!receive?'<small>要登錄到貨，請先按「更新追蹤」恢復追蹤。</small>':''}
@@ -194,13 +195,13 @@ export function mountShortage({esc,ask}){
     const checks=(!filter||filter==='pending'||filter==='all')?implicit.filter(row=>matches({sheet:row.name,name:row.drug,code:row.code})):[];
     const checkRows=checks.map(r=>`<tr>
      <td class="sh-drug"><b class="sh-drug-name">${esc(r.drug)}</b><small>${esc(r.name+' · '+r.code)}</small></td>
-     <td class="sh-qty"><span class="sh-mobile-label">未拆封 </span><b>0 瓶</b></td>
-     <td><span class="sh-pending-tag"><span class="sh-mobile-label">開封量</span>待核對</span></td>
-     <td class="sh-row-actions"><button type="button" data-implicit="${esc(r.name+'|'+r.code)}">核對開封量</button></td>
+     <td class="sh-qty"><span class="sh-mobile-label">未拆封 </span><b>${r.bottles==null?'待核對':esc(r.bottles)+' 瓶'}</b></td>
+     <td><span class="sh-pending-tag">${esc(delivery(r)||'開封量待核對')}</span></td>
+     <td class="sh-row-actions"><button type="button" data-implicit="${esc(r.name+'|'+r.code)}">${delivery(r)?'登記追蹤':'核對開封量'}</button></td>
     </tr>`).join('');
-    el.innerHTML=section('check','待核對開封量','開封量',checkRows)+section('tracked','補貨追蹤','補貨進度',visible.map(recordRow).join(''))||'<p>沒有符合條件的紀錄。</p>';
+    el.innerHTML=section('check',checks.some(delivery)?'待核對缺藥與開封量':'待核對開封量','核對事項',checkRows)+section('tracked','補貨追蹤','補貨進度',visible.map(recordRow).join(''))||'<p>沒有符合條件的紀錄。</p>';
     for(const d of all('[data-section]'))d.ontoggle=()=>{if(d.open)closedSections.delete(d.dataset.section);else closedSections.add(d.dataset.section);};
-    all('[data-implicit]').forEach(b=>b.onclick=()=>edit(null,item(b.dataset.implicit)));
+    all('[data-implicit]').forEach(b=>b.onclick=()=>edit(null,{...item(b.dataset.implicit),arrival:delivery(catalog.get(b.dataset.implicit))}));
     all('[data-edit]').forEach(b=>b.onclick=()=>edit(state.records.find(r=>r.id===b.dataset.edit)));
     for(const kind of ['order','receipt'])all('[data-link-'+kind+']').forEach(b=>b.onclick=()=>showDetail(state.records.find(r=>r.id===b.getAttribute('data-link-'+kind)),(record,detail)=>link(record,kind,detail)));
     all('[data-selected]').forEach(e=>e.onchange=()=>{if(e.checked)selectedIds.add(e.dataset.selected);else selectedIds.delete(e.dataset.selected);updateBatch();});

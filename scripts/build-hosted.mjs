@@ -18,9 +18,13 @@ if(!process.argv.includes('--html-only')){
 let html=await readFile('index.html','utf8');
 // The Apps Script page loads one IIFE. The import map belongs to the Pages module entry only.
 html=html.replace(/<script type="importmap">[\s\S]*?<\/script>\s*/,'');
-const bundle=origin+'web/hosted-app.js?v=category20261216a';
-html=html.replace('<head>',()=>'<head><link rel="preload" as="script" href="'+bundle+'">');
-html=html.replace(/<script type="module"[^>]*><\/script>/,()=>'<script src="'+bundle+'"></script>');
+const bundle=origin+'web/hosted-app.js?v=perOrder20261221';
+const standalone=process.argv.includes('--private');
+if(!standalone)html=html.replace('<head>',()=>'<head><link rel="preload" as="script" href="'+bundle+'">');
+const script=standalone
+ ?'<script id="pharmacy-per-order">\n'+(await readFile('web/hosted-app.js','utf8')).replaceAll('<?xml','\\x3c?xml').replace(/<\/script/gi,'<\\/script')+'\n</script>'
+ :'<script src="'+bundle+'"></script>';
+html=html.replace(/<script type="module"[^>]*><\/script>/,()=>script);
 const lateStyles=[];
 function takeStyleTail(css,marker){
  const start=css.indexOf(marker);
@@ -50,7 +54,11 @@ const wordAxisSource=(await readFile('web/order-word-axis.mjs','utf8')).replace(
 const wordAxisInline='<script>(()=>{'+wordAxisSource+';let previous=null,stop=()=>{};const root=document.querySelector("#content");const attach=()=>{const table=root.querySelector("#order-grid,#loss-table");if(table===previous)return;stop();previous=table;stop=table?alignOrderWord(table):()=>{};};new MutationObserver(attach).observe(root,{childList:true,subtree:true});attach();})();</script>';
 const enhancements='<script>'+planningCompat.replaceAll('</script','<\\/script')+'</script>'+wordAxisInline;
 html=html.replace(/<script src="[^"]*\/period-rpg-loading\.js[^"]*"><\/script>/,loading=>enhancements+loading);
-await writeFile('gas/cloud/App.html',html.replaceAll('\r\n','\n'));
+if(standalone){
+ const {mkdir}=await import('node:fs/promises');
+ await mkdir('dist/private',{recursive:true});
+}
+await writeFile(standalone?'dist/private/App.html':'gas/cloud/App.html',html.replaceAll('\r\n','\n'));
 console.log('Built authenticated hosted app:',Buffer.byteLength(html),'bytes');
 
 

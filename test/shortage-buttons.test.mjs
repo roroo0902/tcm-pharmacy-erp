@@ -13,7 +13,7 @@ const state={
  orders:[{draft:{id:'ERP-order123',action:'訂貨',lines:[{...item,quantity:1}]}}],
  receipts:[]
 };
-async function fixture(body) {
+async function fixture(body,stockRows=[]) {
  const names=['document','localStorage','sessionStorage','location','google'];
  const original=Object.fromEntries(names.map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
  const nodes=new Map(),session=new Map();
@@ -30,7 +30,7 @@ async function fixture(body) {
   location:{hash:'shortage'},
   google:{script:{run:{
    withSuccessHandler:ok=>({withFailureHandler:fail=>({erpHosted:action=>{
-    if(action==='readOrderCatalog')return ok({sources:[{name:item.sheet,brand:'科達',category:'單方',gid:1}],sheets:{[item.sheet]:[['','編號','','藥品名稱'],['','','','','','','未拆封']]}});
+    if(action==='readOrderCatalog')return ok({sources:[{name:item.sheet,brand:'科達',category:'單方',gid:1}],sheets:{[item.sheet]:[['','編號','','藥品名稱'],['','','','','','','未拆封'],...stockRows]}});
     if(action==='readShortage')return ok(state);
     return fail(Error('Unexpected RPC '+action));
    }})})
@@ -47,6 +47,21 @@ async function fixture(body) {
   for(const [k,d] of Object.entries(original))d?Object.defineProperty(globalThis,k,d):delete globalThis[k];
  }
 }
+
+test('K/L shortages appear with real stock even when nonzero, and never queue a second order',()=>fixture(({node,session})=>{
+ const html=node('#sh-list').innerHTML;
+ assert.match(html,/部分缺藥 30.0%/);
+ assert.match(html,/7 瓶/);
+ assert.match(html,/本筆 缺藥 100%/);
+ assert.equal((html.match(/data-implicit=/g)||[]).length,1);
+ assert.doesNotMatch(html,/全部到貨品|等候品/);
+ assert.equal(session.size,0);
+},[
+ ['',item.code,'',item.name,'','','8','','','','缺藥','100%'],
+ ['','X01','','模擬短交品','','','7','','','','部分缺藥','30.0%'],
+ ['','X02','','全部到貨品','','','8','','','','到齊','0%'],
+ ['','X03','','等候品','','','7','','','','待到貨','']
+]));
 
 test('closed, cancelled and deferred follow-ups keep the counts without urging a new purchase',async()=>{
  const prior=state.records;

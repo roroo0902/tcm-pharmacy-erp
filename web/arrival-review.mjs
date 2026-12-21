@@ -1,3 +1,4 @@
+import {arrivalHistory,arrivalHistoryStyles} from './arrival-history.mjs';
 import {arrivalResult_,arrivalLegacyRows_} from '../src/arrival-summary.mjs';
 import {arrivalPercent,arrivalCell,arrivalDefaults,arrivalFields,arrivalIndex} from './arrival-fields.mjs';
 import {showLegacyArrivals} from './legacy-arrivals.mjs';
@@ -30,6 +31,7 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
  .ar-dialog footer{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;background:#fffaf0;padding:12px 0;position:sticky;bottom:-12px}
  .ar-dialog small{display:block;color:#546574}.ar-dialog strong{color:#994711}
  .ar-bar button[hidden]{display:none!important}
+ ${arrivalHistoryStyles}
  </style><span role="status"></span><button type="button" class="secondary">${review?'到貨明細':'更新缺藥率'}</button>${review?'<button type="button" class="secondary" data-legacy hidden>舊單核對</button>':''}`;
  anchor.after(bar);root.append(dialog);
  const info=bar.querySelector('span'),button=bar.querySelector('button');
@@ -79,7 +81,8 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
    if(alive&&seq===ticket){data=null;index=null;failed=true;paint();info.textContent='到貨核對未完成，請重讀。'+e.message;}
   }finally{if(alive&&seq===ticket){button.disabled=false;if(legacy)legacy.disabled=false;}}
  }
- function show(content){
+ function show(content,label='訂貨與到貨核對'){
+  dialog.setAttribute('aria-label',label);
   dialog.oncancel=null;
   dialog.innerHTML=content+'<footer><button type="button" class="secondary" data-back>關閉</button></footer>';
   dialog.querySelector('[data-back]').onclick=()=>dialog.close();
@@ -95,12 +98,7 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
   const b=event.target.closest?.('[data-arrival-history]');if(!b||!index)return;
   const list=index.get(b.dataset.arrivalHistory)?.filter(x=>x.line.name===b.dataset.arrivalName);
   if(!list?.length)return;
-  show('<h3>'+esc(b.dataset.arrivalName)+' · 訂貨與到貨紀錄</h3><p>'+esc(list[0].g.sheet)+' ／ '+esc(list[0].line.code)+' · 依最新有效訂單顯示。新單依入帳時間配對，補送會累加，沖銷會扣回。</p>'+
-   list.map(({g,line})=>{
-    const done=g.closed||line.confirmed;
-    const origin=line.confirmed?(g.autoOrder&&!line.automatic?' · 已確認未到':line.sheetConfirmed?' · 舊單實收 E'+line.sheetRow:line.automatic?' · 自動配對':line.paper?' · 依舊單核對':' · 人工配對'):'';
-    return `<div class="ar-row"><span>${esc(g.date)} · ${ident(g.id)}<small>訂 ${line.quantity} 瓶${done?' · 到 '+line.received+' 瓶'+origin:''}</small></span><b>${describe(g,line)}</b>${done?line.choices.map(c=>'<small>進貨 '+esc(c.date)+' · '+ident(c.id)+'　'+c.quantity+' 瓶</small>').join(''):''}</div>`;
-   }).join(''));
+  show(arrivalHistory(list,esc),b.dataset.arrivalName+' · 訂貨與到貨紀錄');
  }
  async function submit(state,decision){
   if(saving)return;

@@ -12,7 +12,7 @@ const sheet='測試單方',code='TEST01',name='測試品';
 test('Pages resolves the order, receipt, history and shortage modules to the released files',()=>{
  const {imports}=JSON.parse(read('index.html').match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
  const entry='./web/arrival-review.mjs';
- for(const key of [entry,'./web/arrival-fields.mjs','./src/arrival-summary.mjs','./web/shortage.mjs?v=shortageCards3']){
+ for(const key of [entry,'./web/arrival-fields.mjs','./web/legacy-arrivals.mjs','./src/arrival-summary.mjs','./web/shortage.mjs?v=shortageCards3']){
   const [file,version]=imports[key].split('?');
   assert.equal(file,key.split('?')[0]);
   assert.match(version,/^v=.+/);
@@ -47,7 +47,7 @@ test('Apps Script projection and browser agree for the latest order, including p
 
 test('closing, reopening and resyncing invalidate previously read K/L values without posting stock',async t=>{
  const info={},button={},select={},count={},writes=[],requests=[];
- const bar={querySelector:k=>k==='span'?info:button};
+ const bar={querySelector:k=>k==='span'?info:k==='button'?button:{}};
  const row={querySelector:()=>count,querySelectorAll:()=>group.closed?[]:[4,3].map(value=>({value,validity:{valid:true}}))};
  const detail={querySelector:()=>({}),querySelectorAll:()=>[row]};
  let save;

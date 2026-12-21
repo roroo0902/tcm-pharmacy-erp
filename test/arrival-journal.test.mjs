@@ -4,6 +4,8 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {createHash,randomUUID} from 'node:crypto';
 import {arrivalIndex,arrivalFields,arrivalDefaults} from '../web/arrival-fields.mjs';
+import {arrivalLegacyDecision_,arrivalLegacyRows_} from '../src/arrival-summary.mjs';
+import {legacyDraft,legacyReason} from '../web/legacy-arrivals.mjs';
 function simulated(){
  const tab='藥庫_到貨結單',sheet='模擬單方',code='T-01',name='測試品';
  const logs={orders:[['交易編號']],inventory:[['交易編號']]};
@@ -71,4 +73,105 @@ test('orders, corrections and arrival journal keep the derived K/L input in sync
  add('undo','沖銷',7,'r');after('沖銷');assert.deepEqual(projected[0].slice(2,5),[10,'','待核對']);
  add('cancel','取消訂貨',10,'o');after('取消訂貨');assert.equal(projected.length,0);
  sync();assert.equal(projected.length,0);
+});
+
+function historical(){
+ const sim=simulated(),sheet='模擬單方';
+ const add=(id,action,qty,date='2026-11-18',reverses)=>{
+  const lines=Object.entries(qty).map(([code,quantity])=>({sheet,code,name:'樣品'+code,quantity}));
+  const time=date+(action==='訂貨'?'T02:00:00.000Z':'T09:00:00.000Z');
+  sim.logs[action.includes('訂貨')?'orders':'inventory'].push([id,JSON.stringify({time,draft:{id,action,lines,date,reverses}})]);
+ };
+ const rows=()=>arrivalLegacyRows_(sim.read().groups);
+ const item=code=>rows().find(r=>r.line.code===code);
+ const request=items=>({operationId:'AR-'+randomUUID(),kind:'legacy',revision:sim.read().revision,items});
+ const exact=()=>rows().filter(r=>r.exact).map(r=>arrivalLegacyDecision_(r,'exact'));
+ const view=code=>sim.projected.find(r=>r[0]===sheet+'|'+code)?.slice(2,5);
+ return {...sim,add,rows,item,request,exact,view};
+}
+
+test('auto-match only the latest, uniquely attributable, fully supplied legacy items',()=>{
+ const {add,rows,exact,view,request,save,logs,read,item}=historical();
+ add('o1','訂貨',{A:4,B:4,C:4,D:1,E:2,F:1});
+ add('r1','進貨',{A:2,B:2,D:8,E:2,F:1});
+ add('r2','進貨',{A:2},'2026-11-19');
+ add('o2','訂貨',{E:2},'2026-11-20');
+ add('undo','沖銷',{F:1},'2026-11-21','r1');
+ assert.deepEqual(exact(),[]);
+ add('r3','進貨',{A:2,B:2,D:8,E:2},'2026-11-22');
+ assert.equal(rows().length,6);
+ assert.equal(item('E').g.id,'o2');assert.equal(item('E').ambiguous,true);
+ assert.equal(legacyReason(item('B')),'進貨不足，請確認是否送完');
+ assert.equal(legacyReason(item('C')),'查無訂貨後的進貨');
+ assert.equal(legacyReason(item('D')),'進貨超過訂量');
+ const automatic=exact();
+ assert.deepEqual(automatic.map(x=>x.code),['A']);
+ const original=JSON.stringify([logs.inventory,logs.orders]),payload=request(automatic);
+ save(payload);save(payload);
+ save({...payload,items:payload.items.map(item=>Object.fromEntries(Object.entries(item).reverse()))});
+ assert.equal(JSON.stringify([logs.inventory,logs.orders]),original);
+ assert.equal(logs['藥庫_到貨結單'].length,2);
+ assert.deepEqual(view('A'),[4,4,'到齊']);
+ for(const code of ['B','C','D','E','F'])assert.deepEqual(view(code).slice(1),['','待核對']);
+ assert.equal(item('A').line.automatic,true);
+ const f=arrivalFields(arrivalIndex(read().groups),{name:'模擬單方',code:'A',drug:'樣品A'});
+ assert.deepEqual([f.stockout,f.shortage],['到齊','0%']);
+ assert.deepEqual(exact(),[]);
+});
+
+test('manual legacy reconciliation requires an explicit zero and leaves unchecked lines untouched',()=>{
+ const {add,item,request,view,save,logs}=historical();
+ add('order','訂貨',{A:5,B:3,C:3,D:2,E:1});
+ add('rec1','進貨',{A:2,E:8},'2026-11-20');add('rec2','進貨',{A:2},'2026-11-21');
+ for(const v of ['',' ','-1','1.2','3.5','4'])assert.throws(()=>legacyDraft(item('B'),[v]));
+ assert.throws(()=>legacyDraft(item('E'),['8']));
+ assert.throws(()=>legacyDraft(item('A'),['3','1']));
+ const p=request([legacyDraft(item('A'),['2','2']),legacyDraft(item('B'),['0']),legacyDraft(item('C'),['3']),legacyDraft(item('E'),['1'])]);
+ save(p);
+ assert.deepEqual(view('A'),[5,4,'部分缺藥']);
+ assert.deepEqual(view('B'),[3,0,'缺藥']);
+ assert.deepEqual(view('C'),[3,3,'到齊']);
+ assert.deepEqual(view('D'),[2,'','待核對']);
+ assert.deepEqual(view('E'),[1,1,'到齊']);
+ assert.equal(logs.inventory.length,3);
+ assert.equal(item('C').line.paper,true);
+ save(request([legacyDraft(item('B'),[])]));
+ assert.deepEqual(view('B'),[3,'','待核對']);
+ assert.deepEqual(view('A'),[5,4,'部分缺藥']);
+});
+
+test('reversals reopen only affected lines and previously reopened receipts are not auto-confirmed',()=>{
+ const {add,request,exact,save,view,item,sync}=historical();
+ add('o','訂貨',{A:2,B:1,C:5});
+ add('x','進貨',{A:2});add('y','進貨',{B:1});add('z','進貨',{C:5});
+ save(request(exact()));save(request([legacyDraft(item('C'),[])]));
+ assert.deepEqual(exact(),[]);
+ add('u','沖銷',{A:2},'2026-11-19','x');sync();
+ assert.deepEqual(view('A'),[2,'','待核對']);
+ assert.deepEqual(view('B'),[1,1,'到齊']);
+ assert.deepEqual(view('C'),[5,'','待核對']);
+ assert.equal(item('A').line.review,true);
+ add('x2','進貨',{A:2},'2026-11-20');assert.deepEqual(exact(),[]);
+ add('cancel','取消訂貨',{A:2,B:1,C:5},'2026-11-21','o');sync();
+ assert.equal(view('B'),undefined);
+});
+
+test('legacy journal rejects stale, repeated or altered allocations and whole-order writes',()=>{
+ const {add,request,exact,save,read,logs,item,input}=historical();
+ add('o','訂貨',{A:2,B:4,C:5});
+ add('x','進貨',{A:2,B:2});
+ const [a]=exact(),p=request([a]);
+ assert.throws(()=>save(request([a,a])),/重複/);
+ assert.throws(()=>save(request([{...a,used:[['x',1]]}])),/變更/);
+ assert.throws(()=>save(request([{...a,code:'B'}])),/無法唯一配對/);
+ assert.throws(()=>save(request([{...a,code:'C',mode:'confirm',used:[],paper:null}])),/實收/);
+ assert.throws(()=>save(request([{...a,code:'B',mode:'confirm',used:[['x',2],['x',1]]}])),/重複/);
+ assert.throws(()=>save(input([])),/舊單核對/);
+ add('late','進貨',{B:2},'2026-12-20');
+ assert.equal(item('B').exact,false);
+ assert.throws(()=>save(p),/已有更新/);
+ assert.equal(logs['藥庫_到貨結單'],undefined);
+ const fresh=request(exact());save(fresh);
+ assert.throws(()=>save({...fresh,items:[]}),/衝突/);
+ assert.equal(read().groups[0].closed,false);
 });

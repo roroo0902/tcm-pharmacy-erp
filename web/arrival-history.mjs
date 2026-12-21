@@ -4,12 +4,18 @@ import {arrivalPercent} from './arrival-fields.mjs';
 const calendar='<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M8 14h1m3 0h1m3 0h1M8 17h1m3 0h1"/></svg>';
 const dateLabel=date=>/^\d{4}-\d{2}-\d{2}$/.test(date)?date.replaceAll('-','/'):'未記錄';
 
+export function columnDetail(line){
+ if(line.columnInvalid)return '請檢查 M 欄的整瓶數、編號與藥名';
+ if(Number.isSafeInteger(line.columnReceived))return 'M 欄 '+line.columnReceived+' 瓶，網站入帳 '+line.postedReceived+' 瓶，取較大值';
+ return line.columnSibling?'同批已有其他品項填寫 M 欄':'';
+}
+
 function deliveries(line){
  if(!line.received)return '';
  // Only confirmed allocations have dates. Paper and sheet totals do not.
  const batches=[...line.choices].sort((a,b)=>a.date.localeCompare(b.date));
  const dates=batches.length?batches.map(batch=>
-  `<span>${dateLabel(batch.date)}${batches.length>1?' · '+batch.quantity+' 瓶':''}</span>`
+  `<span>${dateLabel(batch.date)}${batches.length>1||Number.isSafeInteger(line.columnReceived)?' · '+batch.quantity+' 瓶':''}</span>`
  ).join(''):'未記錄';
  return `<div class="ah-dates">${calendar}<span>到貨日期</span><div>${dates}</div></div>`;
 }
@@ -29,7 +35,8 @@ export function arrivalHistory(entries,esc){
   const {rate,status}=arrivalResult_(entry);
   const known=rate!==null;
   const short=known?Math.max(0,line.quantity-line.received):null;
-  const receipt=known?deliveries(line):'';
+  const source=columnDetail(line);
+  const receipt=(known?deliveries(line):'')+(source?'<div class="ah-source">'+esc(source)+'</div>':'');
   return `<tbody><tr>
    <td>${dateLabel(g.date)}</td>
    <td>${esc(line.quantity)} 瓶</td>
@@ -99,6 +106,8 @@ export const arrivalHistoryStyles=`
 .ah-dates>span,.ah-dates svg{flex:none}
 .ah-dates div{flex-wrap:wrap;gap:5px 18px}
 .ah-dates div span{white-space:nowrap}
+.ah-source{font-weight:500;white-space:normal;text-align:left;font-size:.9em}
+.ah-dates+.ah-source{margin-top:6px}
 #content .ar-dialog:has(.ah-history) footer{position:static;margin:18px 0 0;padding:16px 0 1px;border-color:#cda859}
 #content .ar-dialog:has(.ah-history) [data-back]{min-height:42px;padding:8px 24px;font-size:16px;border-radius:6px;color:#fff}
 @media(max-width:610px){

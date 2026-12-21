@@ -11,7 +11,7 @@ function simulated(){
  const logs={orders:[['交易編號']],inventory:[['交易編號']]};
  const add=(id,action,q,reverses)=>logs[action.includes('訂貨')?'orders':'inventory'].push([id,JSON.stringify({time:'2026-12-16T05:00:00Z',draft:{id,action,date:'2026-12-16',reverses,lines:[{sheet,name,code,quantity:q}]}})]);
  const projected=[];
- const projection={getSheetId:()=>123,getMaxRows:()=>50,getLastRow:()=>1+projected.length,getRange:()=>({getDisplayValues:()=>[['分頁與編號','藥品名稱','訂購量','實到量','狀態','訂貨日','訂單編號']]})};
+ const projection={getSheetId:()=>123,getMaxColumns:()=>15,getMaxRows:()=>50,getLastRow:()=>1+projected.length,getRange:()=>({getDisplayValues:()=>[['分頁與編號','藥品名稱','訂購量','實到量','狀態','訂貨日','訂單編號']]})};
  const inputRows=[];
  const manual={getLastRow:()=>inputRows.length+1,getSheetId:()=>998,
   getRange:(r,c,h,w)=>{assert.deepEqual([r,c,h,w],[2,1,inputRows.length,11]);return {getValues:()=>inputRows}}};

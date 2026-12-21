@@ -1,4 +1,4 @@
-import {arrivalHistory,arrivalHistoryStyles} from './arrival-history.mjs';
+import {arrivalHistory,arrivalHistoryStyles,columnDetail} from './arrival-history.mjs';
 import {arrivalResult_,arrivalLegacyRows_} from '../src/arrival-summary.mjs';
 import {arrivalPercent,arrivalCell,arrivalDefaults,arrivalFields,arrivalIndex} from './arrival-fields.mjs';
 import {showLegacyArrivals} from './legacy-arrivals.mjs';
@@ -74,7 +74,7 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
    }
    const notice={close:'已結單並更新缺藥率。',open:state.groups.some(g=>g.key===check?.key&&g.autoOrder)?'已取消手動標記並重新計算。':'已重新開啟，可修正配對。',missing:'已記錄整批未到。後續進貨會自動重算。'};
    info.textContent=check?.kind==='legacy'?'已更新並讀回 '+check.items.length+' 項舊單，庫存未變動。':
-    check?notice[check.kind]:review?'新單進貨入帳後自動更新 K、L 欄，分批到貨會累加。':'當筆缺藥率＝缺少瓶數 ÷ 訂購瓶數。點比例可查明細。';
+    check?notice[check.kind]:review?'新單進貨入帳後自動更新 K、L 欄。原表 M 欄可填累計實收，只更新缺藥結果，不會增加庫存。':'當筆缺藥率＝缺少瓶數 ÷ 訂購瓶數。點比例可查明細。';
    if(open==='legacy')oldOrders();
    else if(open)choose();
   }catch(e){
@@ -119,8 +119,8 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
   const state=data,filter=scope?.()||[],available=state.groups.filter(g=>!filter.length||filter.includes(g.sheet));
   const all=available.filter(g=>!g.byItem);
   const pending=all.filter(g=>!g.closed&&!g.autoOrder),closed=all.filter(g=>g.closed&&!g.autoOrder),automatic=all.filter(g=>g.autoOrder);
-  const tag=g=>g.noDelivery?'整批未到':g.closed?'已結單':g.review||g.lines.some(l=>l.review)?'待核對':g.autoReceived?
-   (g.lines.every(l=>l.received>=l.quantity)?'到齊':'尚未到齊'):g.autoOrder?'待到貨':'待確認';
+  const tag=g=>g.noDelivery&&!g.autoReceived?'整批未到':g.closed?'已結單':g.review||g.lines.some(l=>l.review)?'待核對':g.autoReceived?
+   (g.lines.every(l=>l.received>=l.quantity)?'到齊':'尚未到齊'):g.lines.some(l=>l.columnReceived===0)?'有品項未到':g.autoOrder?'待到貨':'待確認';
   const option=g=>'<option value="'+state.groups.indexOf(g)+'">'+esc(g.date)+' '+esc(g.sheet)+' · '+ident(g.id)+' · '+g.lines.length+' 項（'+tag(g)+'）</option>';
   const section=(label,items)=>items.length?'<optgroup label="'+label+'">'+items.map(option).join('')+'</optgroup>':'';
   show('<h3>到貨明細 · '+esc(filter.join('、')||'所有廠商')+'</h3>'+(!all.length?'<p>目前沒有新訂單。新單進貨入帳後會自動更新缺藥率。歷史訂單可查看「舊單核對」。</p>':
@@ -133,12 +133,14 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
    if(g.autoOrder){
     const reset=g.noDelivery||g.closed||g.review;
     const mismatch=g.lines.some(l=>l.review);
-    const help=mismatch?'有編號相同但藥名不同的紀錄，請先檢查交易紀錄。':
-     g.noDelivery?'已標記整批未到。後續有進貨會自動重算。':
+    const help=g.lines.some(l=>l.columnInvalid)?'請檢查原表 M 欄的整瓶數、藥名與編號。':
+     mismatch?'有編號相同但藥名不同的紀錄，請先檢查交易紀錄。':
+     g.noDelivery&&!g.autoReceived?'已標記整批未到。後續有進貨會自動重算。':
+     g.lines.some(l=>Number.isSafeInteger(l.columnReceived))?'M 欄是整張訂單的累計實收，與網站進貨取較大值，不重複相加。清空 M 欄可恢復網站結果。':
      g.autoReceived?'已依實收自動計算。分批到貨會累加，超收算到齊。':
      '尚未比對到進貨。正常等貨請留在待到貨，確定這批全沒送才標記。';
     detail.innerHTML='<p>'+esc(g.date)+'　'+esc(g.sheet)+' · '+ident(g.id)+'</p><p>'+help+'</p>'+
-     g.lines.map(l=>'<div class="ar-row"><span><b>'+esc(l.code)+'　'+esc(l.name)+'</b><small>訂 '+l.quantity+' 瓶'+(l.confirmed?' · 實收 '+l.received+' 瓶':'')+'</small></span><strong>'+describe(g,l)+'</strong>'+
+     g.lines.map(l=>'<div class="ar-row"><span><b>'+esc(l.code)+'　'+esc(l.name)+'</b><small>訂 '+l.quantity+' 瓶'+(l.confirmed?' · 實收 '+l.received+' 瓶':'')+'</small>'+(columnDetail(l)?'<small>'+esc(columnDetail(l))+'</small>':'')+'</span><strong>'+describe(g,l)+'</strong>'+
       l.choices.map(c=>'<small>進貨 '+esc(c.date)+' · '+ident(c.id)+'　'+c.quantity+' 瓶</small>').join('')+'</div>').join('');
     if(!reset&&(g.autoReceived||mismatch))return;
     const mark=document.createElement('button');

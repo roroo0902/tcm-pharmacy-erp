@@ -53,6 +53,17 @@ test('history shows missing bottles, dates and the catalog rate without transact
  assert.match(text,/訂貨日期 訂貨量 到貨量 缺藥量 2026\/11\/19 5 瓶 2 瓶 3 瓶 到貨日期 2026\/11\/28/);
 });
 
+test('M totals have no invented delivery date and do not duplicate the posted receipt in history',async t=>{
+ const current=order('2026-12-25',10,7,[lot('2026-12-26',5)]);
+ Object.assign(current.lines[0],{columnReceived:7,postedReceived:5});
+ const previous=order('2026-12-22',10,4);
+ Object.assign(previous.lines[0],{columnReceived:4,postedReceived:0});
+ const {row,text}=await open(t,[current,previous]);
+ assert.equal(row.shortage,'30%');
+ assert.match(text,/7 瓶 3 瓶 30%.*2026\/12\/26 · 5 瓶.*M 欄 7 瓶，網站入帳 5 瓶，取較大值/);
+ assert.match(text,/4 瓶 6 瓶 60%.*到貨日期 未記錄.*M 欄 4 瓶，網站入帳 0 瓶/);
+});
+
 test('two allocated shipments remain separate, chronological and counted once on their own order',async t=>{
  const groups=[order('2026-11-19',5,4,[lot('2026-11-28',2),lot('2026-11-22',2)]),order('2026-10-20',3,3,[lot('2026-10-23',3)])];
  const {text,row}=await open(t,groups);

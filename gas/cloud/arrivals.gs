@@ -184,17 +184,148 @@ function arrivalGroups_(orders,receipts,events,manual=[]){
  return [...groups.values()].sort((a,b)=>b.date.localeCompare(a.date)||
   (a.autoOrder&&b.autoOrder?Date.parse(b.time)-Date.parse(a.time)||positions.get(b.id)-positions.get(a.id):String(b.time||'').localeCompare(String(a.time||''))));
 }
+// M is a cumulative observation, not a second inventory transaction. H:I on
+// the hidden index are live. P:V preserve M when the current order changes.
+// J:O contain unrelated historical data and are never touched here.
+const ARRIVAL_M_HEADERS=['M 欄有效實收','M 欄到貨批次','M 分頁與編號','M 藥品名稱','M 原訂單','M 原值','M 後續訂單','M 切換時間','M 原單同批已到'];
+const ARRIVAL_M_NOTE='新訂單的累計實收瓶數。訂 10 瓶先收 7 填 7，補齊改成 10。未收到填 0，清空回到網站進貨結果。與網站同時有數量時取較大值，不相加。只更新缺藥狀態和缺藥率，不會增加庫存。';
+function arrivalMBatch_(id,sheet){return id+'|'+sheet.replace(/(?:單方|複方|OTC)$/,'');}
+function arrivalMSlot_(key,name,id){return JSON.stringify([key,name,id]);}
+function arrivalMValid_(n){return Number.isSafeInteger(n)&&n>=0&&n<Math.pow(2,53);}
+function arrivalMValidation_(sheetId){
+ return {setDataValidation:{range:{sheetId,startRowIndex:2,startColumnIndex:12,endColumnIndex:13},
+  rule:{condition:{type:'CUSTOM_FORMULA',values:[{userEnteredValue:'=OR(ISBLANK(M3),IFERROR(AND(ISNUMBER(M3),NOT(ISFORMULA(M3)),NOT(ISDATE(M3)),M3>=0,M3=INT(M3),M3<2^53),FALSE))'}]},
+   strict:true,inputMessage:'請填這張訂單的累計實收整瓶數。未收到填 0，清空回到網站進貨結果。'}}};
+}
+function arrivalMRead_(orders){
+ if(!orders.some(e=>e.draft.action==='訂貨'&&Date.parse(e.time)>=Date.parse(ARRIVAL_AUTO_FROM)))return null;
+ const tab=SpreadsheetApp.openById(ERP.inventory).getSheetByName(ARRIVAL_INDEX);
+ if(!tab||tab.getMaxColumns()<22)return null;
+ const [head,...rows]=tab.getRange(1,1,tab.getLastRow(),22).getValues();
+ if(head.slice(7,9).concat(head.slice(15,22)).join('|')!==ARRIVAL_M_HEADERS.join('|'))throw Error('缺藥比對 M 欄標題有異動');
+ const active=new Map(),saved=new Map(),positive=new Set();
+ let next=1,indexEnd=1;
+ rows.forEach((r,i)=>{
+  if(r[0])indexEnd=i+2;
+  if(r[8]){
+   const [key,name,,,,,id,value,batch]=r;
+   if(!key||!name||!id||active.has(key)||batch!==arrivalMBatch_(id,key.split('|')[0]))throw Error('缺藥比對 M 欄訂單識別有異動');
+   active.set(key,{key,name,id,value,batch});
+   if(arrivalMValid_(value)&&value>0)positive.add(batch);
+  }
+  if(r[15]){
+   const [key,name,id,value,,,sibling]=r.slice(15);
+   if(!name||(value!==''&&!arrivalMValid_(value)))throw Error('M 欄存檔數量有異動');
+   saved.set(arrivalMSlot_(key,name,id),{value,sibling:sibling===true});
+   next=i+2;
+  }
+ });
+ return {active,saved,positive,next,indexEnd};
+}
+// Link each visible item only to the order used by K/L. Historical orders
+// keep their saved M, including explicit zero, even when new receipts arrive.
+function arrivalMPlan_(groups,state){
+ if(!state)return null;
+ const targets=new Map(),seen=new Set(),archived=new Set(),values=new Map();
+ for(const g of groups)for(const line of g.lines){
+  const key=g.sheet+'|'+line.code,first=!seen.has(key);
+  seen.add(key);
+  if(!g.autoOrder||g.closed)continue;
+  const batch=arrivalMBatch_(g.id,g.sheet),slot=arrivalMSlot_(key,line.name,g.id);
+  const active=state.active.get(key);
+  const current=active?.id===g.id&&active.name===line.name;
+  const source=current?{value:active.value,sibling:state.positive.has(batch)}:state.saved.get(slot)||{value:''};
+  values.set(slot,{...source,first});
+  if(first)targets.set(key,{key,id:g.id,name:line.name,batch,review:!!(g.review||line.review)});
+  else if(!g.review&&!line.review&&arrivalMValid_(source.value)&&source.value>0)archived.add(batch);
+ }
+ return {targets,values,archived};
+}
+function arrivalMApply_(groups,state){
+ const plan=arrivalMPlan_(groups,state);
+ if(!plan)return groups;
+ const {values,archived}=plan,batches=new Set(archived);
+ for(const t of plan.targets.values()){
+  const {value}=values.get(arrivalMSlot_(t.key,t.name,t.id));
+  if(!t.review&&arrivalMValid_(value)&&value>0)batches.add(t.batch);
+ }
+ return groups.map(g=>{
+  if(!g.autoOrder||g.closed||g.review)return g;
+  const batch=arrivalMBatch_(g.id,g.sheet),hasDelivery=batches.has(batch);
+  const lines=g.lines.map(l=>{
+   if(l.review)return l;
+   const slot=arrivalMSlot_(g.sheet+'|'+l.code,l.name,g.id);
+   const {value,sibling,first}=values.get(slot);
+   if(value!==''&&!arrivalMValid_(value))return {...l,confirmed:false,review:true,columnInvalid:true};
+   if(value!=='')return {...l,columnReceived:value,postedReceived:l.received,received:Math.max(l.received,value),confirmed:true,automatic:true};
+   if(!l.confirmed&&(first?hasDelivery:sibling))return {...l,confirmed:true,automatic:true,columnSibling:true};
+   return l;
+  });
+  return {...g,lines,...(hasDelivery?{autoReceived:true}:{})};
+ });
+}
+// The order identity and M archive are changed in the SAME batch as the
+// index, so retrying a sync never clears a value typed for an existing order.
+function arrivalMSwitch_(ss,tab,state,plan){
+ const changes=[],tabs=new Map(),now=new Date().toISOString();
+ for(const key of new Set([...state.active.keys(),...plan.targets.keys()])){
+  const prior=state.active.get(key),target=plan.targets.get(key);
+  if(prior&&target&&prior.id===target.id&&prior.name===target.name)continue;
+  const [sheet,code]=key.split('|'),name=(target||prior).name;
+  if(!tabs.has(sheet)){
+   const sh=ss.getSheetByName(sheet),last=sh?.getLastRow()||0;
+   if(!sh||last<3||String(sh.getRange(2,13).getDisplayValue()).trim()!=='入貨量')throw Error('請核對「'+sheet+'」的 M 欄');
+   const rows=sh.getRange(3,2,last-2,3).getDisplayValues();
+   const col=sh.getRange(3,13,last-2,1);
+   tabs.set(sheet,{sheetId:sh.getSheetId(),rows,amounts:col.getValues(),formulas:col.getFormulas()});
+  }
+  const {sheetId,rows,amounts,formulas}=tabs.get(sheet);
+  const matches=rows.map((r,i)=>String(r[0]).trim()===code?i:-1).filter(i=>i>=0);
+  const pos=matches[0];
+  if(matches.length!==1||String(rows[pos][2]).trim()!==name||prior&&prior.name!==name)throw Error('M 欄編號或藥名不符，請檢查 '+key);
+  if(formulas[pos][0]||amounts[pos][0]!==''&&!arrivalMValid_(amounts[pos][0]))throw Error('請先核對 '+sheet+' 的 M'+(pos+3));
+  const oldId=prior?.id||'',id=target?.id||'';
+  const restore=state.saved.get(arrivalMSlot_(key,name,id))?.value??'';
+  const from={sheetId,startRowIndex:pos+2,endRowIndex:pos+3,startColumnIndex:12,endColumnIndex:13};
+  const archived=[key,name,oldId,'',id,now].map(v=>v===''?{}:{userEnteredValue:{stringValue:v}});
+  archived.push({userEnteredValue:{boolValue:!!prior&&state.positive.has(prior.batch)}});
+  changes.push({from,archived,restore});
+ }
+ if(!changes.length)return [];
+ const sheetId=tab.getSheetId();
+ const requests=[{updateCells:{start:{sheetId,rowIndex:state.next,columnIndex:15},rows:changes.map(c=>({values:c.archived})),fields:'userEnteredValue'}}];
+ changes.forEach(({from,restore},i)=>{
+  // Copy the current source value rather than a stale snapshot from a read.
+  const row=state.next+i;
+  requests.push({copyPaste:{source:from,destination:{sheetId,startRowIndex:row,endRowIndex:row+1,startColumnIndex:18,endColumnIndex:19},pasteType:'PASTE_VALUES'}});
+  requests.push({repeatCell:{range:from,cell:restore===''?{}:{userEnteredValue:{numberValue:restore}},fields:'userEnteredValue'}});
+ });
+ return requests;
+}
+function arrivalMCells_(row,target,received,archived){
+ const sheet="'"+target.key.split('|')[0].replace(/'/g,"''")+"'!";
+ const codes=sheet+'$B$3:$B',names=sheet+'$D$3:$D',m=sheet+'$M$3:$M';
+ const cell='INDEX('+m+',pos)',code='MID(A'+row+',FIND("|",A'+row+')+1,LEN(A'+row+'))';
+ const live='=IFERROR(LET(itemcode,'+code+',pos,XMATCH(itemcode,ARRAYFORMULA(TRIM('+codes+')),0),amt,'+cell+',IF(OR(COUNTIF('+codes+',itemcode)<>1,NOT(EXACT(TRIM(INDEX('+names+',pos)),B'+row+'))),"核對",IF(ISBLANK('+cell+'),"",IF(AND(ISNUMBER(amt),NOT(ISFORMULA('+cell+')),NOT(ISDATE('+cell+')),amt>=0,amt=INT(amt),amt<2^53),amt,"核對")))),"核對")';
+ const actual='H'+row,got='D'+row;
+ const fallback=received!==''?String(received):archived?'0':'IF(COUNTIFS($I$2:$I,I'+row+',$H$2:$H,">0")>0,0,"")';
+ const result=target.review?'=""':'=IFERROR(IF(ISNUMBER('+actual+'),MAX('+(received||0)+','+actual+'),IF('+actual+'="",'+fallback+',"")),"")';
+ const status='=IFERROR(IF(ISNUMBER('+got+'),IF('+got+'=0,"缺藥",IF('+got+'<C'+row+',"部分缺藥","到齊")),IF('+actual+'="","待到貨","待核對")),"待核對")';
+ const f=formulaValue=>({userEnteredValue:{formulaValue}});
+ return [f(result),f(status),f(target.review?'="核對"':live),{userEnteredValue:{stringValue:target.batch}}];
+}
 function arrivalState_(){
  const t=shortageReadTables_(ERP.inventory,[ERP.log,ARRIVAL_LOG]);
  const orders=shortageReadTables_(ERP.orders,[ERP.orderLog])[ERP.orderLog];
- const manual=arrivalManualRead_(),events=t[ARRIVAL_LOG],groups=arrivalGroups_(orders,t[ERP.log],events,manual.rows);
+ const manual=arrivalManualRead_(),events=t[ARRIVAL_LOG],base=arrivalGroups_(orders,t[ERP.log],events,manual.rows);
+ const column=arrivalMRead_(orders),groups=arrivalMApply_(base,column);
  const revision=Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(groups),Utilities.Charset.UTF_8));
- return {groups,revision,events,orders,receipts:t[ERP.log],manual};
+ return {groups,revision,events,orders,receipts:t[ERP.log],manual,base,column};
 }
-function arrivalRead_(){
- const {groups,revision,manual}=arrivalState_();
+function arrivalPublic_({groups,revision,manual}){
  return manual.url?{groups,revision,manualUrl:manual.url}:{groups,revision};
 }
+function arrivalRead_(){return arrivalPublic_(arrivalState_());}
 function arrivalCheck_(g,kind,used){
  if(g?.byItem)throw Error('歷史訂單請改用「舊單核對」，逐項確認實收');
  if(g?.autoOrder){
@@ -263,7 +394,7 @@ function arrivalSave_(input){
   }
   requests.push({appendCells:{sheetId,rows:[row([operationId,data,now])],fields:'userEnteredValue'}});
   const after=arrivalGroups_(state.orders,state.receipts,[...state.events,JSON.parse(data)],state.manual.rows);
-  requests.push(...arrivalProjection_(ss,after));
+  requests.push(...arrivalProjection_(ss,after,state.column));
   Sheets.Spreadsheets.batchUpdate({requests},ERP.inventory);
   return {operationId};
  }finally{lock.releaseLock();}
@@ -279,18 +410,27 @@ function arrivalManualCells_(row){
  const status='=IF(ISNUMBER(D'+row+'),IF(D'+row+'=0,"缺藥",IF(D'+row+'<C'+row+',"部分缺藥","到齊")),"待核對")';
  return [got,status].map(formulaValue=>({userEnteredValue:{formulaValue}}));
 }
-function arrivalProjection_(ss,groups){
+function arrivalProjection_(ss,groups,column=null){
  const tab=ss.getSheetByName(ARRIVAL_INDEX);
  if(!tab||tab.getRange(1,1,1,7).getDisplayValues()[0].join('|')!==ARRIVAL_HEADERS.join('|'))throw Error('缺藥比對表頭異常，請先核對');
- const sheetId=tab.getSheetId(),rows=arrivalRows_(groups),max=tab.getMaxRows(),last=tab.getLastRow();
+ const sheetId=tab.getSheetId(),rows=arrivalRows_(groups),max=tab.getMaxRows(),last=column?.indexEnd??tab.getLastRow();
+ const plan=arrivalMPlan_(groups,column);
+ const switches=plan?arrivalMSwitch_(ss,tab,column,plan):[];
  const requests=[];
- if(rows.length+1>max)requests.push({appendDimension:{sheetId,dimension:'ROWS',length:rows.length+1-max}});
- const range=(startRowIndex,endRowIndex)=>({sheetId,startColumnIndex:0,endColumnIndex:7,startRowIndex,endRowIndex});
+ const required=Math.max(rows.length+1,switches.length?column.next+switches[0].updateCells.rows.length:0);
+ if(required>max)requests.push({appendDimension:{sheetId,dimension:'ROWS',length:required-max}});
+ requests.push(...switches);
+ const range=(startRowIndex,endRowIndex)=>({sheetId,startColumnIndex:0,endColumnIndex:plan?9:7,startRowIndex,endRowIndex});
  const cell=v=>v===''?{}:{userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:v}};
  const linked=new Set(arrivalLegacyRows_(groups).filter(r=>r.line.sheetRow).map(r=>r.g.sheet+'|'+r.line.code));
  const data=rows.map((r,i)=>{
   const values=r.map(cell);
   if(linked.has(r[0]))values.splice(3,2,...arrivalManualCells_(i+2));
+  const target=plan?.targets.get(r[0]);
+  if(target){
+   const [qty,status,live,batch]=arrivalMCells_(i+2,target,r[3],plan.archived.has(target.batch));
+   values.splice(3,2,qty,status);values.push(live,batch);
+  }else if(plan)values.push({},{});
   return {values};
  });
  if(rows.length)requests.push({updateCells:{range:range(1,rows.length+1),rows:data,fields:'userEnteredValue'}});
@@ -298,10 +438,10 @@ function arrivalProjection_(ss,groups){
  return requests;
 }
 function arrivalRebuildLocked_(){
- const state=arrivalRead_();
- const requests=arrivalProjection_(SpreadsheetApp.openById(ERP.inventory),state.groups);
+ const state=arrivalState_();
+ const requests=arrivalProjection_(SpreadsheetApp.openById(ERP.inventory),state.base,state.column);
  if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},ERP.inventory);
- return state;
+ return arrivalPublic_(state);
 }
 // Orders and inventory live in different workbooks. Never report a verified order
 // as failed if the derived view needs a refresh.
@@ -320,7 +460,9 @@ function arrivalSync_(){
 function arrivalNewSheet_(sheetId,name){
  const forms=["=VSTACK(\"缺藥\",MAP(B3:B,D3:D,LAMBDA(code,drug,IF(OR(code=\"\",drug=\"\"),\"\",LET(pos,IFNA(XMATCH(\"NAME_HERE|\"&TRIM(code),'缺藥比對'!$A$2:$A,0),0),IF(pos=0,\"\",IF(OR(COUNTIF(B3:B,code)<>1,NOT(EXACT(INDEX('缺藥比對'!$B$2:$B,pos),TRIM(drug)))),\"待核對\",INDEX('缺藥比對'!$E$2:$E,pos))))))))","=VSTACK(\"缺藥率\",MAP(B3:B,K3:K,LAMBDA(code,st,IF(OR(st=\"缺藥\",st=\"部分缺藥\",st=\"到齊\"),LET(pos,IFNA(XMATCH(\"NAME_HERE|\"&TRIM(code),'缺藥比對'!$A$2:$A,0),0),qty,INDEX('缺藥比對'!$C$2:$C,pos),got,INDEX('缺藥比對'!$D$2:$D,pos),IF(AND(pos>0,ISNUMBER(qty),qty>0,ISNUMBER(got),got>=0),MAX(0,(qty-got)/qty),\"\")),\"\"))))"];
  const values=forms.map((f,i)=>({userEnteredValue:{formulaValue:f.replace('NAME_HERE',()=>name.replace(/"/g,'""'))},
-  note:i?'缺少瓶數 ÷ 訂購瓶數。待到貨、待核對或無訂單留白。':'依最新有效訂單。新單進貨入帳後自動更新，同單同廠未送的品項顯示缺藥。分批到貨累加，沖銷會扣回。'}));
+  note:i?'缺少瓶數 ÷ 訂購瓶數。待到貨、待核對或無訂單留白。':'依最新有效訂單。網站入帳或填寫 M 欄後自動更新，同單同廠已開始到貨時，未送的品項顯示缺藥。歷史待核對項目請填「舊單實收」E 欄。'}));
+ values.push({userEnteredValue:{stringValue:'入貨量'},note:ARRIVAL_M_NOTE});
  return [{updateCells:{start:{sheetId,rowIndex:1,columnIndex:10},rows:[{values}],fields:'userEnteredValue,note'}},
-  {repeatCell:{range:{sheetId,startRowIndex:2,startColumnIndex:11,endColumnIndex:12},cell:{userEnteredFormat:{numberFormat:{"type":"PERCENT","pattern":"[=1]0%;[=0]0%;0.0%"}}},fields:'userEnteredFormat.numberFormat'}}];
+  {repeatCell:{range:{sheetId,startRowIndex:2,startColumnIndex:11,endColumnIndex:12},cell:{userEnteredFormat:{numberFormat:{"type":"PERCENT","pattern":"[=1]0%;[=0]0%;0.0%"}}},fields:'userEnteredFormat.numberFormat'}},
+  arrivalMValidation_(sheetId)];
 }

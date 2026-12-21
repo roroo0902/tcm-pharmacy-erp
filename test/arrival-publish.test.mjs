@@ -148,6 +148,11 @@ test('new orders show read-only results after sync and the manual no-show action
  await button.onclick();
  assert.match(detail.innerHTML,/部分缺藥 30%/);
  assert.doesNotMatch(detail.innerHTML,/input|結單/);assert.equal(marker,undefined);
+ line.columnReceived=7;line.postedReceived=5;
+ await button.onclick();
+ assert.match(detail.innerHTML,/M 欄 7 瓶，網站入帳 5 瓶，取較大值/);
+ assert.match(info.textContent,/不會增加庫存/);
+ assert.match(detail.innerHTML,/部分缺藥 30%/);assert.equal(marker,undefined);
  assert.equal(requests.filter(v=>v==='saveArrival').length,1);
  review.stop();assert.equal(listeners.has('erp-synced'),false);
 });

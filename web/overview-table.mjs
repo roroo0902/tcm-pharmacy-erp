@@ -1,5 +1,6 @@
 import {formatStockDate} from './stock-date.mjs';
 import {arrivalCell} from './arrival-fields.mjs';
+import {checkBadges} from './overview-checks.mjs';
 const columns = [
   ['code', '編號', 'overview-code'],
   ['drug', '藥品名稱', 'overview-name'],
@@ -18,7 +19,7 @@ function renderRow(row, esc, stale) {
   const price = Number.isFinite(row.unitPriceCents)
     ? priceFormat.format(row.unitPriceCents / 100)
     : row.priceWarning ? esc(row.priceRaw) + '（待核對）' : '未填';
-  const warning = row.warning ? `<span class="pill warn">${esc(row.warning)}</span>` : '—';
+  const warning = checkBadges(row,esc);
   const values = [
     esc(row.code || '未填編號'),
     `<span class="overview-drug-icon" aria-hidden="true"></span><b>${esc(row.drug)}</b>`,
@@ -51,6 +52,6 @@ export function overviewTable(rows, {sortKey, sortDirection, errors, esc}) {
   return `<label class="overview-sort-mobile">排序<select data-overview-sort>${options.join('')}</select></label>
     <div class="tablewrap"><table class="overview-grid" aria-labelledby="cloud-detail-title">
       <thead><tr>${headings.join('')}</tr></thead>
-      <tbody>${rows.map(row => renderRow(row, esc, errors.has(row.gid))).join('')}</tbody>
+      <tbody>${rows.map(row => renderRow(row, esc, errors.has('catalog') || errors.has(row.gid))).join('')}</tbody>
     </table></div>`;
 }

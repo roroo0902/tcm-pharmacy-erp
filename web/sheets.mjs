@@ -7,6 +7,8 @@ import {loadOverview,previousOverview} from './overview-read.mjs';
 import {beginProcessing,isProcessing} from './processing-screen.mjs';
 import {exportInventory,filterInventory,selectInventory,inventoryLabels,matchesInventoryScope} from './inventory-export.mjs?v=overviewCards1';
 import {overviewTable} from './overview-table.mjs';
+import {mountChecks} from './overview-checks.mjs';
+import {checkStyles} from './overview-check-styles.mjs';
 import {directEnabled,hostedEnabled,runDirect,directPollMs} from './direct-sync.mjs?v=release20261120r1';
 import {SHEET_ID,SOURCES,parseSheet,sheetUrl,exportUrl} from './sheets-data.mjs?v=stockread20261119';
 import {overviewStyles} from './overview-layout.mjs';
@@ -14,7 +16,7 @@ export function mountSheets({esc,fmt}){
  const content=document.querySelector('#content');let sources=[],alive=true,busy=false,page=0,statusFilter='all',sortKey='code',sortDirection='asc';const sortYear=Number(new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Taipei'}).slice(0,4));const controller=new AbortController(),snapshots=new Map(),errors=new Map();
  let lastSourceMarkup='';
  let registry=[];
- content.innerHTML=`${stockFilterStyles}${sourceCardStyles}${overviewStyles}
+ content.innerHTML=`${stockFilterStyles}${sourceCardStyles}${overviewStyles}${checkStyles}
  <section class="panel" id="cloud-overview">
   <div class="overview-titlebar">
    <h2 class="section-plaque"><img src="./web/assets/inventory-clipboard.webp" width="29" height="34" alt="">庫存總覽</h2>
@@ -28,11 +30,15 @@ export function mountSheets({esc,fmt}){
   </div>
   <label class="overview-search" for="cloud-search">藥品清單<input id="cloud-search" aria-label="搜尋雲端藥品" placeholder="搜尋藥名或編號"></label>
   <div class="cards" id="cloud-cards"></div>
+  <section id="cloud-checks" aria-label="核對事項分布" hidden></section>
   <section id="cloud-details">
    <div class="detail-tools">
-    <h2 id="cloud-detail-title" tabindex="-1"></h2>
-    <button id="cloud-export" class="secondary" disabled>匯出目前篩選結果</button>
-    <a id="cloud-original" class="button" href="https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit" target="_blank" rel="noopener">查看原表 ↗</a>
+    <h2 id="cloud-detail-title" tabindex="-1" aria-live="polite"></h2>
+    <div id="cloud-check-tools"></div>
+    <div class="ic-exports">
+     <button id="cloud-export" class="secondary" disabled>匯出目前篩選結果</button>
+     <a id="cloud-original" class="button" href="https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit" target="_blank" rel="noopener">查看原表 ↗</a>
+    </div>
    </div>
    <p id="cloud-export-status" class="muted" role="status"></p>
    <div id="cloud-table"></div>
@@ -60,17 +66,20 @@ export function mountSheets({esc,fmt}){
   if(event.key==='Tab')closeOtherPickers(event);
  },{signal:controller.signal});
  const arrivals=mountArrivals(content,$('#cloud-status'),esc,{redraw:draw});
+ const checks=mountChecks(content,esc,()=>{statusFilter='warning';filterChanged();},controller.signal);
  function draw(){if(!alive)return;
  const brands=renderBrands([...new Set(sources.map(s=>s.brand))]);
  const forBrands=s=>matchesInventoryScope(s,{brands});
  const categoriesOf=groups=>[...new Set(groups.filter(forBrands).map(s=>s.category))];
  const categories=renderCategories(categoriesOf(sources),categoriesOf(registry));
- const all=arrivals.apply(sources.flatMap(s=>snapshots.get(s.gid)?.rows??[]));const q=$('#cloud-search').value.toLowerCase();const filters={q,brands,categories,status:statusFilter,sortKey,sortDirection,sortYear};const matching=filterInventory(all,filters),list=selectInventory(all,filters);const exportReady=!busy&&!errors.size&&snapshots.size===sources.length&&list.length>0;$('#cloud-export').disabled=!exportReady;$('#cloud-export-status').textContent=busy?'正在同步，完成後即可匯出。':errors.size||snapshots.size!==sources.length?'來源尚未完整同步，請同步成功後再匯出。':!list.length?'目前沒有符合條件的品項。':'匯出目前條件的全部品項（含其他頁），依目前排序排列。';$('#cloud-export').onclick=()=>{if(!exportReady||busy)return;try{const file=exportInventory(all,filters,[...snapshots].map(([gid,v])=>({name:sources.find(s=>s.gid===gid).name,time:v.time})));const url=URL.createObjectURL(new Blob([file.bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=file.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);$('#cloud-export-status').textContent='已產生 '+file.count+' 筆品項的 Excel，請確認瀏覽器下載完成。';}catch(e){$('#cloud-export-status').textContent=e.message;}};const pages=Math.max(1,Math.ceil(list.length/50));page=Math.min(page,pages-1);$('#cloud-prev').disabled=page===0;$('#cloud-next').disabled=page===pages-1;$('#cloud-page').textContent=`第 ${page+1} / ${pages} 頁 · ${list.length} 筆`;
+ const all=arrivals.apply(sources.flatMap(s=>snapshots.get(s.gid)?.rows??[]));const q=$('#cloud-search').value.toLowerCase();const filters={q,brands,categories,status:statusFilter,check:checks.selected,sortKey,sortDirection,sortYear};
+ const matching=filterInventory(all,filters),list=selectInventory(all,filters);const exportReady=!busy&&!errors.size&&snapshots.size===sources.length&&list.length>0;$('#cloud-export').disabled=!exportReady;$('#cloud-export-status').textContent=busy?'正在同步，完成後即可匯出。':errors.size||snapshots.size!==sources.length?'來源尚未完整同步，請同步成功後再匯出。':!list.length?'目前沒有符合條件的品項。':'匯出目前條件的全部品項（含其他頁），依目前排序排列。';$('#cloud-export').onclick=()=>{if(!exportReady||busy)return;try{const file=exportInventory(all,filters,[...snapshots].map(([gid,v])=>({name:sources.find(s=>s.gid===gid).name,time:v.time})));const url=URL.createObjectURL(new Blob([file.bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=file.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);$('#cloud-export-status').textContent='已產生 '+file.count+' 筆品項的 Excel，請確認瀏覽器下載完成。';}catch(e){$('#cloud-export-status').textContent=e.message;}};const pages=Math.max(1,Math.ceil(list.length/50));page=Math.min(page,pages-1);$('#cloud-prev').disabled=page===0;$('#cloud-next').disabled=page===pages-1;$('#cloud-page').textContent=`第 ${page+1} / ${pages} 頁 · ${list.length} 筆`;
  const scopedSources=sources.filter(source=>matchesInventoryScope(source,filters));
  const singleSource=scopedSources.length===1?scopedSources[0]:
   (!busy&&!errors.size&&list.length&&list.every(row=>row.gid===list[0].gid)?list[0]:null);
  $('#cloud-original').href=singleSource?sheetUrl(singleSource):`https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`;
  $('#cloud-detail-title').textContent=inventoryLabels[statusFilter]+'明細 · '+list.length+' 筆';
+ checks.update({all,matching,errors,partial:errors.size>0||!snapshots.size&&busy});
  const focusedCard=document.activeElement?.dataset?.cloudFilter;
  const bottleTotal=matching.reduce((sum,row)=>sum+(row.bottles??0),0);
  const scope=brands.length||categories.length||q?'篩選結果':'全藥庫';
@@ -90,14 +99,18 @@ export function mountSheets({esc,fmt}){
   <span class="metric-copy"><small>${inventoryLabels[key]}</small><strong>${snapshots.size?fmt(count):'—'}<em>${unit}</em></strong></span>
  </button>`).join('');
  content.querySelectorAll('[data-cloud-filter]').forEach(button=>button.onclick=()=>{
-  statusFilter=button.dataset.cloudFilter;page=0;draw();
+  statusFilter=button.dataset.cloudFilter;checks.reset(statusFilter==='warning');page=0;draw();
   content.querySelector('[data-cloud-filter="'+statusFilter+'"]').focus({preventScroll:true});
  });
  if(focusedCard)content.querySelector('[data-cloud-filter="'+focusedCard+'"]').focus({preventScroll:true});
  const activeSort=table.contains(document.activeElement)?document.activeElement:null;
+ const scroll=table.querySelector('.tablewrap')?.scrollLeft;
  table.innerHTML=list.length
   ? overviewTable(list.slice(page*50,page*50+50),{sortKey,sortDirection,errors,esc})
   : `<div class="empty">${busy?'正在讀取…':errors.size===sources.length?'目前無法取得來源資料，請稍後重新同步。':'沒有符合的藥品。'}</div>`;
+ const wrap=table.querySelector('.tablewrap');
+ if(wrap&&scroll)wrap.scrollLeft=scroll;
+ if(activeSort?.dataset.checkId)table.querySelector('[data-check-id="'+activeSort.dataset.checkId+'"]')?.focus({preventScroll:true});
  if(activeSort?.matches('[data-overview-sort]'))table.querySelector('[data-overview-sort]')?.focus({preventScroll:true});
  if(activeSort?.dataset.sort)table.querySelector('[data-sort="'+activeSort.dataset.sort+'"]')?.focus({preventScroll:true});
  drawSources();

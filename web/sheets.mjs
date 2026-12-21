@@ -66,7 +66,7 @@ export function mountSheets({esc,fmt}){
   if(event.key==='Tab')closeOtherPickers(event);
  },{signal:controller.signal});
  const arrivals=mountArrivals(content,$('#cloud-status'),esc,{redraw:draw});
- const checks=mountChecks(content,esc,()=>{statusFilter='warning';filterChanged();},controller.signal);
+ const checks=mountChecks(content,esc,()=>{statusFilter='warning';filterChanged();},controller.signal,()=>busy);
  function draw(){if(!alive)return;
  const brands=renderBrands([...new Set(sources.map(s=>s.brand))]);
  const forBrands=s=>matchesInventoryScope(s,{brands});
@@ -151,6 +151,7 @@ export function mountSheets({esc,fmt}){
  async function sync({showDialog=false,initial,previous}={}){
   if(busy||!alive)return;
   busy=true;
+  checks.refreshDialog();
   arrivals.refresh();
   $('#cloud-export').disabled=true;
   $('#cloud-export-status').textContent='正在同步，完成後即可匯出。';

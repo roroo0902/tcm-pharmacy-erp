@@ -81,13 +81,14 @@ function advice(row,key,peers,esc){
  }
 }
 
-export function checkDialog(row,all,esc,stale=false){
+export function checkDialog(row,all,esc,{stale=false,syncing=false}={}){
+ const paused=stale||syncing;
  const keys=checksFor(row);
  const peers=keys.includes('duplicate')?relatedRows(all,row):[];
  const issues=keys.map(key=>{
   const {column,label}=checkType(key),address=column+row.row;
-  const url=stale?'':checkLink(row,key);
-  const related=key==='duplicate'&&!stale?peers.map(peer=>
+  const url=paused?'':checkLink(row,key);
+  const related=key==='duplicate'&&!paused?peers.map(peer=>
    `<div class="ic-location">${icon('duplicate')}另一筆<button type="button" class="ic-peer" data-check-peer="${esc(peer.id)}">${esc(peer.drug)} · B${peer.row} ${icon('next')}</button></div>`).join(''):'';
   return `<div class="ic-issue ${color(key)}">
    <strong>${icon(key)}${key==='format'?'瓶數格式異常':label}</strong>
@@ -95,7 +96,7 @@ export function checkDialog(row,all,esc,stale=false){
   </div>
   ${url?`<div class="ic-location">${icon('grid')}原表位置<b>${esc(row.name)} · ${address}</b></div>${related}`:''}`;
  }).join('');
- const links=stale?'':keys.map(key=>{
+ const links=paused?'':keys.map(key=>{
   const url=checkLink(row,key);
   return url?`<a class="ic-open" href="${esc(url)}" target="_blank" rel="noopener noreferrer">前往原表 ${checkType(key).column}${row.row}${icon('open')}</a>`:'';
  }).join('');
@@ -103,14 +104,14 @@ export function checkDialog(row,all,esc,stale=false){
   <span class="ic-herb${row.category==='複方'?' ic-mix':''}" aria-hidden="true"></span>
   <div><h4>${esc(row.drug)}<small>${esc(row.code||'未填編號')}</small></h4><p>${esc(row.brand)} ／ ${esc(row.category)}</p></div>
  </div>
- ${stale?'<p class="ic-notice">這是上次的資料，請重新同步後再定位。</p>':''}
+ ${paused?`<p class="ic-notice" role="status">${syncing?'資料同步中，確認品項後即可定位。':'這是上次的資料，請重新同步後再定位。'}</p>`:''}
  ${issues}
  <div class="ic-actions"><button type="button" data-check-close>關閉</button>${links}</div>`;
 }
 
 // Keep lookups scoped to the latest snapshot, including peers outside the
 // current page or search. Never follow a row number to a different drug.
-export function mountChecks(root,esc,onSelect,signal){
+export function mountChecks(root,esc,onSelect,signal,isSyncing){
  const chart=root.querySelector('#cloud-checks'),tools=root.querySelector('#cloud-check-tools');
  const dialog=document.createElement('dialog');
  dialog.className='ic-dialog';
@@ -127,7 +128,7 @@ export function mountChecks(root,esc,onSelect,signal){
  function show(row){
   if(!row?.warning)return;
   current=row;
-  const next=checkDialog(row,rows,esc,errors.has('catalog')||errors.has(row.gid));
+  const next=checkDialog(row,rows,esc,{stale:errors.has('catalog')||errors.has(row.gid),syncing:isSyncing()});
   if(next!==markup){
    body.innerHTML=next;
    markup=next;
@@ -154,6 +155,9 @@ export function mountChecks(root,esc,onSelect,signal){
  function update(data){
   rows=data.all;errors=data.errors;scope=data;
   paintControls(scope);
+  refreshDialog();
+ }
+ function refreshDialog(){
   if(dialog.open&&current){
    const row=lookup(current.id);
    if(row?.warning&&row.code===current.code&&row.drug===current.drug&&row.name===current.name)show(row);
@@ -181,7 +185,10 @@ export function mountChecks(root,esc,onSelect,signal){
   }
  },{signal});
  dialog.addEventListener('close',()=>{
+  // A native close event may arrive after the user has already moved on.
+  if(dialog.open)return;
   current=null;markup='';
+  if(document.activeElement!==document.body&&!dialog.contains(document.activeElement))return;
   const old=root.querySelector(`[data-check-id="${origin}"]`);
   (old||root.querySelector('#cloud-detail-title'))?.focus({preventScroll:true});
  },{signal});
@@ -191,5 +198,5 @@ export function mountChecks(root,esc,onSelect,signal){
   if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();
  },{signal});
  signal.addEventListener('abort',()=>dialog.remove(),{once:true});
- return {update,get selected(){return selected;},reset(warning){selected='';expanded=warning;}};
+ return {update,refreshDialog,get selected(){return selected;},reset(warning){selected='';expanded=warning;}};
 }

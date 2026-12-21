@@ -33,9 +33,17 @@ test('an incomplete catalog marks old badges and the modal cannot link to a stal
  const out=overviewTable(rows,{...options,errors:new Map([['catalog','離線']])});
  assert.match(out,/舊資料・同步失敗/);
  const {checkDialog}=await import('../web/overview-checks.mjs');
- const detail=checkDialog(rows[0],rows,esc,true);
+ const detail=checkDialog(rows[0],rows,esc,{stale:true});
  assert.match(detail,/重新同步/);
  assert.doesNotMatch(detail,/href=|data-check-peer/);
+});
+
+test('a pending catalog refresh pauses source links and peer navigation until identity is confirmed',async()=>{
+ const {checkDialog}=await import('../web/overview-checks.mjs');
+ const detail=checkDialog(rows[1],rows,esc,{syncing:true});
+ assert.match(detail,/同步中/);
+ assert.match(detail,/負庫存/);
+ assert.doesNotMatch(detail,/href=|data-check-peer|原表位置/);
 });
 
 test('distribution separates affected item count from issue count and supports zero, selection and partial sync',async()=>{

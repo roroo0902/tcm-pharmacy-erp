@@ -102,3 +102,52 @@ test('closing, reopening and resyncing invalidate previously read K/L values wit
  check();review.stop();
  assert.deepEqual(requests,['readArrivals','saveArrival','readArrivals','readArrivals','saveArrival','readArrivals','syncArrivals']);
 });
+
+test('new orders show read-only results after sync and the manual no-show action only while waiting',async t=>{
+ const info={},button={},legacy={},select={},detail={},requests=[],listeners=new Map();
+ const bar={querySelector:k=>k==='span'?info:k==='button'?button:legacy};
+ let marker;
+ const footer={querySelector:()=>marker,append:b=>{marker=b;}};
+ const dialog={setAttribute(){},querySelector:k=>({select,footer,'[data-detail]':detail})[k]||{},
+  showModal(){this.open=true;},close(){this.open=false;},remove(){}};
+ const root={append(){},addEventListener(){},removeEventListener(){}};
+ const line={code,name,quantity:10,received:0,choices:[]};
+ const group={sheet,date:'2026-12-23',id:'order1',key:'key1',closed:false,autoOrder:true,lines:[line]};
+ const rpc=(op,data)=>{
+  requests.push(op);
+  if(op==='saveArrival'){
+   assert.equal(data.kind,'missing');assert.deepEqual(data.used,[]);
+   group.noDelivery=true;group.revision=data.operationId;line.confirmed=true;
+   return {operationId:data.operationId};
+  }
+  return {groups:[group],revision:'rev1'};
+ };
+ const globals={
+  document:{createElement:k=>k==='div'?bar:k==='dialog'?dialog:{dataset:{},remove(){marker=undefined;}}},
+  window:{addEventListener:(k,f)=>listeners.set(k,f),removeEventListener:k=>listeners.delete(k),confirm:()=>true},
+  localStorage:{setItem(){}},
+  google:{script:{run:{withSuccessHandler:ok=>({withFailureHandler:()=>({erpHosted:(op,input)=>ok(rpc(op,input))})})}}}
+ };
+ for(const [k,v] of Object.entries(globals)){
+  const old=Object.getOwnPropertyDescriptor(globalThis,k);
+  t.after(()=>{if(old)Object.defineProperty(globalThis,k,old);else delete globalThis[k];});
+  Object.defineProperty(globalThis,k,{configurable:true,value:v});
+ }
+ t.after(clearCatalogReads);
+ const review=mountArrivals(root,{after(){}},String,{review:true,photo:true});
+ assert.match(info.textContent,/AI 進貨入帳後自動/);
+ await button.onclick();
+ assert.match(detail.innerHTML,/待到貨/);assert.equal(marker.textContent,'標記整批未到');
+ await marker.onclick();assert.match(info.textContent,/已記錄整批未到/);
+ await button.onclick();
+ assert.match(detail.innerHTML,/缺藥 100%/);assert.equal(marker.textContent,'取消手動標記');
+ delete group.noDelivery;group.autoReceived=true;line.received=7;line.automatic=true;
+ listeners.get('erp-synced')();await new Promise(resolve=>setImmediate(resolve));
+ assert.match(info.textContent,/自動更新 K、L/);
+ assert.equal(requests.at(-1),'readArrivals');
+ await button.onclick();
+ assert.match(detail.innerHTML,/部分缺藥 30%/);
+ assert.doesNotMatch(detail.innerHTML,/input|結單/);assert.equal(marker,undefined);
+ assert.equal(requests.filter(v=>v==='saveArrival').length,1);
+ review.stop();assert.equal(listeners.has('erp-synced'),false);
+});

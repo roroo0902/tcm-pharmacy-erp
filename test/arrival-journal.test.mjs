@@ -244,3 +244,102 @@ test('ambiguous, mismatched and invalid manual cells do not close an order',()=>
  inputRows[0]=['無效欄位'];
  assert.throws(read,/表頭/);
 });
+
+// Run the deployed after-commit hook against isolated in-memory sheets.
+function automatic(){
+ const sim=simulated(),sheet='模擬單方',line={sheet,code:sim.code,name:'測試品'};
+ let step=0;
+ const post=(id,action,qty,reverses)=>{
+  const date='2026-12-22',time=new Date(Date.UTC(2026,11,22,3,step++)).toISOString();
+  const lines=Array.isArray(qty)?qty:[{...line,quantity:qty}];
+  sim.logs[action.includes('訂貨')?'orders':'inventory'].push([id,JSON.stringify({time,draft:{id,action,date,lines,reverses}})]);
+  assert.equal(sim.after(action).warning,undefined);
+ };
+ const view=(tab=sheet,c=sim.code)=>sim.projected.find(r=>r[0]===tab+'|'+c)?.slice(2,5);
+ return {...sim,post,view,line};
+}
+
+test('posting starts only the matching supplier, accumulates receipts and rolls back without a manual close',()=>{
+ const {post,view,status,line,read,logs,sync,after,projected}=automatic();
+ const second={...line,code:'T-02',name:'第二項',quantity:3};
+ const compound={...line,sheet:'模擬複方',quantity:4};
+ const other={...line,sheet:'別家單方',quantity:9};
+ post('o','訂貨',[{...line,quantity:10},second,compound,other]);
+ assert.deepEqual(status(),['待到貨','']);
+ post('without-order','進貨',[{...line,code:'Z',quantity:3}]);
+ assert.deepEqual(view(),[10,'','待到貨']);
+ post('first','進貨',[{...line,quantity:3},{...line,quantity:4}]);
+ assert.deepEqual(view(),[10,7,'部分缺藥']);assert.deepEqual(status(),['部分缺藥','30%']);
+ assert.deepEqual(view(line.sheet,second.code),[3,0,'缺藥']);
+ assert.deepEqual(view(compound.sheet),[4,0,'缺藥']);
+ assert.deepEqual(view(other.sheet),[9,'','待到貨']);
+ const before=JSON.stringify(projected);
+ after('進貨');sync();assert.equal(JSON.stringify(projected),before);
+ post('split','進貨',3);assert.deepEqual(status(),['到齊','0%']);
+ post('extra','進貨',2);assert.deepEqual(view(),[10,12,'到齊']);assert.deepEqual(status(),['到齊','0%']);
+ post('reverse2','沖銷',2,'extra');post('reverse1','沖銷',3,'split');
+ assert.equal(JSON.stringify(projected),before);
+ post('reverse0','沖銷',7,'first');
+ assert.deepEqual(status(),['待到貨','']);assert.deepEqual(view(compound.sheet),[4,'','待到貨']);
+ assert.equal(read().groups[0].closed,false);
+ assert.equal(logs['藥庫_到貨結單'],undefined);
+});
+
+test('same-day overlap assigns a lot once to the newest order, including excess, without backfilling on cancellation',()=>{
+ const {post,view,read,status}=automatic();
+ post('old','訂貨',10);post('r1','進貨',3);
+ const old=()=>JSON.stringify(read().groups.find(g=>g.id==='old'));
+ const before=old();
+ post('new','訂貨',4);assert.deepEqual(status(),['待到貨','']);
+ post('r2','進貨',2);assert.deepEqual(status(),['部分缺藥','50%']);
+ post('r3','進貨',5);assert.deepEqual(view(),[4,7,'到齊']);
+ assert.equal(old(),before);
+ post('cancel','取消訂貨',4,'new');
+ assert.deepEqual(view(),[10,3,'部分缺藥']);assert.equal(old(),before);
+ post('r4','進貨',1);assert.deepEqual(view(),[10,4,'部分缺藥']);
+});
+
+test('receipt of a sibling on an older order cannot turn an already superseded item into a shortage',()=>{
+ const {post,read,line,view}=automatic();
+ const second={...line,code:'T-02',name:'第二項',quantity:3};
+ post('old','訂貨',[{...line,quantity:10},second]);
+ post('new','訂貨',6);
+ post('r','進貨',[{...line,quantity:4},second]);
+ assert.deepEqual(view(),[6,4,'部分缺藥']);
+ assert.deepEqual(view(line.sheet,second.code),[3,3,'到齊']);
+ const prior=read().groups.find(g=>g.id==='old').lines[0];
+ assert.equal(prior.received,0);assert.equal(prior.confirmed,undefined);
+});
+
+test('only a confirmed whole no-show needs a reversible marker, and a posted receipt takes precedence',()=>{
+ const {post,save,input,status,logs,code,read}=automatic();
+ post('o','訂貨',10);
+ const missing=input([],'missing');save(missing);save(missing);
+ assert.deepEqual(status(),['缺藥','100%']);
+ assert.equal(logs['藥庫_到貨結單'].length,2);
+ save(input([],'open'));assert.deepEqual(status(),['待到貨','']);
+ const stale=input([],'missing');
+ save(input([],'missing'));
+ post('first','進貨',7);
+ assert.deepEqual(status(),['部分缺藥','30%']);
+ assert.equal(read().groups[0].noDelivery,undefined);
+ assert.throws(()=>save(stale),/已有更新/);
+ assert.throws(()=>save(input([],'missing')),/狀態/);
+ assert.throws(()=>save(input([[code,'first',7]])),/自動/);
+ assert.throws(()=>save(input([],'close')),/狀態/);
+ post('undo','沖銷',7,'first');assert.deepEqual(status(),['缺藥','100%']);
+ save(input([],'open'));assert.deepEqual(status(),['待到貨','']);
+});
+
+test('automatic receipts never leak into historical inputs or previously accepted manual quantities',()=>{
+ const {add,inputRows,item,sync,view,read}=historical();
+ add('o','訂貨',{A:5,B:5});inputRows.push(inputHeader,sheetLine('A',2),sheetLine('B'));
+ sync();const original=JSON.stringify(read().groups),cells=JSON.stringify(inputRows);
+ add('o2','訂貨',{A:10},'2026-12-22');
+ add('new','進貨',{A:7,B:3},'2026-12-22');sync();
+ assert.deepEqual(view('A'),[10,7,'部分缺藥']);
+ assert.match(view('B')[1],/舊單實收/);assert.equal(item('B').line.choices.length,0);
+ add('cancel','取消訂貨',{A:10},'2026-12-23','o2');sync();
+ assert.equal(JSON.stringify(read().groups),original);assert.equal(JSON.stringify(inputRows),cells);
+ assert.match(view('A')[1],/舊單實收/);
+});

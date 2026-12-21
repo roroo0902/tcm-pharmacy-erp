@@ -1,7 +1,7 @@
 // Shared by the web UI and the private Apps Script projection. Rates are fractions.
 export function arrivalResult_({g,line}){
  const pending=status=>({status,rate:null});
- if(!g.closed&&!line.confirmed)return pending(g.review||g.legacy?'待核對':'待到貨');
+ if(!g.closed&&!line.confirmed)return pending(g.review||line.review||g.legacy?'待核對':'待到貨');
  const {quantity,received}=line;
  if(!Number.isSafeInteger(quantity)||quantity<=0||!Number.isSafeInteger(received)||received<0)return pending('待核對');
  const missing=Math.max(quantity-received,0);
@@ -38,8 +38,8 @@ export function arrivalLegacyRows_(groups){
  return rows;
 }
 
-// Derive automatic allocations on both sides. A missing receipt is never a
-// zero-quantity delivery without an explicit manual decision.
+// Historical records without a receipt need an explicit decision before
+// they can be treated as zero received.
 export function arrivalLegacyDecision_(entry,mode,used=[],paper=null){
  const {g,line,exact}=entry;
  if(line.sheetConfirmed)throw Error('請在「舊單實收」E 欄改填或清空實收瓶數');

@@ -1,6 +1,8 @@
-// A delivery is finalized per order and supplier sheet. The derived view is updated with the journal.
+// New orders follow posted receipts. Existing historical decisions stay intact.
 const ARRIVAL_LOG='藥庫_到貨結單';
 const ARRIVAL_LEGACY_BEFORE='2026-12-15T15:38:00.000Z';
+// Switch on posting time, not a possibly backdated invoice or the current clock.
+const ARRIVAL_AUTO_FROM='2026-12-21T15:18:30.000Z';
 const ARRIVAL_MANUAL='舊單實收';
 // This sheet is a fixed list of historical orders. E is the only input. K
 // rejects invalid values (including formula results); empty is distinct from 0.
@@ -12,6 +14,58 @@ function arrivalManualRead_(){
  const [header,...rows]=tab.getRange(2,1,last-1,11).getValues();
  if(header.join('|')!=='廠商分頁|編號|藥品名稱|訂購（瓶）|實收（瓶）|核對結果|缺藥率|訂貨日|訂單編號|比對列|有效實收')throw Error('舊單實收表頭不符，請檢查第 2 列');
  return {rows,url:'https://docs.google.com/spreadsheets/d/'+ERP.inventory+'/edit#gid='+tab.getSheetId()};
+}
+// Assign each receipt to the newest matching order that existed when it was
+// posted. Replaying a later order (or cancelling it) must not move earlier lots.
+function arrivalAutomatic_(orders,groups,supply,valid,id){
+ const start=Date.parse(ARRIVAL_AUTO_FROM),routes=new Map(),cancelled=new Map();
+ for(const {draft:d,time} of orders)if(d.action==='取消訂貨')cancelled.set(d.reverses,Date.parse(time));
+ for(const [position,{draft:d,time}] of orders.entries()){
+  const posted=Date.parse(time);
+  if(d.action!=='訂貨'||!(posted>=start))continue;
+  const end=cancelled.get(d.id)||Infinity;
+  for(const l of d.lines.filter(valid)){
+   const k=id(l.sheet,l.code),key=id(d.id,l.sheet);
+   if(!routes.has(k))routes.set(k,[]);
+   routes.get(k).push({key,date:d.date,posted,end,position});
+  }
+ }
+ // A combined order can contain several suppliers. Only the supplier that
+ // actually delivered an ordered item starts a shortage calculation.
+ const batches=new Map();
+ const batch=g=>id(g.id,g.sheet.replace(/(?:單方|複方|OTC)$/,''));
+ for(const list of routes.values())list.sort((a,b)=>b.date.localeCompare(a.date)||b.posted-a.posted||b.position-a.position);
+ const ownerAt=(sheet,code,date,posted)=>routes.get(id(sheet,code))?.find(o=>o.date<=date&&o.posted<=posted&&posted<o.end);
+ for(const lot of supply.values()){
+  const posted=Date.parse(lot.time);
+  if(!(posted>=start)||!Number.isFinite(Date.parse(lot.date)))continue;
+  const owner=ownerAt(lot.sheet,lot.code,lot.date,posted);
+  const g=owner&&groups.get(owner.key);
+  // If the original owner was later cancelled, do not backfill an older order.
+  if(!g||g.review||g.closed||!lot.quantity)continue;
+  const line=g.lines.find(l=>l.code===lot.code);
+  if(line.name!==lot.name){line.review=true;continue;}
+  const key=batch(g);
+  if(!batches.has(key))batches.set(key,new Map());
+  batches.get(key).set(lot.id,{date:lot.date,posted});
+  line.received+=lot.quantity;
+  line.choices.push({id:lot.id,date:lot.date,quantity:lot.quantity,ambiguous:false});
+ }
+ for(const g of groups.values())if(g.autoOrder&&!g.closed&&!g.review){
+  // Keep this live, not journal-closed. Later deliveries and reversals
+  // recompute every line, including a missing item in a partially filled batch.
+  const deliveries=Array.from(batches.get(batch(g))?.values()||[]),marked=g.noDelivery;
+  if(deliveries.length){g.autoReceived=true;delete g.noDelivery;}
+  if(!g.autoReceived&&!g.noDelivery)continue;
+  for(const line of g.lines){
+   if(line.review)continue;
+   // A delivery for a different item must not newly mark an older, already
+   // superseded line as missing. Keep its result as of its own delivery.
+   const matched=line.received||deliveries.some(lot=>ownerAt(g.sheet,line.code,lot.date,lot.posted)?.key===g.key);
+   if(!matched&&!marked)continue;
+   line.confirmed=true;line.automatic=!!matched;
+  }
+ }
 }
 function arrivalGroups_(orders,receipts,events,manual=[]){
  const live=(list,action,reverse)=>{
@@ -42,6 +96,7 @@ function arrivalGroups_(orders,receipts,events,manual=[]){
    const {sheet,code,name,quantity}=l,key=id(d.id,sheet);
    if(!groups.has(key))groups.set(key,{key,sheet,id:d.id,date:d.date,time,legacy:!time||time<ARRIVAL_LEGACY_BEFORE,closed:false,lines:[]});
    const g=groups.get(key),prior=g.lines.find(line=>line.code===code);
+   if(Date.parse(time)>=Date.parse(ARRIVAL_AUTO_FROM))g.autoOrder=true;
    if(prior){if(prior.name!==name)throw Error('同一訂單編號對應多個藥名');prior.quantity+=quantity;}
    else g.lines.push({code,name,quantity,received:0,choices:[]});
   }
@@ -51,7 +106,7 @@ function arrivalGroups_(orders,receipts,events,manual=[]){
    const item=id(l.sheet,l.code,l.name),key=id(item,d.id);
    if(!byItem.has(item))byItem.set(item,[]);
    if(!supply.has(key)){
-    const lot={id:d.id,date:d.date,time,quantity:0,candidates:[]};
+    const lot={id:d.id,sheet:l.sheet,code:l.code,name:l.name,date:d.date,time,quantity:0,candidates:[]};
     byItem.get(item).push(lot);supply.set(key,lot);
    }
    supply.get(key).quantity+=l.quantity;
@@ -60,6 +115,7 @@ function arrivalGroups_(orders,receipts,events,manual=[]){
  for(const g of groups.values()){
   const saved=latest.get(g.key);
   g.revision=saved?.operationId||'';
+  if(g.autoOrder&&saved?.kind==='missing')g.noDelivery=true;
   // Historical orders may contain a mix of verified and unknown lines. Each
   // decision reserves only its own receipts and can be reversed independently.
   if(g.legacy&&!saved){
@@ -109,10 +165,11 @@ function arrivalGroups_(orders,receipts,events,manual=[]){
   }
   g.closed=true;
  }
- for(const g of groups.values())if(!g.closed)for(const line of g.lines){
+ arrivalAutomatic_(orders,groups,supply,valid,id);
+ for(const g of groups.values())if(!g.closed&&!g.autoOrder)for(const line of g.lines){
   if(line.confirmed)continue;
   for(const lot of byItem.get(id(g.sheet,line.code,line.name))||[]){
-   if(lot.quantity>0&&lot.date>=g.date)lot.candidates.push({line,g});
+   if(lot.quantity>0&&lot.date>=g.date&&!(Date.parse(lot.time)>=Date.parse(ARRIVAL_AUTO_FROM)))lot.candidates.push({line,g});
   }
  }
  for(const lot of supply.values())for(const {line,g} of lot.candidates){
@@ -122,7 +179,10 @@ function arrivalGroups_(orders,receipts,events,manual=[]){
    Number.isFinite(Date.parse(g.time))&&Number.isFinite(Date.parse(lot.time))&&Number.isFinite(Date.parse(g.date))&&Number.isFinite(Date.parse(lot.date)));
   line.choices.push(choice);
  }
- return [...groups.values()].sort((a,b)=>b.date.localeCompare(a.date)||String(b.time||'').localeCompare(String(a.time||'')));
+ // A timestamp tie on a new order goes to the last appended order, as above.
+ const positions=new Map(orders.map(({draft:d},i)=>[d.id,i]));
+ return [...groups.values()].sort((a,b)=>b.date.localeCompare(a.date)||
+  (a.autoOrder&&b.autoOrder?Date.parse(b.time)-Date.parse(a.time)||positions.get(b.id)-positions.get(a.id):String(b.time||'').localeCompare(String(a.time||''))));
 }
 function arrivalState_(){
  const t=shortageReadTables_(ERP.inventory,[ERP.log,ARRIVAL_LOG]);
@@ -137,6 +197,12 @@ function arrivalRead_(){
 }
 function arrivalCheck_(g,kind,used){
  if(g?.byItem)throw Error('歷史訂單請改用「舊單核對」，逐項確認實收');
+ if(g?.autoOrder){
+  if(!Array.isArray(used)||used.length)throw Error('新單會自動計算，無須手動分配進貨');
+  if(kind==='open'&&(g.noDelivery||g.closed||g.review))return;
+  if(kind==='missing'&&!g.noDelivery&&!g.closed&&!g.review&&!g.autoReceived&&!g.lines.some(l=>l.review))return;
+  throw Error('到貨狀態已變更，請重新讀取');
+ }
  if(!g||!['open','close'].includes(kind)||g.closed!==(kind==='open')||!Array.isArray(used)||kind==='open'&&used.length)throw Error('結單狀態已變更，請重新讀取');
  const totals=new Map(),seen=new Set();
  for(const tuple of used){
@@ -254,7 +320,7 @@ function arrivalSync_(){
 function arrivalNewSheet_(sheetId,name){
  const forms=["=VSTACK(\"缺藥\",MAP(B3:B,D3:D,LAMBDA(code,drug,IF(OR(code=\"\",drug=\"\"),\"\",LET(pos,IFNA(XMATCH(\"NAME_HERE|\"&TRIM(code),'缺藥比對'!$A$2:$A,0),0),IF(pos=0,\"\",IF(OR(COUNTIF(B3:B,code)<>1,NOT(EXACT(INDEX('缺藥比對'!$B$2:$B,pos),TRIM(drug)))),\"待核對\",INDEX('缺藥比對'!$E$2:$E,pos))))))))","=VSTACK(\"缺藥率\",MAP(B3:B,K3:K,LAMBDA(code,st,IF(OR(st=\"缺藥\",st=\"部分缺藥\",st=\"到齊\"),LET(pos,IFNA(XMATCH(\"NAME_HERE|\"&TRIM(code),'缺藥比對'!$A$2:$A,0),0),qty,INDEX('缺藥比對'!$C$2:$C,pos),got,INDEX('缺藥比對'!$D$2:$D,pos),IF(AND(pos>0,ISNUMBER(qty),qty>0,ISNUMBER(got),got>=0),MAX(0,(qty-got)/qty),\"\")),\"\"))))"];
  const values=forms.map((f,i)=>({userEnteredValue:{formulaValue:f.replace('NAME_HERE',()=>name.replace(/"/g,'""'))},
-  note:i?'缺少瓶數 ÷ 訂購瓶數。未結單留白。':'依最新有效訂單，在進貨登錄核對到貨後結單。'}));
+  note:i?'缺少瓶數 ÷ 訂購瓶數。待到貨、待核對或無訂單留白。':'依最新有效訂單。新單進貨入帳後自動更新，同單同廠未送的品項顯示缺藥。分批到貨累加，沖銷會扣回。'}));
  return [{updateCells:{start:{sheetId,rowIndex:1,columnIndex:10},rows:[{values}],fields:'userEnteredValue,note'}},
   {repeatCell:{range:{sheetId,startRowIndex:2,startColumnIndex:11,endColumnIndex:12},cell:{userEnteredFormat:{numberFormat:{"type":"PERCENT","pattern":"[=1]0%;[=0]0%;0.0%"}}},fields:'userEnteredFormat.numberFormat'}}];
 }

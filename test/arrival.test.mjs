@@ -80,3 +80,29 @@ test('a missing derived tab warns after a commit without retrying any ledger wri
  assert.match(ctx.arrivalAfterCommit_('訂貨').warning,/勿重複入帳/);
  assert.equal(ctx.arrivalAfterCommit_('建檔').warning,undefined);
 });
+
+test('posting time gates migration and orders with identical timestamps follow ledger order',()=>{
+ const date='2026-12-21';
+ const at=(id,n,time)=>({...event(id,n,date),time:date+'T15:18:'+time+'Z'});
+ const orders=[at('o-before',8,'29.999'),at('o-1',4,'30.000'),at('o-2',10,'30.000')];
+ const group=read(orders,[at('r-before',1,'29.999'),at('r-2',7,'30.000')]);
+ assert.deepEqual(group.map(g=>g.id),['o-2','o-1','o-before']);
+ assert.deepEqual(group.map(g=>g.lines[0].received),[7,0,0]);
+ assert.equal(group[0].lines[0].confirmed,true);
+ assert.equal(group[1].lines[0].confirmed,undefined);
+ assert.equal(group[2].autoOrder,undefined);
+ assert.deepEqual(group[2].lines[0].choices.map(c=>c.id),['r-before']);
+ assert.throws(()=>read(orders,[at('r-2',7,'31'),at('r-2',7,'32')]),/交易編號重複/);
+});
+
+test('no accidental match to an earlier delivery, an unrelated sheet, a manual item or an unsafe name',async()=>{
+ const {arrivalRows_}=await import('../src/arrival-summary.mjs');
+ const date='2026-12-23',order=event('o1',6,date);
+ const early=event('r1',2,date);early.time='2026-12-23T04:59:59Z';
+ const backdated=event('r2',2,'2026-12-22');backdated.time='2026-12-23T06:00:00Z';
+ const others=[early,backdated,event('r3',2,date,{sheet:'其他單方'}),event('r4',1,date,{manual:true}),event('r5',2,date,{code:'QA-1'})];
+ const status=rs=>arrivalRows_(read([order],rs))[0].slice(3,5);
+ assert.deepEqual(status(others),['','待到貨']);
+ assert.deepEqual(status([...others,event('r6',3,date,{name:'相同編號但不同名稱'})]),['','待核對']);
+ assert.deepEqual(status([...others,event('r7',4,date)]),[4,'部分缺藥']);
+});

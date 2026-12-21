@@ -18,7 +18,7 @@ if(!process.argv.includes('--html-only')){
 let html=await readFile('index.html','utf8');
 // The Apps Script page loads one IIFE. The import map belongs to the Pages module entry only.
 html=html.replace(/<script type="importmap">[\s\S]*?<\/script>\s*/,'');
-const bundle=origin+'web/hosted-app.js?v=legacySheet20261221b';
+const bundle=origin+'web/hosted-app.js?v=autoArrival20261221c';
 const standalone=process.argv.includes('--private');
 if(!standalone)html=html.replace('<head>',()=>'<head><link rel="preload" as="script" href="'+bundle+'">');
 const script=standalone

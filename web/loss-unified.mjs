@@ -11,8 +11,14 @@ export function assertLossReadback(draft,preview,check){
  if(grid&&(grid.date!==draft.date||!Array.isArray(grid.loss)))changed();
  const items=grid&&new Map(grid.loss.map(r=>[JSON.stringify([r.sheet,r.row]),r]));
  if(items&&items.size!==grid.loss.length)changed();
- for(const [i,item] of draft.lines.entries()){
-  const a=preview.lines[i],b=check.lines[i];
+ // Match each reviewed item once, independently of the display and response order.
+ const key=line=>JSON.stringify([line?.sheet,line?.code]);
+ const byItem=lines=>new Map(lines.map(line=>[key(line),line]));
+ const proposed=byItem(preview.lines),posted=byItem(check.lines);
+ for(const item of draft.lines){
+  const id=JSON.stringify([item.sheet,item.code.trim()]);
+  const a=proposed.get(id),b=posted.get(id);
+  proposed.delete(id);posted.delete(id);
   if(!a||!b||a.sheet!==item.sheet||a.code!==item.code.trim()||a.name!==item.name.trim()||a.total!==item.total||
    ['sheet','sheetId','row','code','name','key','total'].some(k=>a[k]!==b[k])||
    !Number.isInteger(a.revision)||b.revision!==a.revision+(a.delta===0?0:1)||b.before!==item.total||b.delta!==0||

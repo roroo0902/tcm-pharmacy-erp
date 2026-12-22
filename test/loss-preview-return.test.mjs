@@ -26,7 +26,7 @@ const rows=['科達','天明','富田'].map((brand,index)=>({
 const prior={id:'another-slip',phase:'submitted',verified:false,
  draft:{date:'2026-11-23',actor,lines:[{sheet:'科達單方',code:'QA',name:'測試藥',total:4}]}};
 
-async function mountForm({direct=true,withPrices=false}={}){
+async function mountForm({direct=true,withPrices=false,blankSupplier=false}={}){
  const storage=Object.create({
   getItem(key){return this[key]??null;},
   setItem(key,value){this[key]=value;},
@@ -55,7 +55,7 @@ async function mountForm({direct=true,withPrices=false}={}){
  const deps={...stockFilters,categoryStyles:'',categoryFilter:()=>Object.assign((sources,brand)=>{
    const brands=[...new Set(sources.map(s=>s.brand))];
    return {brands,...categoryScope(sources,brands.includes(brand)?brand:brands[0],[])};
-  },{dispose(){}}),isCatalogWrite:catalogEvents.isCatalogWrite,lossEntryIssue,lossEntryNotice,assertLossAvailable,fillLossFormulaDisplays,lossResultForView,
+  },{dispose(){},restore(value){assert.equal(value,"單方");}}),isCatalogWrite:catalogEvents.isCatalogWrite,lossEntryIssue,lossEntryNotice,assertLossAvailable,fillLossFormulaDisplays,lossResultForView,
   document,localStorage:storage,window:{sessionStorage,addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:type=>listeners.delete(type)},
   navigator:{locks:{request:(_key,fn)=>fn()}},
   lossReasonFields,reviseLossSlip,lossReviewReason,priceCents,readLossForm,writeLossForm,lossDraft,lossCorrectionReason,lossSheets,lossSlips,lossPage,lossReasons,supplierSelection,protectDraft,
@@ -108,7 +108,7 @@ async function mountForm({direct=true,withPrices=false}={}){
  };
  function setPrice(index,value){choose(rows[index].brand);prices[index].value=value;prices[index].oninput();}
  if(withPrices){setPrice(0,'132.50');setPrice(1,'0');setPrice(2,'');}
- fill(0,'2');fill(1,'0');
+ fill(0,'2');if(blankSupplier)choose(rows[1].brand);else fill(1,'0');
  await submit();
  assert.equal(previews.length,1,messages.join('\n'));
  const edit=async()=>{assert.ok($('#loss-edit').onclick);$('#loss-edit').onclick();assert.ok(confirmEdit);await confirmEdit();};
@@ -435,4 +435,40 @@ test('another tab claiming a loss draft blocks recheck and return without overwr
  assert.equal(f.previews.length,1);assert.equal(f.posted.length,0);
  assert.deepEqual(f.slips.get(saved.id),live);
  assert.match(f.$('#loss-state-text').textContent,/變更/);
+});
+test('reopening a slip already loaded for editing cannot reuse old totals and leave them behind after review',async()=>{
+ const f=await mountForm({withPrices:true});
+ await f.edit();f.fill(0,'4');
+ await f.$('#loss-resume').onclick();
+ assert.equal(f.previews.length,1,'use form preview for a loaded draft');
+ assert.match(f.$('#loss-state-text').textContent,/預覽並完成正常品項登錄/);
+ await f.submit();
+ assert.equal(f.previews.length,2);
+ assert.equal(f.previews[1].draft.lines[0].total,4);
+ await f.previews[1].revise({totals:[3,1],reason:''},{});
+ await f.previews[2].post();
+ assert.equal(readLossForm(f.sessionStorage,date).quantities.size,0);
+ assert.deepEqual(f.posted[0].lines.map(l=>l.total),[3,1]);
+});
+
+test('switching days does not let a pending preview overwrite quantities still being edited',async()=>{
+ const f=await mountForm();
+ await f.edit();f.fill(0,'4');
+ f.$('#loss-date').value=today;f.$('#loss-date').onchange();await tick();
+ await f.$('#loss-resume').onclick();
+ assert.equal(f.previews.length,1);
+ assert.match(f.$('#loss-state-text').textContent,/2026-11-25.*表單/);
+ assert.equal(readLossForm(f.sessionStorage,date).quantities.get(rows[0].id),'4');
+ assert.equal(f.posted.length,0);
+});
+test('rechecking and returning a pending draft restores the original blank completion supplier',async()=>{
+ const f=await mountForm({blankSupplier:true});
+ const initial=f.previews[0].draft.completionSheets;
+ assert.deepEqual(initial,['天明單方','科達單方']);
+ f.choose('富田');await f.$('#loss-resume').onclick();
+ await f.previews[1].revise({totals:[5],reason:''},{});
+ await f.previews[2].back();
+ await f.submit();
+ assert.deepEqual(f.previews[3].draft.completionSheets,initial);
+ assert.equal(f.previews[3].draft.lines[0].total,5);
 });

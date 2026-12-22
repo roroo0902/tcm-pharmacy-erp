@@ -369,6 +369,15 @@ export function mountLoss({esc,fmt,ask,message}){
    if(matches.length!==1)throw Error('品項已變更，請重新核對');
    return {row:matches[0],total:line.total};
   });
+  // Restore the extra single category being completed even if it had no quantities.
+  const scope=record.draft.completionSheets||[];
+  const empty=scope.find(sheet=>!record.draft.lines.some(line=>line.sheet===sheet));
+  const target=empty||(selected&&!scope.includes(selected.name)?scope[0]:null);
+  if(target){
+   const source=sources.find(s=>s.name===target);
+   if(!source)throw Error('原登錄分類已變更，請重新核對。');
+   brand=source.brand;filterCategories.restore(source.category);page=1;$('#loss-search').value='';
+  }
   for(const {row,total} of entries){
    dayDraft.quantities.set(row.id,String(total));
    dayDraft.rows.set(row.id,row);
@@ -431,7 +440,23 @@ export function mountLoss({esc,fmt,ask,message}){
  };
  const displayed=pending;
  if($('#loss-cancel'))$('#loss-cancel').onclick=()=>removePendingSlip(displayed);
- if($('#loss-resume'))$('#loss-resume').onclick=()=>sendLoss(pending);
+ if($('#loss-resume'))$('#loss-resume').onclick=()=>{
+  if(reuseResultId&&reuseResultId===pending?.id){
+   status('這筆耗損已載入表單，請按「預覽並完成正常品項登錄」核對修改後的數量。');
+   return;
+  }
+  if(!pending)return;
+  if(pending.phase==='draft'){
+   const d=draftFor(pending.draft.date);
+   const overlaps=[...d.rows].some(([id,row])=>d.quantities.has(id)&&pending.draft.lines.some(
+    l=>l.sheet===row.name&&l.code===row.code&&l.name===row.drug));
+   if(overlaps){
+    status(pending.draft.date+' 的表單有同一藥品的未送出數量，請切回該日核對後再載入草稿。');
+    return;
+   }
+  }
+  return sendLoss(pending);
+ };
  if($('#loss-check'))$('#loss-check').onclick=checkPending;
  }
  function markSent(record){

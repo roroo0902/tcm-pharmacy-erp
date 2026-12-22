@@ -81,15 +81,15 @@ export const orderReviewStyle=`<style>
  #confirm .tablewrap:has([data-order-review]){max-height:clamp(225px,calc(92dvh - 390px),62dvh);overflow:auto;border-color:#ebd7a8;border-radius:8px;margin-top:14px}
  #confirm table[data-order-review]{border-collapse:separate;border-spacing:0;min-width:680px;--order-font:clamp(13px,1.35vw,16px)}
  #confirm [data-order-review] th{position:sticky;top:0;z-index:1;padding:0 5px;text-align:center;white-space:normal;color:#fff8e5;font-size:var(--order-font);font-weight:600;border-right:1px solid #d2c299}
- #confirm [data-order-review] th:first-child{width:25%;text-align:left;padding-left:12px}
+ #confirm [data-order-review] th:first-child{width:25%;text-align:left;padding-left:0}
  #confirm [data-order-review] th:nth-child(2){width:17%}
  #confirm [data-order-review] th:nth-child(3){width:11%}
  #confirm [data-order-review] th:nth-child(4){width:18%}
  #confirm [data-order-review] th:last-child{border-right:0}
  #confirm [data-order-review] th button{display:inline-flex;align-items:center;justify-content:center;gap:5px;width:100%;min-height:48px;padding:0;background:transparent;border:0;border-radius:0;box-shadow:none;color:inherit;font:inherit;letter-spacing:0}
- #confirm [data-order-review] th:first-child button{justify-content:flex-start}
+ #confirm [data-order-review] th:first-child button{justify-content:flex-start;padding-left:12px}
  #confirm [data-order-review] th button span{font-size:1.2em}
- #confirm [data-order-review] th:has(button:hover){background:#395675}
+ #confirm [data-order-review] th:not([aria-sort]):has(button:hover){background:#395675}
  #confirm [data-order-review] th button:focus-visible{outline:2px solid currentColor;outline-offset:-4px}
  #confirm [data-order-review] th[aria-sort]{background:linear-gradient(#ffdf88,#f4c35a);color:#102943}
  #confirm [data-order-review] td{padding:10px 12px;font-size:var(--order-font);border-right:1px solid #e7dfcb}

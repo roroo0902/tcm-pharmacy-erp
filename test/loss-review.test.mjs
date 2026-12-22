@@ -1,3 +1,5 @@
+import {lossReviewEditor} from '../web/loss-review-editor.mjs';
+import {assertLossReadback} from '../web/loss-unified.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {planCumulative} from '../src/loss-cumulative.mjs';
@@ -73,4 +75,21 @@ test('only an unchanged unsent loss slip may be revised, keeping its prices, sco
  for(const totals of [[1],[0,2,3],[2,-1,4],[1,2,3.5],[1,2,1000001],[null,2,3]])assert.throws(()=>reviseLossSlip(saved,saved,{totals,reason:''}));
  assert.equal(reviseLossSlip(saved,saved,{totals:[0,1,2],reason:'數量誤填'}).draft.reason,'數量誤填');
  assert.equal(saved.draft.lines[0].total,6);
+});
+
+test('the correction editor preserves an existing multiline note without joining digits',()=>{
+ const reason='其他原因：補登第 1\n2 號調整';
+ const {html}=lossReviewEditor({...draft,reason,completionSheets:undefined},preview,String);
+ assert.match(html,/<textarea [^>]*id="review-loss-note"/);
+ const parsed=lossReasonFields(reason);
+ assert.equal(lossReviewReason(parsed.kind,parsed.note),reason);
+});
+test('readback matches independent row orders by supplier and drug and rejects duplicates or changed data',()=>{
+ const d={...draft,completionSheets:undefined};
+ const lines=preview.lines.map(r=>({...r,before:r.total,delta:0,stock:r.stockAfter,revision:r.revision+1}));
+ const p={...preview,lines:[...preview.lines].reverse()};
+ assert.doesNotThrow(()=>assertLossReadback(d,p,{lines:[lines[1],lines[2],lines[0]]}));
+ for(const bad of [lines[1],{...lines[0],revision:4},{...lines[0],name:'別項'},{...lines[0],stock:1}]){
+  assert.throws(()=>assertLossReadback(d,p,{lines:[bad,lines[1],lines[2]]}),/核對/);
+ }
 });

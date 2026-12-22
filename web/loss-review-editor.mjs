@@ -42,7 +42,7 @@ function markup(draft,preview,rows,esc){
  <div data-loss-correction hidden>
   <label for="review-loss-reason">更正原因（必填）</label>
   <select id="review-loss-reason"><option value="">請選擇原因</option>${options}</select>
-  <input id="review-loss-note" aria-label="更正原因說明" placeholder="補充說明，選其他原因時必填" maxlength="490">
+  <textarea id="review-loss-note" rows="1" aria-label="更正原因說明" placeholder="補充說明，選其他原因時必填" maxlength="490"></textarea>
  </div>${scope}</form>`;
 }
 
@@ -132,16 +132,16 @@ const styles=`<style>
 #confirm #loss-review-form [data-loss-review] td:nth-child(4){font-weight:650}
 #confirm [data-loss-review] td:nth-child(5){color:#41566a}
 #confirm [data-loss-review] td:nth-child(6){font-weight:650}
-#confirm [data-loss-review] tr td.loss-restore{color:#116554}
-#confirm [data-loss-review] tr td.loss-invalid{color:#9a2c16}
+#confirm #loss-review-form [data-loss-review] tr td.loss-restore{color:#116554}
+#confirm #loss-review-form [data-loss-review] tr td.loss-invalid{color:#9a2c16}
 #confirm [data-loss-review] .review-quantity input[aria-invalid=true]{background:#ffe5db;border-color:#b75030}
 #confirm [data-loss-review] .review-quantity input.wide-qty{font-size:14px;width:83px}
 #confirm [data-loss-review] .review-quantity button:disabled{opacity:.45;cursor:default}
 #confirm [data-loss-correction]{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid #cfae60;border-radius:6px;background:#203b56;margin-bottom:10px;padding:10px 12px}
 #confirm [data-loss-correction][hidden]{display:none!important}
 #confirm [data-loss-correction] label{margin:0;width:auto;font-weight:600;color:#ffe39b}
-#confirm [data-loss-correction] :is(select,input){min-width:0;width:auto;max-width:100%;min-height:38px;margin:0;border-radius:5px;padding:6px 10px;color:#122c48;background:#fffbed;border:1px solid #d7bf83;font-size:16px}
-#confirm #review-loss-note{flex:1 1 260px}
+#confirm [data-loss-correction] :is(select,textarea){min-width:0;width:auto;max-width:100%;min-height:38px;margin:0;border-radius:5px;padding:6px 10px;color:#122c48;background:#fffbed;border:1px solid #d7bf83;font-size:16px}
+#confirm #review-loss-note{flex:1 1 260px;resize:vertical;line-height:1.45;font-family:inherit;max-height:140px}
 #confirm .loss-review-scope summary{flex-wrap:wrap;font-weight:600}
 #confirm .loss-review-scope summary span{font-size:.95em;font-weight:400;padding-left:10px;border-left:1px solid #8ba2b6;color:#dfebf4;overflow-wrap:anywhere}
 #confirm .loss-review-scope summary small{margin-left:auto;color:#d7e3ec}
@@ -160,7 +160,22 @@ const styles=`<style>
  #confirm .tablewrap:has([data-loss-review]){max-height:clamp(180px,calc(93dvh - 350px),62dvh)}
  #confirm:has([data-loss-correction]:not([hidden])) .tablewrap:has([data-loss-review]){max-height:clamp(165px,calc(93dvh - 420px),60dvh)}
 }
+@media(min-width:761px) and (max-height:815px){
+ #confirm:has([data-loss-review]){padding-block:14px 16px}
+ #confirm:has([data-loss-review]) .actions{margin-top:10px;padding-top:10px}
+ #confirm .tablewrap:has([data-loss-review]){margin-top:9px;max-height:max(180px,calc(94dvh - 300px))}
+ #confirm:has([data-loss-correction]:not([hidden])) .tablewrap:has([data-loss-review]){max-height:max(170px,calc(94dvh - 369px))}
+ #confirm #loss-review-form .loss-summary{margin:8px 0}
+ #confirm [data-loss-correction]{padding-block:7px;margin-bottom:8px}
+ #confirm .loss-review-scope{margin:7px 0}
+}
+@media(min-width:761px) and (max-height:680px){
+ #confirm .tablewrap:has([data-loss-review]){max-height:max(165px,calc(94dvh - 282px))}
+ #confirm:has([data-loss-correction]:not([hidden])) .tablewrap:has([data-loss-review]){max-height:max(160px,calc(94dvh - 348px))}
+}
 @media(max-width:760px){
+ #confirm .tablewrap:has([data-loss-review]){max-height:max(190px,calc(90dvh - 360px));overflow:auto;overscroll-behavior:contain}
+ #confirm [data-loss-review] thead{position:sticky;top:0;z-index:2;background:#142c48}
  #confirm #loss-review-form .loss-meta{font-size:14px}
  #confirm .loss-review-scope summary{gap:5px;font-size:14px}
  #confirm .loss-review-scope summary span{padding-left:6px}
@@ -170,6 +185,6 @@ const styles=`<style>
  #confirm:has([data-loss-review]) .actions button{min-width:0;min-height:44px;white-space:normal;flex:1 1 0;padding-inline:7px}
  #confirm:has([data-loss-review]) #commit{flex-grow:2}
  #confirm [data-loss-correction]{gap:7px}
- #confirm [data-loss-correction] :is(select,input){width:100%}
+ #confirm [data-loss-correction] :is(select,textarea){width:100%}
 }
 </style>`;

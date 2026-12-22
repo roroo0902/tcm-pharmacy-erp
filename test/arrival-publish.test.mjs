@@ -12,7 +12,7 @@ const sheet='測試單方',code='TEST01',name='測試品';
 test('Pages resolves the order, receipt, history and shortage modules to the released files',()=>{
  const {imports}=JSON.parse(read('index.html').match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
  const entry='./web/arrival-review.mjs';
- for(const key of [entry,'./web/arrival-fields.mjs','./web/legacy-arrivals.mjs','./src/arrival-summary.mjs','./web/shortage.mjs?v=shortageCards3']){
+ for(const key of [entry,'./web/pending-review.mjs','./web/pending-styles.mjs','./web/arrival-fields.mjs','./web/legacy-arrivals.mjs','./src/arrival-summary.mjs','./web/shortage.mjs?v=shortageCards3']){
   const [file,version]=imports[key].split('?');
   assert.equal(file,key.split('?')[0]);
   assert.match(version,/^v=.+/);
@@ -47,12 +47,12 @@ test('Apps Script projection and browser agree for the latest order, including p
 
 test('closing, reopening and resyncing invalidate previously read K/L values without posting stock',async t=>{
  const info={},button={},select={},count={},writes=[],requests=[];
- const bar={querySelector:k=>k==='span'?info:k==='button'?button:{}};
+ const bar={querySelector:k=>k==='[role=status]'?info:k==='[data-refresh-arrivals]'?button:{querySelector:()=>({})}};
  const row={querySelector:()=>count,querySelectorAll:()=>group.closed?[]:[4,3].map(value=>({value,validity:{valid:true}}))};
  const detail={querySelector:()=>({}),querySelectorAll:()=>[row]};
  let save;
  const footer={querySelector:()=>save,append:b=>{save=b;}};
- const dialog={setAttribute(){},querySelector:k=>({select,footer,'[data-detail]':detail})[k]||{},
+ const dialog={setAttribute(){},addEventListener(){},querySelector:k=>({select,footer,'[data-detail]':detail})[k]||{},
   showModal(){this.open=true;},close(){this.open=false;},remove(){}};
  const root={append(){},addEventListener(){},removeEventListener(){}};
  const line={code,name,quantity:10,received:0,choices:[{id:'rec1',quantity:4},{id:'rec2',quantity:3}]};
@@ -104,11 +104,11 @@ test('closing, reopening and resyncing invalidate previously read K/L values wit
 });
 
 test('new orders show read-only results after sync and the manual no-show action only while waiting',async t=>{
- const info={},button={},legacy={},select={},detail={},requests=[],listeners=new Map();
- const bar={querySelector:k=>k==='span'?info:k==='button'?button:legacy};
+ const info={},button={},legacy={querySelector:()=>({})},select={},detail={},requests=[],listeners=new Map();
+ const bar={querySelector:k=>k==='[role=status]'?info:k==='[data-refresh-arrivals]'?button:legacy};
  let marker;
  const footer={querySelector:()=>marker,append:b=>{marker=b;}};
- const dialog={setAttribute(){},querySelector:k=>({select,footer,'[data-detail]':detail})[k]||{},
+ const dialog={setAttribute(){},addEventListener(){},querySelector:k=>({select,footer,'[data-detail]':detail})[k]||{},
   showModal(){this.open=true;},close(){this.open=false;},remove(){}};
  const root={append(){},addEventListener(){},removeEventListener(){}};
  const line={code,name,quantity:10,received:0,choices:[]};

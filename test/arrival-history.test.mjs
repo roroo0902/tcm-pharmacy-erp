@@ -16,7 +16,7 @@ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll
 // Exercise the same history click and fields as the catalog, with only the host
 // and the read-only Apps Script response replaced.
 async function open(t,groups){
- const bar={querySelector:()=>({})},dialog={setAttribute(){},querySelector:()=>({}),showModal(){this.open=true;},close(){},remove(){}};
+ const bar={querySelector:()=>({querySelector:()=>({})})},dialog={setAttribute(){},addEventListener(){},querySelector:()=>({}),showModal(){this.open=true;},close(){},remove(){}};
  let click;
  const root={append(){},addEventListener:(type,fn)=>{if(type==='click')click=fn;},removeEventListener(){}};
  let view;

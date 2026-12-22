@@ -42,7 +42,13 @@ export const overviewStyles = `<style>
 }
 #cloud-overview .section-plaque { color:#fff6dc; }
 #cloud-overview .section-plaque img { width:29px; height:34px; }
-#cloud-total { margin:12px 0 5px; font-size:1.1rem; font-weight:700; }
+#cloud-total { display:flex; flex-wrap:wrap; gap:2px 12px; margin:12px 0 5px; font-size:1.1rem; font-weight:700; line-height:1.5; }
+#cloud-total span { text-wrap:balance; }
+@media(min-width:761px) { #cloud-total span+span::before { content:'·'; margin-right:12px; color:#9c783f; } }
+@media(max-width:760px) {
+ #cloud-total { display:grid; font-size:1rem; }
+ #cloud-total span+span { font-size:.93rem; color:#426176; font-weight:600; }
+}
 #cloud-overview #cloud-status { margin:5px 0 14px; border-inline-start:3px solid #648198; }
 #cloud-overview .overview-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 24px; }
 #cloud-overview .cloud-selector-label { margin:0 0 4px; width:100%; }

@@ -115,5 +115,5 @@ export function mountChecks(root,esc,onSelect,signal,isSyncing,save){
    onSelect();
   }
  },{signal});
- return {update,refreshDialog:editor.refreshDialog,get selected(){return selected;},reset(warning){selected='';expanded=warning;}};
+ return {update,open:editor.open,refreshDialog:editor.refreshDialog,get selected(){return selected;},reset(warning){selected='';expanded=warning;}};
 }

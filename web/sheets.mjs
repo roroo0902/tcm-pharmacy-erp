@@ -96,15 +96,19 @@ export function mountSheets({esc,fmt}){
   (!busy&&!errors.size&&list.length&&list.every(row=>row.gid===list[0].gid)?list[0]:null);
  $('#cloud-original').href=singleSource?sheetUrl(singleSource):`https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`;
  $('#cloud-detail-title').textContent=inventoryLabels[statusFilter]+'明細 · '+list.length+' 筆';
- checks.update({all,matching,list,errors,warning:statusFilter==='warning',partial:errors.size>0||!snapshots.size&&busy});
+ const checkScope={all,matching,list,errors,warning:statusFilter==='warning',partial:errors.size>0||!snapshots.size&&busy};
+ arrivals.updateStock(checkScope,checks.open);
+ checks.update(checkScope);
  const focusedCard=document.activeElement?.dataset?.cloudFilter;
  const bottleTotal=matching.reduce((sum,row)=>sum+(row.bottles??0),0);
  const scope=brands.length||categories.length||q?'篩選結果':'全藥庫';
  const known=matching.filter(row=>row.bottles!==null).length;
  const bottleLabel=matching.length&&!known?'未拆封瓶數待核對':('未拆封'+(known<matching.length?'已填小計':'合計')+' '+fmt(bottleTotal)+' 瓶');
- $('#cloud-total').textContent=snapshots.size
-  ? (errors.size?'部分資料待同步 · ':'')+scope+'共 '+fmt(matching.length)+' 項藥品 · '+bottleLabel
-  : (errors.size?'庫存資料尚未取得':'正在讀取品項與瓶數…');
+ const summary=$('#cloud-total');
+ if(snapshots.size){
+  const count=(errors.size?'部分資料待同步 · ':'')+scope+'共 '+fmt(matching.length)+' 項藥品';
+  summary.innerHTML=`<span>${esc(count)}</span> <span>${esc(bottleLabel)}</span>`;
+ }else summary.textContent=errors.size?'庫存資料尚未取得':'正在讀取品項與瓶數…';
  const metrics=[
   ['all', matching.length, '筆'],
   ['filled', bottleTotal, '瓶'],

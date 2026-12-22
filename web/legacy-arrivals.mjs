@@ -65,15 +65,12 @@ function resultText(received,quantity){
 const amount=d=>d.paper??d.used.reduce((sum,[,n])=>sum+n,0);
 const rank=r=>r.exact?0:r.line.choices.length?1:2;
 
-export function showLegacyArrivals({dialog,state,show,esc,submit,filter=[]}){
+export function showLegacyArrivals({dialog,state,show,esc,submit,filter=[],focus,correct}){
  const rows=arrivalLegacyRows_(state.groups).filter(r=>!filter.length||filter.includes(r.g.sheet))
   .sort((a,b)=>rank(a)-rank(b)||a.g.sheet.localeCompare(b.g.sheet,'zh-TW')||b.g.date.localeCompare(a.g.date)||a.line.code.localeCompare(b.line.code));
  const pending=rows.filter(r=>!r.line.confirmed);
  const exact=pending.filter(r=>r.exact);
  const sheets=[...new Set(rows.map(r=>r.g.sheet))];
- const sheetUrl=/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]+\/edit#gid=\d+$/.test(state.manualUrl)?state.manualUrl:'';
- const sheetLink=(label,range)=>'<a class="ar-sheet" href="'+esc(sheetUrl+'&range='+range)+'" target="_blank" rel="noopener noreferrer">'+label+' ↗</a>';
- const firstInput=rows.find(r=>r.line.sheetRow);
  const ref=(g,l)=>esc(g.sheet)+' · '+esc(l.code)+' · '+esc(g.date)+' · '+esc(g.id.slice(-8));
  function entryHtml(r,i){
   const {g,line:l,ambiguous,total}=r;
@@ -83,14 +80,13 @@ export function showLegacyArrivals({dialog,state,show,esc,submit,filter=[]}){
    !l.choices.length?input('舊單實收（瓶）','',l.quantity,'舊單實收瓶數'):
     l.choices.map(c=>input(esc(c.date.slice(5))+' · '+esc(c.id.slice(-8))+'<br>進貨 '+c.quantity+' 瓶，配給本單',ambiguous||total>l.quantity?'':c.quantity,Math.min(c.quantity,l.quantity),esc(c.date)+' 配對瓶數')).join('');
   const sum=!l.confirmed&&l.choices.length>1?'<small>'+l.choices.length+' 筆進貨共 '+total+' 瓶</small>':'';
-  const edit=l.sheetConfirmed&&sheetUrl?'<br>'+sheetLink('更正 E'+l.sheetRow,'E'+l.sheetRow):'';
-  return '<div class="ar-entry" data-i="'+i+'"><label><input type="checkbox" '+(l.sheetConfirmed?'disabled ':'')+'aria-label="選擇 '+what+'"><span><b>'+esc(l.name)+'　訂 '+l.quantity+' 瓶</b><small>'+ref(g,l)+'</small>'+sum+'<small>'+legacyReason(r)+'</small></span></label><div>'+details+edit+'<div class="ar-result" data-result></div></div></div>';
+  const edit=l.sheetConfirmed&&l.edit?'<button type="button" class="secondary" data-correct-amount="'+i+'">更正到貨量</button>':'';
+  return '<div class="ar-entry" data-i="'+i+'"><label><input type="checkbox" '+(l.sheetConfirmed?'disabled ':'')+'aria-label="選擇 '+what+'"><span><b>'+esc(l.name)+'　訂 '+l.quantity+' 瓶</b><small>'+ref(g,l)+'</small>'+sum+'<small>'+(l.sheetConfirmed?'已手填到貨量':legacyReason(r))+'</small></span></label><div>'+details+edit+'<div class="ar-result" data-result></div></div></div>';
  }
- show(style+'<section class="ar-old"><div data-edit><h3>舊單核對</h3>'+
+ show(style+'<section class="ar-old"><div data-edit><h3>舊單核對 · 進貨配對</h3>'+
   '<div class="ar-tools"><select aria-label="核對狀態" data-mode><option value="pending">待核對 '+pending.length+' 項</option><option value="done">已核對 '+(rows.length-pending.length)+' 項</option></select>'+
   '<select aria-label="篩選廠商" data-supplier><option value="">全部廠商</option>'+sheets.map(s=>'<option>'+esc(s)+'</option>').join('')+'</select>'+
    '<input type="search" placeholder="藥名、編號或日期" aria-label="搜尋舊單" data-search></div>'+
-  (sheetUrl&&firstInput?sheetLink('開啟「舊單實收」填寫 E 欄','E3'):'')+
   '<p data-guide></p><div class="ar-list">'+rows.map(entryHtml).join('')+'<p data-empty hidden>沒有符合的品項。</p></div>'+
   '<div class="ar-tools"><small role="status" data-count></small><button type="button" class="secondary" data-exact hidden></button></div></div>'+
   '<div data-preview hidden></div></section>');
@@ -105,8 +101,8 @@ export function showLegacyArrivals({dialog,state,show,esc,submit,filter=[]}){
  function update(){
   let visible=0,invalid=0;selected=[];visibleExact=[];
   const done=mode.value==='done',q=query.value.toLowerCase().trim();
-  guide.textContent=done?'網頁核對的品項可勾選後重新開啟。試算表核對的品項請直接修改或清空 E 欄。':
-   '不確定請留白，確定未收到才填 0。試算表填妥後重開此清單即可。用網頁填寫時只儲存勾選項目，兩種方式都不會增加庫存。';
+  guide.textContent=done?'已配對的品項可勾選後重新開啟。手填的到貨量可直接更正或清空。':
+   '只會儲存勾選的品項。確定未收到才填 0，配對不會增加庫存。';
   for(const item of entries){
    const {el,r,box,result,inputs}=item,{g,line:l}=r;
    el.hidden=!!l.confirmed!==done||!!(supplier.value&&supplier.value!==g.sheet)||![l.name,l.code,g.sheet,g.date,g.id.slice(-8)].join(' ').toLowerCase().includes(q);
@@ -134,7 +130,7 @@ export function showLegacyArrivals({dialog,state,show,esc,submit,filter=[]}){
   if(!plan.length||plan.some(p=>!p.decision)){plan=null;return;}
   const reopen=mode.value==='done';
   preview.innerHTML='<h3>'+(reopen?'重新開啟':auto?'自動配對':'確認實收')+' · '+plan.length+' 項</h3>'+
-   '<p>'+(reopen?'將取消這些品項的配對，缺藥率暫時留白。':'只更新這些品項的核對紀錄與 K、L 欄。未選的品項維持原狀。')+'不會變更庫存。</p>'+
+   '<p>'+(reopen?'將取消這些品項的配對，缺藥率暫時留白。':'只更新這些品項的核對紀錄與缺藥率。未選的品項維持原狀。')+'不會變更庫存。</p>'+
    '<div class="ar-preview">'+plan.map(({r:{g,line:l},decision:d})=>{
     const n=amount(d);
     return '<p><b>'+esc(l.name)+'</b>　'+(reopen?'重新開啟':'訂 '+l.quantity+'／收 '+n+' 瓶　<strong>'+resultText(n,l.quantity)+'</strong>')+
@@ -147,6 +143,15 @@ export function showLegacyArrivals({dialog,state,show,esc,submit,filter=[]}){
   for(const input of inputs)input.oninput=()=>{box.checked=true;update();};
  }
  const filterRows=()=>{update();find('.ar-list').scrollTop=0;};
+ if(focus){
+  mode.value=focus.line.confirmed?'done':'pending';
+  supplier.value=focus.g.sheet;query.value=focus.line.code;
+ }
+ for(const b of dialog.querySelectorAll('[data-correct-amount]'))b.onclick=()=>{
+  if(entries.some(x=>x.box.checked)&&!window.confirm('尚有未儲存的配對，確定放棄並更正到貨量？'))return;
+  const {g,line}=rows[Number(b.dataset.correctAmount)];
+  dialog.close();correct(JSON.stringify([g.sheet,line.code]));
+ };
  supplier.onchange=filterRows;query.oninput=filterRows;mode.onchange=filterRows;
  fast.onclick=()=>review(visibleExact,true);
  back.onclick=()=>{

@@ -19,14 +19,14 @@ function source(row,key,esc,icon,paused,stale){
    `<a class="ic-open" href="${esc(link)}" target="_blank" rel="noopener noreferrer" aria-label="前往原表 ${cell}">${label}</a>`;
  return `<div class="source-line"><div>${sheetIcon}<span>${esc(row.name)}</span><span class="dot">·</span><b>${paused?'…':cell}</b></div>${control}</div>`;
 }
-function hints(row,key,all,esc,icon,paused,stale){
+function hints(row,key,all,esc,icon,paused,stale,inline=false){
  const dup=key==='duplicate';
  const peers=dup?relatedRows(all,row):key==='code'?
    all.filter(x=>x.id!==row.id&&x.gid===row.gid&&x.drug===row.drug&&x.code):[];
  if(peers.length){
   const lines=peers.map(peer=>{
    const label=`查看 ${paused||stale?'…':'B'+peer.row}${icon('next')}`;
-   const action=paused||stale?`<button type="button" class="ic-peer" disabled>${label}</button>`:
+   const action=inline&&!dup?'':paused||stale?`<button type="button" class="ic-peer" disabled>${label}</button>`:
      dup?`<button type="button" class="ic-peer" data-check-peer="${esc(peer.id)}">${label}</button>`:
        `<a class="ic-peer" href="${esc(checkLink(peer,'code'))}" target="_blank" rel="noopener noreferrer">${label}</a>`;
    return `<div class="aside-top">${icon(dup?'duplicate':'negative')}<b>${dup?'相同編號':'同名品項'}</b><span>${esc(peer.drug)} · ${esc(peer.code)}</span>${action}</div>`;
@@ -37,7 +37,7 @@ function hints(row,key,all,esc,icon,paused,stale){
  return `<div class="hint-case">${key==='negative'?icon('negative'):art('info')}<p>${text}</p></div>`;
 }
 
-export function editorView(row,all,esc,icon,{stale=false,syncing=false}={}){
+export function editorView(row,all,esc,icon,{stale=false,syncing=false,inline=false}={}){
  const keys=checksFor(row);
  const tag=k=>`<span class="state-tag ic-${k}">${icon(k)}${checkType(k).label}</span>`;
  const fields=keys.map(key=>{
@@ -53,9 +53,9 @@ export function editorView(row,all,esc,icon,{stale=false,syncing=false}={}){
   return `<div class="corrector ic-${key}">
    ${keys.length>1?tag(key):''}
    <div class="label-row"><label for="correct-${key}">${label}</label><div class="oldval">${quantity?'目前瓶數':'原編號'}<b>${before}</b></div></div>
-   ${control}<div id="hint-${key}" class="ic-guidance">${hints(row,key,all,esc,icon,syncing,stale)}</div>
+   ${control}<div id="hint-${key}" class="ic-guidance">${hints(row,key,all,esc,icon,syncing,stale,inline)}</div>
    <div id="error-${key}" class="input-error" role="alert" hidden></div>
-   ${source(row,key,esc,icon,syncing,stale)}</div>`;
+   ${inline?'':source(row,key,esc,icon,syncing,stale)}</div>`;
  }).join('');
  return {details:`<div class="inner">${stale?'<p class="ic-stale" role="status">請重新同步後再核對。</p>':''}<div class="who ic-identity">
   <span class="coin"><span class="ic-herb${row.category==='複方'?' ic-mix':''}" aria-hidden="true"></span></span>
@@ -64,7 +64,7 @@ export function editorView(row,all,esc,icon,{stale=false,syncing=false}={}){
  </div>${fields}</div>`,links:''};
 }
 
-function savedView(input,after,esc,icon,from,to,paused,stale){
+function savedView(input,after,esc,icon,from,to,paused,stale,inline){
  const fields=input.changes.map(({key,value})=>{
   const qty=checkType(key).column==='G',old=qty?input.stockRaw:input.code;
   const before=old?esc(old)+(key==='negative'?' 瓶':''):'未填';
@@ -74,7 +74,7 @@ function savedView(input,after,esc,icon,from,to,paused,stale){
  return `<div class="inner done">
   <div class="success-line"><img src="./web/assets/inventory-verified.png" alt=""><div><h4>已儲存並同步</h4><p>${esc(input.drug)} · ${labels}</p></div></div>
   <div class="outcome">${fields}<div class="verified">${art('ok')}原表已核對<span>待核對 <b>${from}</b> → <b>${to}</b> 筆</span></div></div>
-  ${input.changes.map(({key})=>source(after,key,esc,icon,paused,stale)).join('')}</div>`;
+  ${inline?'':input.changes.map(({key})=>source(after,key,esc,icon,paused,stale)).join('')}</div>`;
 }
 
 export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
@@ -96,8 +96,10 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
  const fields=()=>[...details.querySelectorAll('[data-correct]')];
  const values=()=>Object.fromEntries(fields().map(el=>[el.dataset.correct,el.value]));
  const drafts=new Map();
- let current,origin,saving=false,done=null,problem='',changed=false;
+ let current,origin,queue,saving=false,done=null,problem='',changed=false;
  const signature=r=>r&&JSON.stringify([r.name,r.gid,r.row,r.drug,r.code,r.stockRaw,r.warning]);
+ const currentList=()=>queue?queue():scope().list;
+ const checkCount=()=>remainingChecks(queue?queue():scope().matching);
  const blocked=()=>!!(changed||problem||stale()||saving||!save);
  function validation(){
   const plan=correctionPlan(current,scope().all,values());
@@ -115,7 +117,7 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
   return plan;
  }
  function next(){
-  return done&&nextCheck(done.list,scope().list,current.id);
+  return done&&nextCheck(done.list,currentList(),current.id);
  }
  // Replace only source links and related rows. Polling must not reset the input,
  // keyboard selection or either close button between pointer-down and pointer-up.
@@ -128,19 +130,19 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
   const notice=problem||(changed?'品項已更新，請關閉後重新查看清單。':stale()?'這是上次的資料，請重新同步後再核對。':!save?'請登入 Google，才能修改原表。':'');
   status.textContent=notice;
   if(done){
-   details.innerHTML=savedView(done.input,current,esc,icon,done.from,done.to,pending,noSource);
+   details.innerHTML=savedView(done.input,current,esc,icon,done.from,done.to,pending,noSource,!!queue);
    const candidate=next();
-   submit.innerHTML=candidate?(candidate===current.id?'繼續核對本品項':'核對下一筆')+icon('next'):'返回總覽';
+   submit.innerHTML=candidate?(candidate===current.id?'繼續核對本品項':'核對下一筆')+icon('next'):queue?'返回清單':'返回總覽';
    submit.disabled=!!candidate&&pending;
    return;
   }
   for(const field of fields()){
    const key=field.dataset.correct,group=field.closest('.corrector');
    const guidance=group.querySelector('.ic-guidance');
-   const hint=hints(current,key,scope().all,esc,icon,pending,noSource);
+   const hint=hints(current,key,scope().all,esc,icon,pending,noSource,!!queue);
    if(guidance.dataset.state!==hint){guidance.innerHTML=hint;guidance.dataset.state=hint}
    const prev=group.querySelector('.source-line');
-   const link=source(current,key,esc,icon,pending,noSource);
+   const link=queue?'':source(current,key,esc,icon,pending,noSource);
    if(!link)prev?.remove();
    else if(!prev)group.insertAdjacentHTML('beforeend',link);
    else if(!!prev.querySelector('a')===pending)prev.outerHTML=link;
@@ -152,7 +154,7 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
   if(!row?.warning)return;
   current={...row};done=null;changed=false;problem='';
   cancel.textContent='取消';
-  details.innerHTML=editorView(current,scope().all,esc,icon,{syncing:isSyncing()}).details;
+  details.innerHTML=editorView(current,scope().all,esc,icon,{syncing:isSyncing(),inline:!!queue}).details;
   const draft=drafts.get(signature(current));
   if(draft)for(const el of fields())el.value=draft[el.dataset.correct]||'';
   refreshDialog();
@@ -160,14 +162,15 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
   if(!dialog.open)dialog.showModal();
   else close.focus({preventScroll:true});
  }
- function open(id){
+ function open(id,getQueue){
+  queue=getQueue;
   drafts.clear();origin=id;show(lookup(id));
  }
  async function submitCheck(){
   if(saving||signal.aborted||isSyncing()||blocked())return;
   const {canSubmit,input}=validation();
   if(!canSubmit)return;
-  const list=scope().list,from=remainingChecks(scope().matching);
+  const list=currentList(),from=checkCount();
   saving=true;refreshDialog();
   try{
    const ack=await save(input);
@@ -177,7 +180,7 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
      !['gid','row','name','drug','code','stockRaw'].every(k=>row[k]===ack[k]))
     throw Error('尚未確認儲存結果，請重新同步後核對，勿重複提交。');
    current={...row};drafts.clear();
-   done={input,from,to:remainingChecks(scope().matching),list};cancel.textContent='關閉';
+   done={input,from,to:checkCount(),list};cancel.textContent='關閉';
   }catch(error){
    problem=error.message||'同步失敗，請重新讀取後核對。';
   }finally{
@@ -212,12 +215,18 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
   }else if(b===submit){
    if(!done)return submitCheck();
    const id=next();
-   if(id)open(id);else dialog.close();
+   if(id)open(id,queue);else dialog.close();
   }
  });
  dialog.addEventListener('close',()=>{
   if(dialog.open)return;
   drafts.clear();current=null;done=null;
+  if(queue){
+   queue=null;
+   const list=root.querySelector('.pq-dialog[open] .pq-list');
+   if(list&&!list.contains(document.activeElement))list.closest('dialog').querySelector('[data-pq-q]').focus({preventScroll:true});
+   return;
+  }
   if(document.activeElement!==document.body&&!dialog.contains(document.activeElement))return;
   const old=root.querySelector(`[data-check-id="${origin}"]`);
   (old||root.querySelector('#cloud-detail-title'))?.focus({preventScroll:true});

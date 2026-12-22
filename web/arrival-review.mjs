@@ -1,6 +1,7 @@
 import {bindArrivalEditor} from './arrival-editor.mjs';
 import {arrivalHistory,arrivalHistoryStyles,columnDetail,arrivalQuantitiesMatch} from './arrival-history.mjs';
-import {arrivalResult_,arrivalLegacyRows_} from '../src/arrival-summary.mjs';
+import {mountPending,pendingBar} from './pending-review.mjs';
+import {arrivalResult_} from '../src/arrival-summary.mjs';
 import {arrivalPercent,arrivalCell,arrivalDefaults,arrivalFields,arrivalIndex,arrivalSource,arrivalQuantityWarning} from './arrival-fields.mjs';
 import {showLegacyArrivals} from './legacy-arrivals.mjs';
 import {runDirect} from './direct-sync.mjs?v=release20261120r1';
@@ -15,7 +16,7 @@ async function writeArrivals(operation,input){
 export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,photo=false,editable=false}={}){
  let index=null,data,applied=[],seq=0,alive=true,saving=false,failed=false;
  const bar=document.createElement('div'),dialog=document.createElement('dialog');
- bar.className='ar-bar';dialog.className='ar-dialog';
+ bar.className=redraw?'ar-bar pq-overview':'ar-bar';dialog.className='ar-dialog';
  dialog.setAttribute('aria-label','訂貨與到貨核對');
  bar.innerHTML=`<style>
  .ar-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0;color:#4b6277;font-size:13px}
@@ -44,10 +45,13 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
  .ar-dialog small{display:block;color:#546574}.ar-dialog strong{color:#994711}
  .ar-bar button[hidden]{display:none!important}
  ${arrivalHistoryStyles}
- </style><span role="status"></span><button type="button" class="secondary">${review?'到貨明細':'更新缺藥率'}</button>${review?'<button type="button" class="secondary" data-legacy hidden>舊單核對</button>':''}`;
+ </style>${pendingBar(!!redraw)}<span role="status"></span><button type="button" class="secondary" data-refresh-arrivals>${review?'到貨明細':'更新缺藥率'}</button>`;
  anchor.after(bar);root.append(dialog);
- const info=bar.querySelector('span'),button=bar.querySelector('button');
- const legacy=review?bar.querySelector('[data-legacy]'):null;
+ const info=bar.querySelector('[role=status]'),button=bar.querySelector('[data-refresh-arrivals]');
+ const pending=mountPending(root,bar,esc,{save:saveQuantities,refresh,match:entry=>{
+  if(entry&&!entry.g.byItem)choose(entry.g);
+  else oldOrders(entry);
+ }});
  function apply(list){
   applied=list;
   for(const r of list)Object.assign(r,failed?{stockout:'讀取失敗',shortage:'',arrivalKey:'',rate:null}:arrivalFields(index,r));
@@ -67,7 +71,7 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
   if(!alive||saving==='quantities'&&!check)return;
   const ticket=++seq;
   info.textContent='正在比對訂貨及進貨…';button.disabled=true;
-  if(legacy)legacy.disabled=true;
+  pending.updateArrival(data,true);
   try{
    const state=rebuild?await writeArrivals('syncArrivals',null):await runDirect('readArrivals',null,undefined,{fresh:true});
    if(!alive||ticket!==seq)return;
@@ -80,20 +84,14 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
    }else if(check&&check.kind!=='quantities'&&!state.groups.some(g=>g.key===check.key&&g.revision===check.operationId&&g.closed===(check.kind==='close')&&
     (check.kind!=='missing'||g.noDelivery||g.autoReceived)))throw Error('到貨狀態待確認，請重新讀取');
    failed=false;data=state;index=arrivalIndex(state.groups);paint();
-   if(legacy){
-    const old=arrivalLegacyRows_(state.groups);
-    legacy.hidden=!old.length;
-    legacy.textContent='舊單核對（待核 '+old.filter(x=>!x.line.confirmed).length+' 項）';
-   }
    const notice={close:'已結單並更新缺藥率。',open:state.groups.some(g=>g.key===check?.key&&g.autoOrder)?'已取消手動標記並重新計算。':'已重新開啟，可修正配對。',missing:'已記錄整批未到。後續進貨會自動重算。'};
    info.textContent=check?.kind==='legacy'?'已更新並讀回 '+check.items.length+' 項舊單，庫存未變動。':
-    check?.kind==='quantities'?'正在核對到貨量…':check?notice[check.kind]:editable?'點缺藥標記或比率可核對到貨量。儲存會重算缺藥率，庫存不變。':review?'新單進貨入帳後自動更新 K、L 欄。原表 M 欄可填累計實收，只更新缺藥結果，不會增加庫存。':'當筆缺藥率＝缺少瓶數 ÷ 訂購瓶數。點比例可查明細。';
-   if(open==='legacy')oldOrders();
-   else if(open)choose();
+    check?.kind==='quantities'?'正在核對到貨量…':check?notice[check.kind]:redraw?'':editable?'點缺藥標記也能逐筆核對，庫存不變。':'新單進貨入帳後自動更新 K、L 欄。核對到貨量不會增加庫存。';
+   if(open)choose();
    return state;
   }catch(e){
    if(alive&&seq===ticket){data=null;index=null;failed=true;paint();info.textContent='到貨核對未完成，請重讀。'+e.message;}
-  }finally{if(alive&&seq===ticket){button.disabled=false;if(legacy)legacy.disabled=false;}}
+  }finally{if(alive&&seq===ticket){button.disabled=false;pending.updateArrival(data);}}
  }
  function show(content,label='訂貨與到貨核對'){
   dialog.setAttribute('aria-label',label);
@@ -127,6 +125,15 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
   if(url)dialog.querySelector('.ah-targets').insertAdjacentHTML('beforeend',
     `<a class="ah-open" href="${esc(url)}" target="_blank" rel="noopener noreferrer">前往原表 ${esc(url.split('&range=')[1])} ↗</a>`);
   bindArrivalEditor(dialog,list,async items=>{
+   const saved=await saveQuantities(snapshot,items);
+   if(saved)showHistory(key,name,saved.verified);
+  },message);
+  if(message){
+   dialog.querySelector('.ah-scroll').scrollTop=offset;
+   dialog.querySelector('[data-back]').focus({preventScroll:true});
+  }
+ }
+ async function saveQuantities(snapshot,items){
    if(saving)throw Error('另一筆正在儲存，請稍後重新核對。');
    const input={kind:'quantities',revision:snapshot.revision,operationId:'AR-'+crypto.randomUUID(),items};
    saving='quantities';button.disabled=true;seq++;
@@ -145,38 +152,33 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
     }
     const verified=problem?'已讀回相同到貨量，請勿重送。':'已儲存並核對 '+items.length+' 筆。';
     info.textContent=verified+'庫存未變動。';
-    showHistory(key,name,verified);
+    return {fresh,verified};
    }finally{saving=false;if(alive)button.disabled=false;}
-  },message);
-  if(message){
-   dialog.querySelector('.ah-scroll').scrollTop=offset;
-   dialog.querySelector('[data-back]').focus({preventScroll:true});
-  }
  }
  async function submit(state,decision){
   if(saving)return;
   const input={...decision,revision:state.revision,operationId:'AR-'+crypto.randomUUID()};
-  saving=true;button.disabled=true;if(legacy)legacy.disabled=true;
+  saving=true;button.disabled=true;pending.updateArrival(data,true);
   dialog.close();info.textContent='正在儲存並讀回到貨狀態…';
   try{
    await writeArrivals('saveArrival',input);
    if(alive)await refresh(false,input);
   }catch(e){if(alive){await refresh();info.textContent='請重新核對結單狀態，勿重複提交。'+e.message;}}
-  finally{saving=false;if(alive){button.disabled=false;if(legacy)legacy.disabled=false;}}
+  finally{saving=false;if(alive){button.disabled=false;pending.updateArrival(data);}}
  }
- function oldOrders(filter=[]){
+ function oldOrders(focus){
   const state=data;
-  showLegacyArrivals({dialog,state,show,esc,filter,submit:decision=>submit(state,decision)});
+  showLegacyArrivals({dialog,state,show,esc,focus,correct:id=>pending.openArrival({id,detail:true}),submit:decision=>submit(state,decision)});
  }
- function choose(){
-  const state=data,filter=scope?.()||[],available=state.groups.filter(g=>!filter.length||filter.includes(g.sheet));
+ function choose(focus){
+  const state=data,filter=focus?[focus.sheet]:scope?.()||[],available=state.groups.filter(g=>!filter.length||filter.includes(g.sheet));
   const all=available.filter(g=>!g.byItem);
   const pending=all.filter(g=>!g.closed&&!g.autoOrder),closed=all.filter(g=>g.closed&&!g.autoOrder),automatic=all.filter(g=>g.autoOrder);
   const tag=g=>g.noDelivery&&!g.autoReceived?'整批未到':g.closed?'已結單':g.review||g.lines.some(l=>l.review)?'待核對':g.autoReceived?
    (g.lines.every(l=>l.received>=l.quantity)?'到齊':'尚未到齊'):g.lines.some(l=>l.columnReceived===0)?'有品項未到':g.autoOrder?'待到貨':'待確認';
   const option=g=>'<option value="'+state.groups.indexOf(g)+'">'+esc(g.date)+' '+esc(g.sheet)+' · '+ident(g.id)+' · '+g.lines.length+' 項（'+tag(g)+'）</option>';
   const section=(label,items)=>items.length?'<optgroup label="'+label+'">'+items.map(option).join('')+'</optgroup>':'';
-  show('<h3>到貨明細 · '+esc(filter.join('、')||'所有廠商')+'</h3>'+(!all.length?'<p>目前沒有新訂單。新單進貨入帳後會自動更新缺藥率。歷史訂單可查看「舊單核對」。</p>':
+  show('<h3>到貨明細 · '+esc(filter.join('、')||'所有廠商')+'</h3>'+(!all.length?'<p>目前沒有新訂單。新單進貨入帳後會自動更新缺藥率。歷史訂單可查看「到貨核對」。</p>':
    '<select aria-label="選擇訂貨單"><option value="">選擇訂貨單</option>'+section('新單自動比對',automatic)+section('待確認',pending)+section('已結單',closed)+'</select><div data-detail></div>'));
   if(!all.length)return;
   const select=dialog.querySelector('select'),detail=dialog.querySelector('[data-detail]'),footer=dialog.querySelector('footer');
@@ -243,15 +245,14 @@ export function mountArrivals(root,anchor,esc,{rows,redraw,scope,review=false,ph
   }
   select.onchange=render;
   const recent=pending.filter(g=>!g.legacy&&!g.review);
-  const first=automatic[0]||(recent.length===1?recent[0]:null);
+  const first=focus||automatic[0]||(recent.length===1?recent[0]:null);
   if(first){select.value=String(state.groups.indexOf(first));render();}
  }
  const sync=()=>{if(!saving)refresh();};
- if(legacy)legacy.onclick=()=>refresh('legacy');
  button.onclick=()=>refresh(review,null,!review);
  root.addEventListener('click',history);
  window.addEventListener('erp-synced',sync);
  if(photo)info.textContent='AI 進貨入帳後自動更新新單的缺藥狀態和缺藥率。';
  else if(!redraw)refresh();
- return {apply,refresh,stop(){alive=false;seq++;dialog.close();dialog.remove();root.removeEventListener('click',history);window.removeEventListener('erp-synced',sync);}};
+ return {apply,refresh,updateStock:pending.updateStock,stop(){alive=false;seq++;pending.stop();dialog.close();dialog.remove();root.removeEventListener('click',history);window.removeEventListener('erp-synced',sync);}};
 }

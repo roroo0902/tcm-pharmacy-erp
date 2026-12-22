@@ -20,24 +20,29 @@ function deliveries(line){
  return `<div class="ah-dates">${calendar}<span>到貨日期</span><div>${dates}</div></div>`;
 }
 
+// Apps Script may omit null object properties on the hosted page. Treat an
+// omitted observation as blank, and send an explicit token only for a clear.
+const observation=value=>value==null||value===''?null:value;
+
 // A blank clears only the manual observation. M and posted receipts describe
 // the same deliveries; they must never be summed, even in the live preview.
 export function arrivalQuantityPreview({g,line},raw){
- const {target,value:original,fallback=null}=line.edit;
+ const {target,fallback=null}=line.edit,original=observation(line.edit.value);
  if(raw!==''&&!/^[0-9]{1,15}$/.test(raw))return {error:'請填 0 或正整數，最多 15 位',rate:null,short:null,status:'請修正'};
  const value=raw===''?null:Number(raw);
  const effective=value===null?fallback:Math.max(value,fallback??0);
  const preview={...line,received:effective??0,confirmed:effective!==null};
  const {status,rate}=arrivalResult_({g:{...g,closed:false},line:preview});
- const item=value===original?undefined:{key:g.key,code:line.code,target,value};
+ const item=value===original?undefined:{key:g.key,code:line.code,target,value:value??'clear'};
  return {status,rate,short:rate===null?null:Math.max(0,line.quantity-effective),effective,item};
 }
 
 export function arrivalQuantitiesMatch(groups,items){
  return items.every(x=>{
   const g=groups.find(g=>g.key===x.key),line=g?.lines.find(l=>l.code===x.code);
-  if(!line?.edit||line.edit.target!==x.target||line.edit.value!==x.value)return false;
-  const {effective,rate}=arrivalQuantityPreview({g,line},String(x.value??''));
+  const expected=x.value==='clear'?null:x.value;
+  if(!line?.edit||line.edit.target!==x.target||observation(line.edit.value)!==expected)return false;
+  const {effective,rate}=arrivalQuantityPreview({g,line},String(expected??''));
   return arrivalResult_({g,line}).rate===rate&&(effective===null||effective===line.received);
  });
 }

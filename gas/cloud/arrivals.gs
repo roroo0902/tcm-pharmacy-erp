@@ -410,7 +410,8 @@ function arrivalQuantityPlan_(ss,state,items){
   if(available.size===10)break;
  }
  const journal=items.map(item=>{
-  const {key,code,target,value}=item||{};
+  const {key,code,target}=item||{};
+  const value=item?.value==='clear'?null:item?.value;
   const match=available.get(key);
   if(!match||code!==product.code||!match.l.edit||target!==match.l.edit.target||
      Object.keys(item).sort().join('|')!=='code|key|target|value')throw Error('請重新核對訂單和實收欄位');
@@ -430,7 +431,7 @@ function arrivalQuantityPlan_(ss,state,items){
 
 function arrivalSameQuantities_(a,b){
  return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>
-  x.key===b[i]?.key&&x.code===b[i].code&&x.target===b[i].target&&x.value===b[i].value);
+  x.key===b[i]?.key&&x.code===b[i].code&&x.target===b[i].target&&x.value===(b[i].value==='clear'?null:b[i].value));
 }
 
 function arrivalState_(){

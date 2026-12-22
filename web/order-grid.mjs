@@ -401,7 +401,7 @@ export function mountOrderGrid({esc,fmt,ask}){
     await load();
     return loadFailed?'已保留輸入，請重新讀取工作表後再預覽。':'已更新庫存，訂量、手動單價及經手人已保留。請重新預覽。';
    },
-   historyMergeIds:()=>alive&&owned&&outputMergeIds?.length?outputMergeIds:null,reviewIntro,onReturn:preview.onReturn,reviewLabel:reviewIntro?'確認本筆訂貨並同步':'確認入帳',
+   historyMergeIds:()=>alive&&owned&&outputMergeIds?.length?outputMergeIds:null,reviewIntro,onReturn:preview.onReturn,returnLabel:'返回訂貨',reviewLabel:reviewIntro?'確認本筆訂貨並同步':'確認訂貨並同步 Google Sheet',
    onDiscard:()=>ask('<h3>確定取消這次訂單？</h3><p>確認後會清除本次填寫的訂貨品項、數量與單價。</p>',()=>{
     if(!alive||submitted||activeOrderPreview!==preview)return;
     if(localStorage.getItem(KEY)!==saved){recoveryStatus(pendingChanged);return;}

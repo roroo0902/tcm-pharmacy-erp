@@ -8,6 +8,7 @@ import {beginProcessing,isProcessing} from './processing-screen.mjs';
 import {exportInventory,filterInventory,selectInventory,inventoryLabels,matchesInventoryScope} from './inventory-export.mjs?v=overviewCards1';
 import {overviewTable} from './overview-table.mjs';
 import {mountChecks} from './overview-checks.mjs';
+import {notifySupplierCatalogChanged} from './catalog-events.mjs';
 import {checkStyles} from './overview-check-styles.mjs';
 import {directEnabled,hostedEnabled,runDirect,directPollMs} from './direct-sync.mjs?v=release20261120r1';
 import {SHEET_ID,SOURCES,parseSheet,sheetUrl,exportUrl} from './sheets-data.mjs?v=stockread20261119';
@@ -66,7 +67,23 @@ export function mountSheets({esc,fmt}){
   if(event.key==='Tab')closeOtherPickers(event);
  },{signal:controller.signal});
  const arrivals=mountArrivals(content,$('#cloud-status'),esc,{editable:true,redraw:()=>draw({keepScroll:true})});
- const checks=mountChecks(content,esc,()=>{statusFilter='warning';filterChanged();},controller.signal,()=>busy);
+ let correcting=false;
+ async function saveCheck(input){
+  if(!alive||busy||correcting||errors.has('catalog')||errors.has(input.gid))throw Error('請先重新同步庫存。');
+  correcting=true;
+  let result,problem;
+  try{
+   try{result=await runDirect('saveInventoryCheck',input,null,{fresh:true})}
+   catch(e){problem=e}
+   // A lost reply can follow a completed write. Invalidate stale copies even
+   // then, and run only a read (never a second write) to reconcile the list.
+   notifySupplierCatalogChanged();
+   if(alive)await sync({verification:true});
+   if(problem)throw Error(problem.message+' 請先核對最新原表，勿重複提交。');
+   return result;
+  }finally{correcting=false}
+ }
+ const checks=mountChecks(content,esc,()=>{statusFilter='warning';filterChanged();},controller.signal,()=>busy,directEnabled()?saveCheck:null);
  function draw({keepScroll=false}={}){if(!alive)return;
  const brands=renderBrands([...new Set(sources.map(s=>s.brand))]);
  const forBrands=s=>matchesInventoryScope(s,{brands});
@@ -79,7 +96,7 @@ export function mountSheets({esc,fmt}){
   (!busy&&!errors.size&&list.length&&list.every(row=>row.gid===list[0].gid)?list[0]:null);
  $('#cloud-original').href=singleSource?sheetUrl(singleSource):`https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`;
  $('#cloud-detail-title').textContent=inventoryLabels[statusFilter]+'明細 · '+list.length+' 筆';
- checks.update({all,matching,errors,warning:statusFilter==='warning',partial:errors.size>0||!snapshots.size&&busy});
+ checks.update({all,matching,list,errors,warning:statusFilter==='warning',partial:errors.size>0||!snapshots.size&&busy});
  const focusedCard=document.activeElement?.dataset?.cloudFilter;
  const bottleTotal=matching.reduce((sum,row)=>sum+(row.bottles??0),0);
  const scope=brands.length||categories.length||q?'篩選結果':'全藥庫';
@@ -150,8 +167,8 @@ export function mountSheets({esc,fmt}){
    }catch(error){errors.set(source.gid,error.message);}
   }
  }
- async function sync({showDialog=false,initial,previous}={}){
-  if(busy||!alive)return;
+ async function sync({showDialog=false,initial,previous,verification=false}={}){
+  if(busy||!alive||(correcting&&!verification))return;
   busy=true;
   checks.refreshDialog();
   arrivals.refresh();
@@ -166,7 +183,7 @@ export function mountSheets({esc,fmt}){
   try{
    if(showDialog)showSyncDialog();
    if(directEnabled()){
-    const read=()=>runDirect('readOverviewCatalog');
+    const read=()=>verification?runDirect('readOverviewCatalog',null,null,{fresh:true}):runDirect('readOverviewCatalog');
     const result=hostedEnabled()?await loadOverview(read,initial):{snapshot:await read(),readAt:Date.now()};
     if(!alive)return;
     showCatalog(result);

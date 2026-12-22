@@ -495,7 +495,7 @@ function arrivalSave_(input){
       !(kind==='quantities'?arrivalSameQuantities_:arrivalSameItems_)(prior.items,items))throw Error('結單編號衝突');
    return {operationId};
   }
-  if(revision!==state.revision)throw Error('交易已有更新，請重新核對後再結單');
+  if(revision!==state.revision)throw Error(kind==='quantities'?'到貨資料已有更新，本次未寫入':'交易已有更新，請重新核對後再結單');
   let payload,quantityPlan;
   if(kind==='quantities'){
    if(key!==undefined||used!==undefined)throw Error('到貨量格式錯誤');

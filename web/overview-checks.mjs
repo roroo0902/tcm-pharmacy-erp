@@ -1,4 +1,5 @@
-import {checkTypes,checkType,checksFor,checkSummary,checkLink,relatedRows} from './inventory-checks.mjs';
+import {checkTypes,checkType,checksFor,checkSummary} from './inventory-checks.mjs';
+import {editorView,mountCheckDialog} from './check-dialog.mjs';
 
 const paths={
  chart:'M10 3a9 9 0 1 0 11 11H10ZM14 2a9 9 0 0 1 8 8h-8Z',
@@ -11,7 +12,8 @@ const paths={
  grid:'M3 3h18v18H3zM3 9h18M3 15h18M10 9v12',
  open:'M14 4h6v6M20 4 10 14m-1-9H5Q3 5 3 7v12q0 2 2 2h12q2 0 2-2v-4'
 };
-const icon=name=>`<svg class="ic-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;
+export const checkIcon=name=>`<svg class="ic-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;
+const icon=checkIcon;
 const color=key=>'ic-'+key;
 
 export function checkBadges(row,esc){
@@ -71,79 +73,14 @@ export function checkChart(matching,selected,partial=false){
  </div>`;
 }
 
-function advice(row,key,peers,esc){
- switch(key){
-  case 'missing':return '請填未拆封數量，盤點為零就填 0。';
-  case 'negative':return `目前為 ${esc(row.stockRaw)} 瓶，請核對進貨和耗損紀錄。`;
-  case 'duplicate':return peers.length===1?`與「${esc(peers[0].drug)}」編號相同，請核對。`:'同一分頁有相同編號，請逐筆核對。';
-  case 'code':return '編號空白，請核對藥品後補上編號。';
-  case 'format':return `未拆封欄填了「${esc(row.stockRaw)}」，請改填數字。`;
- }
+export function checkDialog(row,all,esc,options){
+ return editorView(row,all,esc,icon,options);
 }
 
-export function checkDialog(row,all,esc,{stale=false,syncing=false}={}){
- const keys=checksFor(row);
- const peers=keys.includes('duplicate')?relatedRows(all,row):[];
- const issues=keys.map(key=>{
-  const {column,label}=checkType(key),address=column+row.row;
-  const url=stale?'':checkLink(row,key);
-  const related=key==='duplicate'&&!stale?peers.map(peer=>
-   `<div class="ic-location">${icon('duplicate')}另一筆<button type="button" class="ic-peer" ${syncing?'disabled':`data-check-peer="${esc(peer.id)}"`}>${esc(peer.drug)} · ${syncing?'…':'B'+peer.row} ${icon('next')}</button></div>`).join(''):'';
-  return `<div class="ic-issue ${color(key)}">
-   <strong>${icon(key)}${key==='format'?'瓶數格式異常':label}</strong>
-   <p>${advice(row,key,peers,esc)}</p>
-  </div>
-  ${url?`<div class="ic-location">${icon('grid')}${syncing?'同步中…':'原表位置'}<b>${esc(row.name)} · ${syncing?'…':address}</b></div>${related}`:''}`;
- }).join('');
- const links=stale?'':keys.map(key=>{
-  const url=checkLink(row,key);
-  if(!url)return '';
-  const label=`前往原表 ${checkType(key).column}${row.row}${icon('open')}`;
-  return syncing
-   ? `<span class="ic-open" role="status"><span class="ic-size" aria-hidden="true">${label}</span><span>同步中…</span></span>`
-   : `<a class="ic-open" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
- }).join('');
- const details=`<div class="ic-identity">
-  <span class="ic-herb${row.category==='複方'?' ic-mix':''}" aria-hidden="true"></span>
-  <div><h4>${esc(row.drug)}<small>${esc(row.code||'未填編號')}</small></h4><p>${esc(row.brand)} ／ ${esc(row.category)}</p></div>
- </div>
- ${stale?'<p class="ic-notice" role="status">這是上次的資料，請重新同步後再定位。</p>':''}
- ${issues}`;
- return {details,links};
-}
-
-// Keep lookups scoped to the latest snapshot, including peers outside the
-// current page or search. Never follow a row number to a different drug.
-export function mountChecks(root,esc,onSelect,signal,isSyncing){
+export function mountChecks(root,esc,onSelect,signal,isSyncing,save){
  const chart=root.querySelector('#cloud-checks'),tools=root.querySelector('#cloud-check-tools');
- const dialog=document.createElement('dialog');
- dialog.className='ic-dialog';
- dialog.setAttribute('aria-labelledby','ic-title');
- dialog.innerHTML=`<div class="ic-head">
-   <h3 id="ic-title"><img src="./web/assets/inventory-card-warning.png" alt="">核對明細</h3>
-   <button type="button" class="ic-close" data-check-close aria-label="關閉視窗">${icon('close')}</button>
-  </div><div class="ic-body"><div class="ic-details"></div>
-    <div class="ic-actions"><button type="button" data-check-close>關閉</button><div class="ic-links"></div></div>
-  </div>`;
- root.append(dialog);
- const details=dialog.querySelector('.ic-details'),links=dialog.querySelector('.ic-links');
- let selected='',expanded=false,rows=[],errors=new Map(),current,origin,markup,scope;
- const lookup=id=>rows.find(r=>r.id===id);
-
- function show(row){
-  if(!row?.warning)return;
-  const switched=row.id!==current?.id;
-  current=row;
-  const next=checkDialog(row,rows,esc,{stale:errors.has('catalog')||errors.has(row.gid),syncing:isSyncing()});
-  // Keep both close buttons in place even if a refresh completes mid-click.
-  const active=document.activeElement;
-  if(next.details!==markup?.details)details.innerHTML=next.details;
-  if(next.links!==markup?.links)links.innerHTML=next.links;
-  markup=next;
-  if(switched)dialog.scrollTop=0;
-  if(dialog.open&&(switched||!active?.isConnected))dialog.querySelector('.ic-close').focus({preventScroll:true});
-  if(!dialog.open)dialog.showModal();
- }
+ let selected='',expanded=false,scope;
+ const editor=mountCheckDialog(root,esc,icon,signal,isSyncing,save,()=>scope);
  function paintControls({matching,partial}){
   const active=document.activeElement;
   const focused=tools.contains(active)||chart.contains(active)?active:null;
@@ -160,29 +97,15 @@ export function mountChecks(root,esc,onSelect,signal,isSyncing){
   }
  }
  function update(data){
-  rows=data.all;errors=data.errors;scope=data;
+  scope=data;
   paintControls(scope);
-  refreshDialog();
- }
- function refreshDialog(){
-  if(dialog.open&&current){
-   const row=lookup(current.id);
-   if(row?.warning&&row.code===current.code&&row.drug===current.drug&&row.name===current.name)show(row);
-   else{
-    current=null;markup=null;
-    details.innerHTML='<p role="status">品項已更新，請關閉後重新查看清單。</p>';
-    links.replaceChildren();
-    dialog.querySelector('.ic-close').focus();
-   }
-  }
+  editor.refreshDialog();
  }
  root.addEventListener('click',event=>{
   const button=event.target.closest('button,[data-check-type]');
   if(!button)return;
   const d=button.dataset;
-  if(d.checkId){origin=d.checkId;show(lookup(origin));}
-  else if(d.checkPeer)show(lookup(d.checkPeer));
-  else if('checkClose' in d)dialog.close();
+  if(d.checkId)editor.open(d.checkId);
   else if('checkToggle' in d){
    expanded=!expanded;
    if(scope.warning)paintControls(scope);
@@ -192,19 +115,5 @@ export function mountChecks(root,esc,onSelect,signal,isSyncing){
    onSelect();
   }
  },{signal});
- dialog.addEventListener('close',()=>{
-  // A native close event may arrive after the user has already moved on.
-  if(dialog.open)return;
-  current=null;markup=null;
-  if(document.activeElement!==document.body&&!dialog.contains(document.activeElement))return;
-  const old=root.querySelector(`[data-check-id="${origin}"]`);
-  (old||root.querySelector('#cloud-detail-title'))?.focus({preventScroll:true});
- },{signal});
- dialog.addEventListener('click',e=>{
-  if(e.target!==dialog)return;
-  const r=dialog.getBoundingClientRect();
-  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();
- },{signal});
- signal.addEventListener('abort',()=>dialog.remove(),{once:true});
- return {update,refreshDialog,get selected(){return selected;},reset(warning){selected='';expanded=warning;}};
+ return {update,refreshDialog:editor.refreshDialog,get selected(){return selected;},reset(warning){selected='';expanded=warning;}};
 }

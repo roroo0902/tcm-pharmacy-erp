@@ -63,7 +63,7 @@ async function fixture({initial,catalog=[row],direct=true,readCatalog,retryTimer
  };
  const deps={cloudDraft,localStorage,directLog,directReview,csvRows:JSON.parse};
  const recover=new Function(...Object.keys(deps),sourceOf('pending-recovery.mjs')+'\nreturn {lookupPostedTransaction,recoverPendingTransaction}')( ...Object.values(deps));
- const mountDeps={formatStockDate,mountArrivals:()=>({apply:rows=>rows,stop(){}}),arrivalCell:row=>row.stockout||row.shortage||"",...stockFilters,categoryStyles:'',categoryFilter:()=>Object.assign((sources,brand)=>{
+ const mountDeps={formatStockDate,mountGridChecks:()=>({badge:()=>'',update(){},refresh(){},stop(){}}),mountArrivals:()=>({apply:rows=>rows,stop(){}}),arrivalCell:row=>row.stockout||row.shortage||"",...stockFilters,categoryStyles:'',categoryFilter:()=>Object.assign((sources,brand)=>{
    const brands=[...new Set(sources.map(s=>s.brand))];
    return {brands,...categoryScope(sources,brands.includes(brand)?brand:brands[0],[])};
   },{dispose(){}}),receiptEntryDialog:()=>()=>{},...deps,...recover,receiptKey:lookupKey,receiptLines,sortReceiptRows,receiptPrice,priceCents,money,pricingTotal,

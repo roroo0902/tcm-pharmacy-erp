@@ -1,3 +1,4 @@
+import {sheetUrl} from './sheets-data.mjs?v=stockread20261119';
 import {arrivalResult_} from '../src/arrival-summary.mjs';
 const toPercent=new Intl.NumberFormat('zh-TW',{style:'percent',maximumFractionDigits:1});
 export const arrivalPercent=rate=>rate===null?'':toPercent.format(rate);
@@ -25,11 +26,24 @@ export function arrivalFields(index,row){
 }
 export function arrivalCell(row,esc,mode='both'){
  const status=esc(row.stockout||'—'),rate=esc(row.shortage||'—');
- const hue={'缺藥':'#ac3027','部分缺藥':'#995000','待到貨':'#215795','到齊':'#176448'}[row.stockout]||'#536373';
- const flag='<span style="color:'+hue+';font-weight:600">'+status+'</span>';
- const value=mode==='status'?flag:mode==='rate'?rate:flag+(row.shortage?'<br>'+rate:'');
- if(!row.arrivalKey||mode==='rate'&&!row.shortage)return value;
- return '<button type="button" data-arrival-history="'+esc(row.arrivalKey)+'" data-arrival-name="'+esc(row.drug)+'" title="查看訂貨與到貨紀錄" style="color:#174b76;background:none;border:0;box-shadow:none;padding:3px 0;min-width:0;min-height:28px;font:inherit;white-space:normal;text-decoration:underline;text-underline-offset:3px">'+value+'</button>';
+ const tone={'缺藥':'none','部分缺藥':'part','待到貨':'wait','到齊':'full'}[row.stockout]||'off';
+ const flag='<span>'+status+'</span>';
+ const value=mode==='status'?flag:mode==='rate'?rate:flag+(row.shortage?'<br><span>'+rate+'</span>':'');
+ if(!row.arrivalKey)return value;
+ const kind=mode==='rate'?'缺藥率 '+rate:mode==='status'?status:status+' '+rate;
+ return `<button type="button" class="ar-cell ar-${tone}" data-arrival-history="${esc(row.arrivalKey)}" data-arrival-name="${esc(row.drug)}" aria-label="${esc(row.drug)} · ${kind}，查看到貨量" title="查看到貨量與缺藥率">${value}</button>`;
+}
+
+// Link only an exact catalog match to a physical observation cell. Older
+// per-order observations live in the journal and have no editable cell.
+export function arrivalSource({g,line},row,manualUrl=''){
+ if(!row||row.name!==g.sheet||row.drug!==line.name||row.code!==line.code||
+    !Number.isSafeInteger(row.gid)||row.gid<0||!Number.isSafeInteger(row.row)||row.row<3)return '';
+ if(line.edit?.target==='M')return sheetUrl(row)+'&range=M'+row.row;
+ if(line.edit?.target!=='E'||!Number.isSafeInteger(line.sheetRow)||line.sheetRow<3)return '';
+ const prefix=sheetUrl({gid:''});
+ if(typeof manualUrl!=='string'||!manualUrl.startsWith(prefix)||!/^\d+$/.test(manualUrl.slice(prefix.length)))return '';
+ return manualUrl+'&range=E'+line.sheetRow;
 }
 export function arrivalDefaults(line){
  let need=line.quantity;
@@ -37,4 +51,11 @@ export function arrivalDefaults(line){
   if(c.ambiguous)return 0;
   const n=Math.min(need,c.quantity);need-=n;return n;
  });
+}
+
+export function arrivalQuantityWarning(problem,refreshed){
+ const reason=String(problem||'').replace(/^Error:\s*/,'');
+ const next=refreshed?'請重開明細核對':'請重新讀取頁面核對';
+ if(reason==='到貨資料已有更新，本次未寫入')return reason+'。'+next+'。';
+ return (reason?reason.replace(/。$/,'')+'。':'')+'尚未確認到貨量，'+next+'，勿重複提交。';
 }

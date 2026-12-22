@@ -6,16 +6,16 @@ export const checkStyles=`<style>
 .ic-format {--ink:#13675e;--tint:#e0f5f0;--edge:#96d2c8;--bar:#39978c}
 .ic-icon {display:inline-block;flex:none;vertical-align:middle;width:1.18em;height:1.18em;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}
 #cloud-checks[hidden],#cloud-check-tools:empty {display:none}
-#cloud-checks,#cloud-check-tools,#content .ic-dialog,#cloud-table .ic-badges {
+#cloud-checks,#cloud-check-tools,#content .ic-dialog,:is(#cloud-table,#order-grid,#receipt-grid) .ic-badges {
  font:500 15px/1.45 "Noto Sans TC","Microsoft JhengHei",sans-serif;letter-spacing:.01em;color:#1b354d
 }
-#cloud-checks button,#cloud-check-tools button,#cloud-table .ic-badges,#content .ic-dialog button {
+#cloud-checks button,#cloud-check-tools button,:is(#cloud-table,#order-grid,#receipt-grid) .ic-badges,#content .ic-dialog button {
  display:inline-flex;justify-content:center;align-items:center;gap:6px;margin:0;padding:0;
  min-height:0;min-width:0;font:inherit;line-height:1.35;text-shadow:none;letter-spacing:inherit;
  border:none;background:none;box-shadow:none;color:inherit;transform:none;cursor:pointer;white-space:normal
 }
 #content :is(#cloud-checks,#cloud-check-tools,.ic-dialog) :is(button,a):focus-visible,
-#cloud-table .ic-badges:focus-visible {outline:3px solid #2987ab;outline-offset:2px}
+:is(#cloud-table,#order-grid,#receipt-grid) .ic-badges:focus-visible {outline:3px solid #2987ab;outline-offset:2px}
 #cloud-check-tools {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .ic-exports {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #cloud-checks .ic-box {
@@ -65,14 +65,14 @@ export const checkStyles=`<style>
 .ic-choice[aria-pressed=true]>.ic-icon {color:var(--ink);stroke-width:2.5}
 #cloud-checks .ic-choice:disabled {opacity:.64;cursor:default}
 #content .ic-notice {color:#75510f;font-size:14px;margin:6px 18px 14px;line-height:1.5}
-#cloud-table .ic-badges {display:inline-grid;justify-items:start;gap:4px;text-align:left;max-width:100%;min-height:34px}
-#cloud-check-tools .ic-pill,#cloud-table .ic-pill {
+:is(#cloud-table,#order-grid,#receipt-grid) .ic-badges {display:inline-grid;justify-items:start;gap:4px;text-align:left;max-width:100%;min-height:34px}
+#cloud-check-tools .ic-pill,:is(#cloud-table,#order-grid,#receipt-grid) .ic-pill {
  display:inline-flex;align-items:center;gap:4px;border:1px solid var(--edge);border-radius:6px;
  background:var(--tint);color:var(--ink);padding:5px 7px;font:600 13px/1.35 "Noto Sans TC","Microsoft JhengHei",sans-serif;
  white-space:nowrap;min-height:31px;box-shadow:0 1px #243e4812
 }
 .ic-pill .ic-icon:last-child {width:14px;height:14px;stroke-width:2.2}
-#cloud-table .ic-badges:hover .ic-pill,#cloud-check-tools .ic-pill:hover {border-color:var(--ink)}
+:is(#cloud-table,#order-grid,#receipt-grid) .ic-badges:hover .ic-pill,#cloud-check-tools .ic-pill:hover {border-color:var(--ink)}
 #cloud-table .overview-grid th[aria-sort]:not([aria-sort="none"]) {background:#edd598}
 #cloud-table .overview-grid th.overview-warning {width:13%}
 #cloud-table .overview-grid th.overview-price {width:13%}
@@ -80,54 +80,15 @@ export const checkStyles=`<style>
 #cloud-table .overview-grid td.overview-warning {padding-inline:7px}
 #cloud-table .overview-grid td.overview-warning .out {display:block;margin-top:3px}
 #cloud-cards button.card[aria-pressed=true] strong {color:#ffe2a0}
-#content dialog.ic-dialog {
- width:min(442px,calc(100% - 28px));max-width:none;max-height:calc(100dvh - 32px);overflow:auto;
- margin:auto;padding:0;border:1px solid #bf9955;box-shadow:0 14px 52px #0c1b3044,0 0 0 4px #fffcf133;
- border-radius:13px;background:#fffdf6;text-shadow:none;overflow-wrap:anywhere
-}
-.ic-dialog::backdrop {background:#122b42a3}
-.ic-dialog .ic-head {justify-content:space-between;border-bottom:1px solid #dfcca4;padding:12px 18px 12px 21px;background:linear-gradient(100deg,#faf0d6,#fffbef)}
-#content .ic-dialog h3 {font-family:"Noto Serif TC","PMingLiU",serif;font-weight:800}
-.ic-dialog .ic-head img {width:34px;height:34px;object-fit:contain}
-#content .ic-dialog .ic-close {width:36px;height:36px;color:#526472;font-size:18px;border-radius:6px}
-#content .ic-dialog .ic-close:hover {background:#ebdfbf}
-.ic-body {padding:20px 24px 22px}
-.ic-identity {display:flex;align-items:center;gap:11px}
-.ic-herb {width:43px;height:43px;flex:none;background:url("./web/assets/herbal-powder.png") center/contain no-repeat}
-.ic-herb.ic-mix {background-image:url("./web/assets/potion-categories.png");background-size:200% 100%;background-position:right center}
-#content .ic-identity h4 {display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;color:#1b354d;margin:0;font:700 22px/1.35 "Noto Sans TC","Microsoft JhengHei",sans-serif}
-#content .ic-identity small {font-size:14px;font-weight:500;letter-spacing:.03em;color:#586a7c}
-#content .ic-identity p {margin:3px 0 0;font-size:14px;color:#576b7c}
-#content .ic-dialog .ic-notice {margin:12px 0 0}
-.ic-issue {margin:16px 0 10px;border-radius:7px;padding:12px 15px;background:var(--tint);border:1px solid var(--edge)}
-#content .ic-issue strong {font-size:16px;color:var(--ink);display:flex;gap:7px;align-items:center}
-#content .ic-issue p {margin:5px 0 0;line-height:1.6;color:#1b354d}
-.ic-location {display:flex;align-items:center;gap:7px;color:#526574;font-size:14px;margin-top:5px}
-.ic-location b {margin-left:auto;color:#1b354d;font-size:15px;text-align:right;max-width:68%}
-#content .ic-dialog .ic-peer {margin-left:auto;min-height:35px;color:#235c85;text-decoration:underline;text-underline-offset:3px;font-weight:600;max-width:70%;text-align:right}
-.ic-actions {display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:20px}
-.ic-links {display:contents}
-#content .ic-actions button,#content .ic-actions .ic-open {
- display:inline-flex;justify-content:center;align-items:center;gap:6px;padding:0 14px;min-height:43px;
- border-radius:6px;font-size:15px;color:#314c60;font-weight:550;background:linear-gradient(#fffdf7,#f5ecd8);border:1px solid #c9b68c;
- box-shadow:0 2px #e4dac2;text-decoration:none;white-space:nowrap
-}
-#content .ic-actions .ic-open {background:linear-gradient(150deg,#2b506e,#1c3a54);color:white;border-color:#17324b;box-shadow:0 2px #13283c}
-#content .ic-actions .ic-open:hover {background:#315b7c}
-#content .ic-actions span.ic-open {position:relative;pointer-events:none;background:#f1eee6;color:#475867;border-color:#cdc4b1;box-shadow:none}
-.ic-open .ic-size {visibility:hidden;display:inline-flex;align-items:center;gap:6px}
-.ic-open .ic-size + span {position:absolute}
-#content .ic-dialog .ic-peer:disabled {cursor:default;text-decoration:none;color:#64717a}
-#content .ic-actions button:hover {background:#faefd3}
 @media(min-width:761px) and (max-width:1420px) {
  #cloud-table .overview-grid td.overview-warning {padding-inline:4px}
- #cloud-table .ic-pill {gap:3px;font-size:12px;padding:5px 4px}
- #cloud-table .ic-pill .ic-icon {width:13px}
+ :is(#cloud-table,#order-grid,#receipt-grid) .ic-pill {gap:3px;font-size:12px;padding:5px 4px}
+ :is(#cloud-table,#order-grid,#receipt-grid) .ic-pill .ic-icon {width:13px}
 }
 @media(min-width:1000px) and (max-width:1230px) {
  #cloud-table .overview-grid {min-width:680px}
  #cloud-table .overview-grid :is(th,td) {font-size:13px}
- #cloud-table .ic-pill .ic-icon:first-child {display:none}
+ :is(#cloud-table,#order-grid,#receipt-grid) .ic-pill .ic-icon:first-child {display:none}
 }
 @media(min-width:761px) and (max-width:999px) {
  /* Leave the first three columns completely visible at the left edge.
@@ -200,16 +161,7 @@ export const checkStyles=`<style>
  #cloud-table .overview-drug {gap:5px;justify-content:flex-start}
  #content #cloud-table .overview-grid tr td.overview-warning {border:0}
  #content #cloud-table td.overview-warning::after {font-size:14px;color:#1b354d}
- #cloud-table .ic-pill {min-height:36px;padding:6px 11px;font-size:14px}
- .ic-dialog .ic-head {padding:10px 14px 10px 18px}
- #content .ic-dialog h3 {font-size:19px}
- .ic-body {padding:17px 18px 19px}
- #content .ic-identity h4 {font-size:20px}
- .ic-issue {padding:12px}
- #content .ic-actions .ic-open {flex:1;font-size:14px}
- #content .ic-actions button {font-size:14px}
- .ic-location {font-size:13px}
- .ic-location b {font-size:14px}
+ :is(#cloud-table,#order-grid,#receipt-grid) .ic-pill {min-height:36px;padding:6px 11px;font-size:14px}
 }
 @media(max-width:375px) {
  #cloud-cards button.card {gap:5px}
@@ -223,14 +175,184 @@ export const checkStyles=`<style>
  #cloud-checks .ic-choice {gap:4px;font-size:13px}
  .ic-count {font-size:14px}
  #content #cloud-table .overview-grid tbody tr td {padding-inline:6px}
- .ic-body {padding:14px 13px}
- .ic-location {gap:4px}
- .ic-location b {font-size:13px}
- #content .ic-actions .ic-open,#content .ic-actions button {padding:0 8px}
 }
 @media(max-width:340px) {
  #cloud-cards button.card img {width:28px}
  #cloud-cards .metric-copy small {font-size:11px}
  #cloud-cards button.card {gap:4px}
 }
+
+#content .ic-dialog{max-width:none;text-shadow:none;overflow-wrap:anywhere}
+#content .ic-dialog .ic-head h3{font-family:"Noto Serif TC","PMingLiU",serif;font-weight:800}
+#content .ic-dialog :is(h4,p,label,input){margin:0;text-shadow:none}
+#content .ic-dialog .orn{display:flex;align-items:center;gap:10px;flex:1}
+#content .ic-dialog .orn:before,#content .ic-dialog .orn:after{content:"";height:1px;flex:1}
+#content .ic-dialog .orn:after{transform:scaleX(-1)}
+#content .ic-dialog .orn span{background:#cfae62;transform:rotate(45deg)}
+#content .ic-dialog .ic-close:hover{background:#ebdfbf}
+#content .ic-dialog .ic-herb{display:block;background:url("./web/assets/herbal-powder.png") center/contain no-repeat}
+#content .ic-dialog .ic-herb.ic-mix{background-image:url("./web/assets/potion-categories.png");background-size:200% 100%;background-position:right center}
+#content .ic-dialog .ic-feedback:not(:empty){padding:8px 17px 14px;line-height:1.45;font-size:14px;color:#a22b22}
+#content .ic-dialog .multi-note{font-size:13px;color:#526574;white-space:nowrap}
+#content .ic-dialog .corrector>.state-tag{display:inline-flex;margin-bottom:9px}
+#content .ic-dialog .corrector+.corrector{margin-top:0}
+#content .ic-dialog :is(.ic-peer,.ic-open){display:inline-flex;align-items:center;justify-content:center;text-decoration:none;flex-shrink:0}
+#content .ic-dialog .ic-peer:disabled{cursor:default;color:#64717a}
+#content .ic-dialog span.ic-open{position:relative;background:#f1eee6;color:#475867;border-color:#cdc4b1;box-shadow:none}
+.ic-open .ic-size{visibility:hidden;display:inline-flex;align-items:center;gap:6px}
+.ic-open .ic-size+span{position:absolute}
+#content .ic-dialog .label-row{flex-wrap:wrap}
+#content .ic-dialog .oldval b{overflow-wrap:anywhere;white-space:normal}
+#content .ic-dialog .stepper button,#content .ic-dialog .ending button{padding:0}
+#content .ic-dialog .source-line>div{flex-wrap:wrap}
+#content .ic-dialog .ic-guidance p{margin-bottom:0}
+#content .ic-dialog .aside-top+.aside-top{margin-top:6px}
+#content .ic-dialog .aside-top>span{flex:1 1 auto;min-width:0}
+#content .ic-dialog .delta+.delta{border-top:1px dashed #bcd5c1}
+#content dialog.ic-dialog{width:min(488px,calc(100% - 28px));overflow:auto;overscroll-behavior:contain;padding:0;margin:auto;outline:1px solid #fff8e7e8;outline-offset:-3px;color:#18364e;background:#fffdf6;border:1.5px solid #b88b37;border-radius:16px;box-shadow:0 0 0 4px #fff1c447,0 24px 75px #0d243751,0 4px 16px #122f4136;max-height:calc(100dvh - 32px);scrollbar-width:thin}
+#content dialog.ic-dialog::backdrop{backdrop-filter:blur(3px);background:linear-gradient(145deg,#18324895,#132e44a1)}
+#content .ic-dialog .ic-head{background:linear-gradient(100deg,#fcf0d1,#fffaf0 85%);position:relative;min-height:64px;border-bottom:1px solid #e0ca98;padding:12px 18px 12px 22px;gap:17px}
+#content .ic-dialog .ic-head h3{font-size:21px;gap:10px;line-height:1.4;color:#153451;letter-spacing:.04em}
+#content .ic-dialog .ic-head img{width:34px;height:34px}
+#content .ic-dialog .orn:before{background:linear-gradient(90deg,transparent,#cfae62)}
+#content .ic-dialog .orn:after{background:linear-gradient(90deg,transparent,#cfae62)}
+#content .ic-dialog .orn span{width:6px;height:6px}
+#content .ic-dialog .ic-close{width:35px;height:35px;font-size:19px;color:#536573;outline-offset:0}
+#content .ic-dialog .ic-close .ic-icon{stroke-width:1.65}
+#content .ic-dialog .inner{padding:22px 26px 0}
+#content .ic-dialog .who{display:flex;align-items:center;gap:13px;position:relative}
+#content .ic-dialog .coin{width:57px;height:57px;border:1px solid #debf7c;display:grid;place-items:center;flex-shrink:0;border-radius:50%;background:radial-gradient(ellipse at top,#fffdf4,#faefd3 85%);box-shadow:inset 0 0 0 3px #fffbef,0 2px #ede2c4}
+#content .ic-dialog .coin .ic-herb{width:41px;height:41px}
+#content .ic-dialog .who-name{min-width:0;flex:1}
+#content .ic-dialog h4{color:#17344e;font-size:22px;letter-spacing:.02em;display:flex;align-items:baseline;gap:9px;line-height:1.32;font-weight:750;flex-wrap:wrap;row-gap:2px;word-break:break-word}
+#content .ic-dialog h4 small{font-size:14px;color:#54687b;font-variant-numeric:tabular-nums;font-weight:550;letter-spacing:.04em;overflow-wrap:anywhere}
+#content .ic-dialog .who-name p{font-size:14px;color:#566a79;margin-top:4px;font-weight:500}
+#content .ic-dialog .who-name p span{color:#97a0a2}
+#content .ic-dialog .state-tag{padding:6px 10px 7px;font-size:14px;line-height:1.25;border-radius:7px;display:flex;align-items:center;flex-shrink:0;gap:6px;background:var(--tint);border:1px solid var(--edge);color:var(--ink);font-weight:680;white-space:nowrap}
+#content .ic-dialog .state-tag .ic-icon{stroke-width:2}
+#content .ic-dialog .corrector{margin-top:20px;padding-top:18px;position:relative;border-top:1px dashed #deccaa}
+#content .ic-dialog .label-row{display:flex;gap:8px;align-items:baseline;justify-content:space-between;margin-bottom:10px}
+#content .ic-dialog label{color:#18364e;font-size:16px;flex:none;font-weight:680;letter-spacing:.02em}
+#content .ic-dialog .oldval{font-size:14px;margin-left:auto;color:#697580;display:flex;align-items:baseline;gap:8px;line-height:1.3;font-weight:450;white-space:nowrap}
+#content .ic-dialog .oldval b{color:var(--ink);font-size:15px;font-weight:680;letter-spacing:.01em}
+#content .ic-dialog input{height:52px;width:100%;min-width:0;outline:none;box-shadow:inset 0 1px 3px #273b4210,0 1px 0 #fcfbf6;border:1.4px solid #aab7bf;border-radius:8px;background:#fff;display:block;font-size:22px;color:#173b56;font-weight:630;font-variant-numeric:tabular-nums;letter-spacing:.025em;caret-color:#235779}
+#content .ic-dialog input::placeholder{color:#7d8d97;font-size:16px;font-weight:400;letter-spacing:.02em}
+#content .ic-dialog input:placeholder-shown{font-size:16px;line-height:1.3}
+#content .ic-dialog input:focus{border-color:#3b7296;box-shadow:0 0 0 3px #558eb628}
+#content .ic-dialog input[aria-invalid="true"]{border-color:#bd5137;box-shadow:0 0 0 2px #cc69431f}
+#content .ic-dialog input:disabled{background:#f2efe7}
+#content .ic-dialog .code-edit{position:relative}
+#content .ic-dialog .code-edit input{padding:0 46px 0 16px;font-size:20px;letter-spacing:.05em}
+#content .ic-dialog .code-edit>.ic-icon{position:absolute;right:16px;top:50%;transform:translateY(-50%);color:#587184;width:19px;height:19px;pointer-events:none}
+#content .ic-dialog .stepper{display:grid;grid-template-columns:54px 1fr 54px auto;gap:10px;align-items:center}
+#content .ic-dialog .stepper input{text-align:center;font-size:24px;font-weight:680;padding:0 3px}
+#content .ic-dialog .stepper input:placeholder-shown{font-size:16px}
+#content .ic-dialog .stepper button{border-radius:8px;height:51px;border:1px solid #bdad8b;box-shadow:0 2px #e0d2b6;background:linear-gradient(#fffefb,#faf2dc);color:#21445d}
+#content .ic-dialog .stepper button .ic-icon{width:24px;height:24px;stroke-width:2.1}
+#content .ic-dialog .stepper button:not(:disabled):hover,#content .ic-dialog .plain:hover{border-color:#ae873e;background:#fdf0c9}
+#content .ic-dialog .stepper button:disabled{opacity:.57;cursor:default}
+#content .ic-dialog .stepper>span{font-size:16px;font-weight:550;color:#334e62;padding-right:1px}
+#content .ic-dialog .hint-case{margin-top:15px;display:flex;gap:8px;align-items:center;border:1px solid var(--edge);background:var(--tint);border-radius:8px;padding:10px 13px;min-height:60px}
+#content .ic-dialog .hint-case>.ic-icon{color:var(--ink);height:19px;width:19px;stroke-width:1.9}
+#content .ic-dialog .hint-case p{font-size:14px;line-height:1.55;color:#304354;font-weight:460}
+#content .ic-dialog .hint-case.names{--tint:#fff4d6;--edge:#e9c781;--ink:#8e5209}
+#content .ic-dialog .hint-case.names,#content .ic-dialog .hint-case.dupe{padding:9px 13px;display:block}
+#content .ic-dialog .aside-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap;color:var(--ink);font-size:14px;line-height:1.35}
+#content .ic-dialog .aside-top b{font-weight:700}
+#content .ic-dialog .aside-top>.ic-icon{width:17px;height:17px;stroke-width:2.1}
+#content .ic-dialog .aside-top>span{border-left:1px solid var(--edge);padding-left:10px;margin-left:3px;color:#18364e;font-weight:620}
+#content .ic-dialog .ic-peer{margin-left:auto;font-size:13px;font-weight:625;color:#215d83;gap:2px;line-height:1.65}
+#content .ic-dialog .ic-peer:hover{text-decoration:underline}
+#content .ic-dialog .ic-peer .ic-icon{width:15px;height:15px;stroke-width:2.1}
+#content .ic-dialog .aside-top+p{margin-top:3px;font-size:13.5px}
+#content .ic-dialog .input-error{font-size:14px;color:#a22b22;margin:7px 0 0;line-height:1.4}
+#content .ic-dialog .source-line{display:flex;align-items:center;justify-content:space-between;gap:9px;min-height:69px}
+#content .ic-dialog .source-line>div{display:flex;align-items:center;gap:6px;color:#425a69;font-size:14px;font-weight:520}
+#content .ic-dialog .source-line .dot{font-weight:800;color:#8b918b}
+#content .ic-dialog .source-line b{font-size:15px;color:#163c56;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.025em}
+#content .ic-dialog .source-line>div>.ic-icon,#content .ic-dialog .target-name .ic-icon{width:21px;height:21px;margin-left:-2px}
+#content .ic-dialog .source-line .ic-open{min-height:33px;font-size:14px;font-weight:590;border:1px solid #b6c5ce;color:#204f71;gap:6px;padding:0 10px;border-radius:6px;background:#fffefa;white-space:nowrap}
+#content .ic-dialog .source-line .ic-open:hover{background:#f0f6fb}
+#content .ic-dialog .source-line .ic-open .ic-icon{width:15px;height:15px;stroke-width:1.85}
+#content .ic-dialog .ending{padding:15px 25px 18px;display:grid;grid-template-columns:1fr 1.9fr;gap:12px;border-top:1px solid #e5d6b5;background:linear-gradient(95deg,#fcf7ea,#faf3e2)}
+#content .ic-dialog .ending button{height:46px;font-size:16px;border-radius:8px;font-weight:630;letter-spacing:.035em;white-space:nowrap;gap:9px}
+#content .ic-dialog .plain{color:#304859;background:linear-gradient(#fffef9,#faf1dc);border:1px solid #c8af7b;box-shadow:0 2px #e4d7bd}
+#content .ic-dialog .doit{background:linear-gradient(165deg,#2c5574,#183852);border:1px solid #16334a;color:#fffef9;box-shadow:0 2px #122b42,inset 0 1px #ffffff18}
+#content .ic-dialog .doit .ic-icon{width:21px;height:21px}
+#content .ic-dialog .doit:hover:not(:disabled){background:linear-gradient(#376486,#214765)}
+#content .ic-dialog .ending button:disabled{background:#edece6;color:#86919a;border-color:#d9d4c4;box-shadow:0 1px #d3d0c7;cursor:not-allowed}
+#content .ic-dialog button:active:not(:disabled){transform:translateY(1px);box-shadow:none}
+#content .ic-dialog .success-line{display:flex;gap:16px;justify-content:center;align-items:center;min-height:98px}
+#content .ic-dialog .success-line>img{width:78px;height:78px}
+#content .ic-dialog .success-line h4{font-size:24px;color:#14694e;font-weight:760}
+#content .ic-dialog .success-line p{margin-top:5px;font-size:15px;color:#445c67}
+#content .ic-dialog .outcome{border-radius:10px;border:1px solid #afcfb8;background:linear-gradient(110deg,#f4f9ef,#ebf6ef);margin:17px 0 4px;padding:0 19px;color:#22513f;display:grid;align-content:center;min-height:146px}
+#content .ic-dialog .delta{display:grid;grid-template-columns:1fr 32px 1fr;text-align:center;gap:6px;align-items:center;padding:14px 0 15px}
+#content .ic-dialog .delta>div{display:grid;gap:3px}
+#content .ic-dialog .delta>div span{font-size:13px;color:#536f62}
+#content .ic-dialog .delta>div b{font-size:21px;overflow-wrap:anywhere}
+#content .ic-dialog .delta>div:first-child b{font-weight:550;color:#546b67}
+#content .ic-dialog .delta>div:last-child b{font-weight:740;color:#125837}
+#content .ic-dialog .delta>.ic-icon{width:28px;height:28px;justify-self:center;color:#558775}
+#content .ic-dialog .verified{border-top:1px dashed #bcd5c1;padding:13px 0;display:flex;align-items:center;gap:6px;color:#1e6350;font-size:14px;font-weight:540}
+#content .ic-dialog .verified span{margin-left:auto}
+#content .ic-dialog .verified b{font-size:16px;line-height:1.2}
+@media(max-width:515px){
+ #content dialog.ic-dialog{width:calc(100% - 24px);border-radius:14px;max-height:calc(100dvh - 24px)}
+ #content .ic-dialog .ic-head{padding:9px 13px 9px 16px;min-height:55px;gap:12px}
+ #content .ic-dialog .ic-head h3{font-size:19px;gap:8px}
+ #content .ic-dialog .ic-head img{width:30px;height:30px}
+ #content .ic-dialog .inner{padding:18px 17px 0}
+ #content .ic-dialog .who{gap:10px}
+ #content .ic-dialog .coin{width:46px;height:46px}
+ #content .ic-dialog .coin .ic-herb{width:36px;height:36px}
+ #content .ic-dialog .who-name h4{font-size:19px;gap:6px;row-gap:2px}
+ #content .ic-dialog h4 small{font-size:13px}
+ #content .ic-dialog .who-name p{font-size:13px}
+ #content .ic-dialog .state-tag{font-size:13px;gap:4px;padding:6px}
+ #content .ic-dialog .corrector{margin-top:16px;padding-top:16px}
+ #content .ic-dialog .label-row{margin-bottom:9px}
+ #content .ic-dialog .label-row label{font-size:15px}
+ #content .ic-dialog .oldval{gap:5px;font-size:13px}
+ #content .ic-dialog .oldval b{font-size:14px}
+ #content .ic-dialog .stepper{grid-template-columns:47px 1fr 47px auto;gap:8px}
+ #content .ic-dialog .stepper button{height:47px}
+ #content .ic-dialog .stepper input{height:48px}
+ #content .ic-dialog .code-edit input{height:48px}
+ #content .ic-dialog .hint-case,#content .ic-dialog .hint-case.names,#content .ic-dialog .hint-case.dupe{padding:10px 11px;min-height:52px}
+ #content .ic-dialog .hint-case p{font-size:13.5px}
+ #content .ic-dialog .aside-top{font-size:13px;gap:5px}
+ #content .ic-dialog .aside-top>span{padding-left:6px;margin-left:1px}
+ #content .ic-dialog .ic-peer{font-size:13px}
+ #content .ic-dialog .source-line{min-height:65px}
+ #content .ic-dialog .source-line .ic-open{padding:0 9px;font-size:13.5px;min-height:36px}
+ #content .ic-dialog .source-line>div{gap:4px;font-size:13.5px}
+ #content .ic-dialog .source-line b{font-size:14px}
+ #content .ic-dialog .ending{padding:14px 17px 17px;gap:10px}
+ #content .ic-dialog .ending button{font-size:15px;height:46px;gap:7px}
+ #content .ic-dialog .success-line{min-height:88px}
+ #content .ic-dialog .success-line>img{width:63px;height:63px}
+ #content .ic-dialog .success-line h4{font-size:21px}
+ #content .ic-dialog .success-line p{font-size:14px}
+ #content .ic-dialog .outcome{padding:0 13px;margin-top:13px;min-height:138px}
+ #content .ic-dialog .verified{font-size:13px}
+ #content .ic-dialog .delta>div b{font-size:19px}
+}
+@media(max-width:365px){
+ #content .ic-dialog .inner{padding:15px 13px 0}
+ #content .ic-dialog .ending{padding:13px 13px 16px}
+ #content .ic-dialog .aside-top>.ic-icon{display:none}
+ #content .ic-dialog .aside-top,#content .ic-dialog .ic-peer{font-size:12.5px}
+ #content .ic-dialog .aside-top{gap:3px}
+ #content .ic-dialog .source-line .ic-open{font-size:13px}
+ #content .ic-dialog .state-tag{font-size:12px;gap:3px;padding:5px}
+ #content .ic-dialog .coin{width:39px;height:39px}
+ #content .ic-dialog .coin .ic-herb{width:31px;height:31px}
+ #content .ic-dialog .who{gap:7px}
+ #content .ic-dialog .who-name h4{font-size:18px}
+ #content .ic-dialog .verified{gap:4px}
+}
+#content :is(#order-grid,#receipt-grid) .ic-badges{display:flex;flex-wrap:wrap;gap:3px;align-items:center;justify-content:flex-start;margin-top:3px;max-width:100%}
+#content :is(#order-grid,#receipt-grid) .ic-badges .ic-pill{color:var(--ink);text-shadow:none;white-space:nowrap;font-size:12px;padding:4px 6px;min-height:28px;letter-spacing:0}
+#content .ic-dialog .ending button:disabled{opacity:1}
 </style>`;

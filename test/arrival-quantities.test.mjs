@@ -168,7 +168,7 @@ test('identity, stale revision, invalid input, wrong range, duplicates and formu
   assert.throws(()=>save(request(items)));
  }
  const stale=request([good]);row[4]=row[10]=2;
- assert.throws(()=>save(stale),/更新|變更/);row[4]=row[10]='';
+ assert.throws(()=>save(stale),/到貨資料已有更新，本次未寫入/);row[4]=row[10]='';
  formulas['舊單實收'][3][5]='=""';assert.throws(()=>save(request([hist,good])));delete formulas['舊單實收'][3][5];
  index[1][6]='wrong';assert.throws(()=>save(request([good])));index[1][6]='o26';
  manual.push(row.slice());assert.throws(()=>save(request([good])));manual.pop();

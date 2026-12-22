@@ -31,6 +31,7 @@ function erpDirect(operation,input,token){
  if(operation==='saveLossPeriodSettings')return periodSaveSettings_(input);
  if(operation==='readLossDay')return periodDay_(input);
  if(operation==='completeLossDay')return periodComplete_(input);
+ if(operation==='saveInventoryCheck')return erpSaveInventoryCheck_(input);
  if(operation==='readArrivals')return arrivalRead_();
  if(operation==='syncArrivals')return arrivalSync_();
  if(operation==='saveArrival')return arrivalSave_(input);

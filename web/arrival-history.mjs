@@ -20,44 +20,84 @@ function deliveries(line){
  return `<div class="ah-dates">${calendar}<span>到貨日期</span><div>${dates}</div></div>`;
 }
 
+// A blank clears only the manual observation. M and posted receipts describe
+// the same deliveries; they must never be summed, even in the live preview.
+export function arrivalQuantityPreview({g,line},raw){
+ const {target,value:original,fallback=null}=line.edit;
+ if(raw!==''&&!/^[0-9]{1,15}$/.test(raw))return {error:'請填 0 或正整數，最多 15 位',rate:null,short:null,status:'請修正'};
+ const value=raw===''?null:Number(raw);
+ const effective=value===null?fallback:Math.max(value,fallback??0);
+ const preview={...line,received:effective??0,confirmed:effective!==null};
+ const {status,rate}=arrivalResult_({g:{...g,closed:false},line:preview});
+ const item=value===original?undefined:{key:g.key,code:line.code,target,value};
+ return {status,rate,short:rate===null?null:Math.max(0,line.quantity-effective),effective,item};
+}
+
+export function arrivalQuantitiesMatch(groups,items){
+ return items.every(x=>{
+  const g=groups.find(g=>g.key===x.key),line=g?.lines.find(l=>l.code===x.code);
+  if(!line?.edit||line.edit.target!==x.target||line.edit.value!==x.value)return false;
+  const {effective,rate}=arrivalQuantityPreview({g,line},String(x.value??''));
+  return arrivalResult_({g,line}).rate===rate&&(effective===null||effective===line.received);
+ });
+}
+
+function quantityField(g,line,i,esc){
+ const {value,target,fallback}=line.edit;
+ const hint=target==='E'?'舊單實收 E 欄':target==='M'?g.sheet+' M 欄':'此筆訂單的到貨紀錄';
+ const placeholder=fallback==null?'未填':String(fallback);
+ return `<span class="ah-qty"><input type="text" inputmode="numeric" autocomplete="off"
+  data-arrival-qty="${i}" aria-label="${dateLabel(g.date)} 第 ${i+1} 筆到貨量（瓶）"
+  value="${esc(value??'')}" placeholder="${esc(placeholder)}" title="儲存至${esc(hint)}"><span>瓶</span></span>`;
+}
+
 // The server already orders by order date, breaking ties by transaction time.
 // Use the same first row and result as the inventory grid, never a rolling average.
-export function arrivalHistory(entries,esc){
+export function arrivalHistory(entries,esc,editable=false){
  const recent=entries.slice(0,10);
  const multi=recent.length>1;
+ const targets=new Set(editable?recent.map(x=>x.line.edit?.target).filter(Boolean):[]);
+ const editing=targets.size>0,withRate=multi||editing;
  const {g,line}=recent[0];
  const {rate,status}=arrivalResult_(recent[0]);
  const supplier=g.sheet.replace(/^(.+)(單方|複方|OTC|成方|膠囊|藥錠)$/,'$1 ／ $2');
  const badge=rate===null?status:arrivalPercent(rate);
  const tone=rate===null?'pending':rate===0?'full':'short';
- const rows=recent.map(entry=>{
+ const rows=recent.map((entry,i)=>{
   const {g,line}=entry;
   const {rate,status}=arrivalResult_(entry);
   const known=rate!==null;
   const short=known?Math.max(0,line.quantity-line.received):null;
-  const source=columnDetail(line);
+  const input=editing&&line.edit?quantityField(g,line,i,esc):'';
+  const source=input&&line.edit.target==='M'?'':columnDetail(line);
   const receipt=(known?deliveries(line):'')+(source?'<div class="ah-source">'+esc(source)+'</div>':'');
+  const extra=input&&line.edit.target==='M'?`<div class="ah-source" data-effective>已入帳 ${line.postedReceived??line.received} 瓶，採手填與入帳的較大值。</div>`:'';
   return `<tbody><tr>
    <td>${dateLabel(g.date)}</td>
    <td>${esc(line.quantity)} 瓶</td>
-   <td class="ah-received">${known?line.received+' 瓶':'—'}</td>
-   <td class="${short?'ah-missing':''}">${known?short+' 瓶':'—'}</td>
-   ${multi?`<td class="${known?(short?'ah-missing':'ah-received'):'ah-status'}">${known?arrivalPercent(rate):status}</td>`:''}
-  </tr>${receipt?`<tr><td class="ah-batches" colspan="${multi?5:4}">${receipt}</td></tr>`:''}</tbody>`;
+   <td class="ah-received">${input||(known?line.received+' 瓶':'—')}</td>
+   <td data-short class="${short?'ah-missing':''}">${known?short+' 瓶':'—'}</td>
+   ${withRate?`<td data-rate class="${known?(short?'ah-missing':'ah-received'):'ah-status'}">${known?arrivalPercent(rate):status}</td>`:''}
+  </tr>${receipt||extra?`<tr><td class="ah-batches" colspan="${withRate?5:4}">${receipt}${extra}</td></tr>`:''}</tbody>`;
  }).join('');
- return `<div class="ah-history">
+ const note=editing?`<div class="ah-guide">填累計瓶數，確定未到填 0。儲存不會入庫。</div>`:'';
+ const column=targets.has('E')?'「舊單實收」E 欄':targets.has('M')?'廠商原表 M 欄':'';
+ const mapping=[column?'最新一筆寫入'+column:'',targets.has('history')?(column?'其餘分筆保存':'舊單分筆保存'):''].filter(Boolean);
+ return `<div class="ah-history${editing?' ah-edit':''}">
   <div class="ah-top">
    <div class="ah-icon${g.sheet.endsWith('複方')?' ah-formula':''}" aria-hidden="true"></div>
    <div class="ah-item"><h3>${esc(line.name)}</h3><div>${esc(supplier)}</div></div>
    <div class="ah-badge ah-${tone}"><span>${multi?'最新':''}缺藥率</span><b>${badge}</b></div>
   </div>
   <div class="ah-title">訂貨與到貨紀錄${multi?`<span>最近 ${recent.length} 筆</span>`:''}</div>
+  ${note}
   <div class="ah-scroll"${multi?' tabindex="0" role="region" aria-label="最近訂貨明細"':''}>
    <table aria-label="訂貨與到貨紀錄">
-    <thead><tr><th scope="col">訂貨日期</th><th scope="col">訂貨量</th><th scope="col">到貨量</th><th scope="col">缺藥量</th>${multi?'<th scope="col">缺藥率</th>':''}</tr></thead>
+    <thead><tr><th scope="col">訂貨日期</th><th scope="col">訂貨量</th><th scope="col">到貨量</th><th scope="col">缺藥量</th>${withRate?'<th scope="col">缺藥率</th>':''}</tr></thead>
     ${rows}
    </table>
   </div>
+  ${editing?`<div class="ah-targets">${mapping.join('，')}。清空可取消手填值。</div>`:''}
  </div>`;
 }
 
@@ -125,5 +165,64 @@ export const arrivalHistoryStyles=`
  .ah-dates{gap:6px}
  .ah-dates svg{width:15px;height:15px}
  #content .ar-dialog:has(.ah-history) footer{margin-top:12px;padding-top:10px}
+}
+#content .ar-dialog[open]:has(.ah-edit){display:flex;flex-direction:column;overflow:auto}
+#content .ar-dialog .ah-edit{display:flex;flex-direction:column;min-height:0}
+#content .ah-edit .ah-scroll{min-height:108px;scroll-padding:45px 0 8px;max-height:min(45dvh,470px)}
+#content .ah-edit .ah-title{margin-bottom:4px}
+.ah-guide,.ah-targets,.ah-notice{font-size:14px;font-weight:500;line-height:1.5;color:#405e77}
+.ah-guide{margin-bottom:12px;text-wrap:pretty}
+.ah-targets{text-wrap:pretty}
+.ah-targets{margin-top:10px;font-size:13px}
+#content .ah-edit th:first-child{width:24%}
+#content .ah-edit th:nth-child(3){width:23%}
+#content .ah-edit td{padding-block:8px}
+#content .ah-edit .ah-qty{display:flex;align-items:center;justify-content:center;gap:6px;font-size:16px}
+#content .ah-edit input[data-arrival-qty]{
+ display:block;margin:0;width:78px;max-width:calc(100% - 24px);min-width:0;min-height:42px;
+ box-sizing:border-box;border:1px solid #829db0;border-radius:6px;padding:4px 3px;
+ background:#fff;color:#144432;font:600 18px/1.2 system-ui,sans-serif;text-align:center
+}
+#content .ah-edit input::placeholder{color:#607487;font-size:14px;font-weight:400}
+#content .ah-edit input.ah-changed{border-color:#967024;background:#fff8df}
+#content .ah-edit input:focus-visible{outline:2px solid #326887;outline-offset:1px}
+#content .ah-edit input[aria-invalid="true"]{border-color:#a43317;background:#fff0e9}
+#content .ar-dialog:has(.ah-edit) footer{align-items:center;flex:none;margin-top:12px;padding:14px 0 1px}
+#content .ar-dialog:has(.ah-edit) footer button{min-height:44px;padding:8px 18px;font-size:16px;border-radius:6px}
+#content .ar-dialog:has(.ah-edit) footer [data-back]{background:#fffaf0;color:#254765;border:1px solid #6c8499;box-shadow:none}
+#content .ar-dialog [data-save-qty]{background:#1e4564;color:white;border:1px solid #132f48;box-shadow:0 2px 0 #112a3e}
+#content .ar-dialog [data-save-qty]:disabled{background:#e5eaec;color:#536678;border-color:#acbac5;box-shadow:none;opacity:1;cursor:default}
+#content .ar-dialog [data-save-qty]:enabled:hover{background:#16587b}
+.ah-notice{margin-right:auto;flex:1 1 150px;text-align:left;color:#0b6658}
+.ah-notice.ah-error{color:#9b3916}
+@media(max-width:610px){
+ #content .ah-edit .ah-scroll{max-height:43dvh}
+ .ah-guide,.ah-targets,.ah-notice{font-size:13px}
+ .ah-guide{margin-bottom:9px}
+ #content .ah-edit th:first-child{width:26%}
+ #content .ah-edit th:nth-child(3){width:22%}
+ #content .ah-edit .ah-qty{gap:2px;font-size:13px}
+ #content .ah-edit input[data-arrival-qty]{max-width:calc(100% - 16px);padding:3px 1px;min-height:42px;font-size:16px}
+ #content .ah-edit input::placeholder{font-size:12px}
+ #content .ar-dialog:has(.ah-edit) footer{gap:8px;margin-top:9px;padding-top:9px}
+ #content .ar-dialog:has(.ah-edit) footer button{padding:8px;flex:1 1 auto}
+ .ah-notice{flex:1 0 100%}
+ .ah-notice:empty{display:none}
+}
+@media(max-width:610px) and (max-height:660px){
+ .ah-edit .ah-top{padding-bottom:7px;gap:6px}
+ .ah-edit .ah-icon{flex-basis:36px;height:36px}
+ .ah-edit .ah-item{flex:1 1 80px;font-size:13px}
+ .ah-edit .ah-badge{flex:0 0 auto;flex-direction:column;gap:1px;font-size:12px;padding:4px 9px}
+ .ah-edit .ah-badge b{font-size:18px}
+ #content .ah-edit .ah-title{margin-top:6px}
+ .ah-edit .ah-guide{margin-bottom:6px}
+ #content .ah-edit td{padding-block:5px}
+ .ah-edit .ah-targets{margin-top:6px}
+}
+@media(max-height:540px){
+ #content .ar-dialog .ah-edit{min-height:auto}
+ #content .ah-edit .ah-scroll{max-height:none}
+ #content .ar-dialog:has(.ah-edit) footer{position:sticky;bottom:-14px;z-index:2}
 }
 `;

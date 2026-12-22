@@ -65,7 +65,7 @@ export function mountSheets({esc,fmt}){
  document.addEventListener('keyup',event=>{
   if(event.key==='Tab')closeOtherPickers(event);
  },{signal:controller.signal});
- const arrivals=mountArrivals(content,$('#cloud-status'),esc,{redraw:()=>draw({keepScroll:true})});
+ const arrivals=mountArrivals(content,$('#cloud-status'),esc,{editable:true,redraw:()=>draw({keepScroll:true})});
  const checks=mountChecks(content,esc,()=>{statusFilter='warning';filterChanged();},controller.signal,()=>busy);
  function draw({keepScroll=false}={}){if(!alive)return;
  const brands=renderBrands([...new Set(sources.map(s=>s.brand))]);

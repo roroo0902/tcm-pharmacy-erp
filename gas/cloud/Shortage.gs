@@ -274,14 +274,17 @@ function arrivalGroups_(orders,receipts,events,manual=[]){
  const id=(...fields)=>JSON.stringify(fields);
  const valid=l=>l.sheet&&l.code&&l.name&&Number.isSafeInteger(l.quantity)&&l.quantity>0&&!l.manual&&
   !/^QA(?:[-_]|\d{8})/i.test(l.code)&&!/^校正專用/.test(l.sheet)&&!/不供調劑|驗收專用|非藥品/.test(l.name);
- const groups=new Map(),supply=new Map(),byItem=new Map(),latest=new Map(),byLine=new Map(),inputs=new Map();
+ const groups=new Map(),supply=new Map(),byItem=new Map(),latest=new Map(),byLine=new Map(),inputs=new Map(),history=new Map();
  manual.forEach(([sheet,code,name,quantity,received,,,date,order,,validated],i)=>{
   const key=id(order,sheet,code);
   // Duplicate rows must never apply the first (or last) amount by accident.
   inputs.set(key,inputs.has(key)?null:{name,quantity,received,validated,date,row:i+3});
  });
  for(const e of events){
-  if(e.kind==='legacy'){
+  if(e.kind==='quantities'){
+   // E and M are live spreadsheet cells, not permanent allocation decisions.
+   for(const x of e.items)if(x.target==='history')history.set(id(x.key,x.code),x);
+  }else if(e.kind==='legacy'){
    for(const entry of e.items)byLine.set(id(entry.key,entry.code),{...entry,operationId:e.operationId});
   }else latest.set(e.key,e);
  }
@@ -317,7 +320,14 @@ function arrivalGroups_(orders,receipts,events,manual=[]){
    for(const line of g.lines){
     const item=byLine.get(id(g.key,line.code));
     if(!item){
-     const match=inputs.get(id(g.id,g.sheet,line.code));
+     const inputKey=id(g.id,g.sheet,line.code),match=inputs.get(inputKey);
+     const savedAmount=history.get(id(g.key,line.code));
+     if(!inputs.has(inputKey)&&savedAmount&&savedAmount.value!==null){
+      if(savedAmount.name!==line.name||savedAmount.quantity!==line.quantity||savedAmount.date!==g.date||
+         !arrivalMValid_(savedAmount.value)){line.review=true;continue;}
+      line.received=savedAmount.value;line.confirmed=true;line.historyConfirmed=true;
+      continue;
+     }
      if(!match||match.name!==line.name||match.quantity!==line.quantity||match.date!==g.date)continue;
      line.sheetRow=match.row;
      const n=match.received;
@@ -404,7 +414,7 @@ function arrivalMRead_(orders){
   if(r[8]){
    const [key,name,,,,,id,value,batch]=r;
    if(!key||!name||!id||active.has(key)||batch!==arrivalMBatch_(id,key.split('|')[0]))throw Error('缺藥比對 M 欄訂單識別有異動');
-   active.set(key,{key,name,id,value,batch});
+   active.set(key,{key,name,id,value,batch,row:i+2});
    if(arrivalMValid_(value)&&value>0)positive.add(batch);
   }
   if(r[15]){
@@ -508,11 +518,121 @@ function arrivalMCells_(row,target,received,archived){
  const f=formulaValue=>({userEnteredValue:{formulaValue}});
  return [f(result),f(status),f(target.review?'="核對"':live),{userEnteredValue:{stringValue:target.batch}}];
 }
+// The overview edits the same cumulative quantities as the spreadsheet. Only
+// the current order may own E or M. Older, unseeded pre-migration orders have
+// no cell: their value lives on the exact order line in the arrival journal.
+function arrivalQuantityAccess_(groups,base,manual,column){
+ const seeded=new Set(manual.rows.map(r=>JSON.stringify([r[8],r[0],r[1]])));
+ const seen=new Set(),plan=arrivalMPlan_(base,column),positive=new Map();
+ for(const t of plan?.targets.values()||[]){
+  const {value}=plan.values.get(arrivalMSlot_(t.key,t.name,t.id));
+  if(!t.review&&arrivalMValid_(value)&&value>0)positive.set(t.batch,(positive.get(t.batch)||0)+1);
+ }
+ groups.forEach((g,gi)=>g.lines.forEach((l,li)=>{
+  const key=g.sheet+'|'+l.code,first=!seen.has(key);
+  seen.add(key);
+  if(g.review||l.review||l.decisionId||!Number.isSafeInteger(l.quantity)||l.quantity<=0)return;
+  if(g.byItem){
+   if(first&&l.sheetRow){
+    const r=manual.rows[l.sheetRow-3];
+    if(Number.isSafeInteger(r[9])&&r[9]>1&&(r[4]===''||l.sheetConfirmed)&&!String(r[5]).startsWith('網頁')){
+     l.edit={target:'E',value:l.sheetConfirmed?l.received:null};
+    }
+   }else if(!first&&!seeded.has(JSON.stringify([g.id,g.sheet,l.code]))){
+    l.edit={target:'history',value:l.historyConfirmed?l.received:null};
+   }
+   return;
+  }
+  if(!first||!g.autoOrder||g.closed||!plan)return;
+  const active=column.active.get(key);
+  if(!active||active.id!==g.id||active.name!==l.name)return;
+  // Compute what would still be confirmed if THIS M cell were cleared.
+  const posted=base[gi].lines[li],batch=active.batch;
+  const sibling=plan.archived.has(batch)||(positive.get(batch)||0)>(active.value>0?1:0);
+  l.edit={target:'M',value:active.value===''?null:active.value,
+   fallback:posted.confirmed?posted.received:sibling?0:null};
+ }));
+}
+
+function arrivalQuantityCell_(ss,g,l,column){
+ const key=g.sheet+'|'+l.code,old=l.edit.value??'';
+ if(l.edit.target==='E'){
+  const sh=ss.getSheetByName(ARRIVAL_MANUAL),r=l.sheetRow;
+  const range=sh.getRange(r,1,1,11),row=range.getValues()[0],formulas=range.getFormulas()[0];
+  const pos=row[9];
+  if(row[0]!==g.sheet||row[1]!==l.code||row[2]!==l.name||row[3]!==l.quantity||
+     row[4]!==old||row[7]!==g.date||row[8]!==g.id||!Number.isSafeInteger(pos)||pos<2||
+     formulas[4]||!formulas[9]||!formulas[10]||row[10]!==old||String(row[5]).startsWith('網頁')){
+   throw Error('舊單實收已變更，請重新核對');
+  }
+  const link=ss.getSheetByName(ARRIVAL_INDEX).getRange(pos,1,1,7);
+  const [k,name,n,,,date,id]=link.getValues()[0],f=link.getFormulas()[0];
+  if(k!==key||name!==l.name||n!==l.quantity||date!==g.date||id!==g.id||
+    !f[3].includes(ARRIVAL_MANUAL)||!f[4])throw Error('舊單實收的訂單連結已變更，請先更新缺藥率');
+  return {sheetId:sh.getSheetId(),rowIndex:r-1,columnIndex:4};
+ }
+ const active=column.active.get(key);
+ const link=ss.getSheetByName(ARRIVAL_INDEX).getRange(active.row,1,1,9);
+ const [k,name,n,,,date,id,amount,batch]=link.getValues()[0],f=link.getFormulas()[0];
+ if(k!==key||name!==l.name||n!==l.quantity||date!==g.date||id!==g.id||amount!==old||
+    batch!==active.batch||!f[3]||!f[4]||!f[7].includes('$M$3:$M')||!f[7].includes(g.sheet.replace(/'/g,"''")+"'!")){
+  throw Error('M 欄的訂單連結已變更，請先更新缺藥率');
+ }
+ const sh=ss.getSheetByName(g.sheet),last=sh?.getLastRow()||0;
+ if(last<3||String(sh.getRange(2,13).getDisplayValue()).trim()!=='入貨量')throw Error('請核對廠商分頁的 M 欄');
+ const rows=sh.getRange(3,2,last-2,3).getDisplayValues();
+ const matches=rows.map((r,i)=>String(r[0]).trim()===l.code?i:-1).filter(i=>i>=0);
+ const i=matches[0];
+ if(matches.length!==1||String(rows[i][2]).trim()!==l.name)throw Error('編號重複或藥名不符，無法更新 M 欄');
+ const cell=sh.getRange(i+3,13);
+ if(cell.getFormula()||cell.getValues()[0][0]!==old)throw Error('M 欄已變更或含有公式，請重新核對');
+ return {sheetId:sh.getSheetId(),rowIndex:i+2,columnIndex:12};
+}
+
+// Never accept row numbers, tab names or ranges from a client. Validate every
+// line under the same lock before issuing a single atomic Sheets request.
+function arrivalQuantityPlan_(ss,state,items){
+ if(!Array.isArray(items)||!items.length||items.length>10)throw Error('每次請儲存 1 至 10 筆到貨量');
+ const first=state.groups.find(g=>g.key===items[0]?.key);
+ const product=first?.lines.find(l=>l.code===items[0].code);
+ if(!product)throw Error('訂單品項已變更');
+ const available=new Map(),requests=[];
+ for(const g of state.groups){
+  if(g.sheet!==first.sheet)continue;
+  const l=g.lines.find(x=>x.code===product.code&&x.name===product.name);
+  if(l)available.set(g.key,{g,l});
+  if(available.size===10)break;
+ }
+ const journal=items.map(item=>{
+  const {key,code,target,value}=item||{};
+  const match=available.get(key);
+  if(!match||code!==product.code||!match.l.edit||target!==match.l.edit.target||
+     Object.keys(item).sort().join('|')!=='code|key|target|value')throw Error('請重新核對訂單和實收欄位');
+  available.delete(key);
+  const {g,l}=match;
+  if(value!==null&&(!arrivalMValid_(value)||value>=1e15))throw Error('到貨量請填 0 或正整數，最多 15 位');
+  if(value===l.edit.value)throw Error('這筆到貨量沒有變更');
+  if(target!=='history'){
+   const start=arrivalQuantityCell_(ss,g,l,state.column);
+   const cell=value===null?{}:{userEnteredValue:{numberValue:value}};
+   requests.push({updateCells:{start,rows:[{values:[cell]}],fields:'userEnteredValue'}});
+  }
+  return {key,code,target,value,name:l.name,quantity:l.quantity,date:g.date,previous:l.edit.value};
+ });
+ return {journal,requests};
+}
+
+function arrivalSameQuantities_(a,b){
+ return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>
+  x.key===b[i]?.key&&x.code===b[i].code&&x.target===b[i].target&&x.value===b[i].value);
+}
+
 function arrivalState_(){
  const t=shortageReadTables_(ERP.inventory,[ERP.log,ARRIVAL_LOG]);
  const orders=shortageReadTables_(ERP.orders,[ERP.orderLog])[ERP.orderLog];
  const manual=arrivalManualRead_(),events=t[ARRIVAL_LOG],base=arrivalGroups_(orders,t[ERP.log],events,manual.rows);
  const column=arrivalMRead_(orders),groups=arrivalMApply_(base,column);
+ arrivalQuantityAccess_(groups,base,manual,column);
  const revision=Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(groups),Utilities.Charset.UTF_8));
  return {groups,revision,events,orders,receipts:t[ERP.log],manual,base,column};
 }
@@ -564,12 +684,17 @@ function arrivalSave_(input){
   if(!/^AR-[a-f0-9-]{36}$/i.test(operationId))throw Error('結單編號無效');
   const state=arrivalState_(),prior=state.events.find(e=>e.operationId===operationId);
   if(prior){
-   if(prior.key!==key||prior.kind!==kind||JSON.stringify(prior.used)!==JSON.stringify(used)||!arrivalSameItems_(prior.items,items))throw Error('結單編號衝突');
+   if(prior.key!==key||prior.kind!==kind||JSON.stringify(prior.used)!==JSON.stringify(used)||
+      !(kind==='quantities'?arrivalSameQuantities_:arrivalSameItems_)(prior.items,items))throw Error('結單編號衝突');
    return {operationId};
   }
   if(revision!==state.revision)throw Error('交易已有更新，請重新核對後再結單');
-  let payload;
-  if(kind==='legacy'){
+  let payload,quantityPlan;
+  if(kind==='quantities'){
+   if(key!==undefined||used!==undefined)throw Error('到貨量格式錯誤');
+   quantityPlan=arrivalQuantityPlan_(SpreadsheetApp.openById(ERP.inventory),state,items);
+   payload={kind,items:quantityPlan.journal};
+  }else if(kind==='legacy'){
    if(key!==undefined||used!==undefined)throw Error('舊單核對格式錯誤');
    payload={kind,items:arrivalLegacyCheck_(state.groups,items)};
   }else{
@@ -587,8 +712,14 @@ function arrivalSave_(input){
     {updateCells:{start:{sheetId,rowIndex:0,columnIndex:0},rows:[row(['事件編號','資料JSON','更新時間'])],fields:'userEnteredValue'}});
   }
   requests.push({appendCells:{sheetId,rows:[row([operationId,data,now])],fields:'userEnteredValue'}});
-  const after=arrivalGroups_(state.orders,state.receipts,[...state.events,JSON.parse(data)],state.manual.rows);
-  requests.push(...arrivalProjection_(ss,after,state.column));
+  if(quantityPlan){
+   // Current K/L already follow E and M via formulas. Older observations must
+   // not rewrite the latest order or switch any other supplier's M column.
+   requests.push(...quantityPlan.requests);
+  }else{
+   const after=arrivalGroups_(state.orders,state.receipts,[...state.events,JSON.parse(data)],state.manual.rows);
+   requests.push(...arrivalProjection_(ss,after,state.column));
+  }
   Sheets.Spreadsheets.batchUpdate({requests},ERP.inventory);
   return {operationId};
  }finally{lock.releaseLock();}

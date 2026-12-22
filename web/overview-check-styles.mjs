@@ -278,7 +278,7 @@ export const checkStyles=`<style>
 #content .ic-dialog .ending button{height:46px;font-size:16px;border-radius:8px;font-weight:630;letter-spacing:.035em;white-space:nowrap;gap:9px}
 #content .ic-dialog .plain{color:#304859;background:linear-gradient(#fffef9,#faf1dc);border:1px solid #c8af7b;box-shadow:0 2px #e4d7bd}
 #content .ic-dialog .doit{background:linear-gradient(165deg,#2c5574,#183852);border:1px solid #16334a;color:#fffef9;box-shadow:0 2px #122b42,inset 0 1px #ffffff18}
-#content .ic-dialog .doit .ic-icon{width:21px;height:21px}
+#content .ic-dialog .doit .ic-icon{width:21px;height:21px;pointer-events:none}
 #content .ic-dialog .doit:hover:not(:disabled){background:linear-gradient(#376486,#214765)}
 #content .ic-dialog .ending button:disabled{background:#edece6;color:#86919a;border-color:#d9d4c4;box-shadow:0 1px #d3d0c7;cursor:not-allowed}
 #content .ic-dialog button:active:not(:disabled){transform:translateY(1px);box-shadow:none}
@@ -355,4 +355,5 @@ export const checkStyles=`<style>
 #content :is(#order-grid,#receipt-grid) .ic-badges{display:flex;flex-wrap:wrap;gap:3px;align-items:center;justify-content:flex-start;margin-top:3px;max-width:100%}
 #content :is(#order-grid,#receipt-grid) .ic-badges .ic-pill{color:var(--ink);text-shadow:none;white-space:nowrap;font-size:12px;padding:4px 6px;min-height:28px;letter-spacing:0}
 #content .ic-dialog .ending button:disabled{opacity:1}
+#content .ic-dialog .ending button[data-waiting="true"]:disabled{background:#e5eff6;color:#1b4667;border-color:#98b2c6;cursor:progress}
 </style>`;

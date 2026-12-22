@@ -56,6 +56,14 @@ for(const [key,code] of [['code',''],['duplicate','X1']]){
   assert.equal(f.sent[0].length,1);assert.equal(f.rows[3].values[0].formattedValue,'X1');
  });
 }
+test('a replayed blank-to-zero inventory correction is rejected before a second Sheets write',()=>{
+ const f=setup(),change=[{key:'missing',value:0}];
+ assert.equal(f.save(change).stockRaw,'0');
+ assert.throws(()=>f.save(change),/更新|變動/);
+ assert.equal(f.sent.length,1);
+ assert.equal(f.sent[0].length,1);
+ assert.equal(f.locked,false);
+});
 test('two real issues use a single batch, with validation of both before writing',()=>{
  const f=setup({code:''});
  const changes=[{key:'missing',value:0},{key:'code',value:'x1'}];

@@ -87,7 +87,7 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
   </div><div class="ic-body"><div class="ic-details"></div>
   <div class="ic-feedback" role="status" aria-live="polite"></div>
   <div class="ending ic-actions"><button type="button" class="plain" data-check-close>取消</button>
-  <button type="button" class="doit" data-check-save disabled></button></div></div>`;
+  <button type="button" class="doit" data-check-save aria-live="polite" disabled></button></div></div>`;
  root.append(dialog);
  const find=s=>dialog.querySelector(s),details=find('.ic-details'),status=find('.ic-feedback');
  const submit=find('[data-check-save]'),cancel=find('.plain'),close=find('.ic-close');
@@ -96,11 +96,11 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
  const fields=()=>[...details.querySelectorAll('[data-correct]')];
  const values=()=>Object.fromEntries(fields().map(el=>[el.dataset.correct,el.value]));
  const drafts=new Map();
- let current,origin,queue,saving=false,done=null,problem='',changed=false;
+ let current,origin,queue,waiting=null,saving=false,done=null,problem='',changed=false;
  const signature=r=>r&&JSON.stringify([r.name,r.gid,r.row,r.drug,r.code,r.stockRaw,r.warning]);
  const currentList=()=>queue?queue():scope().list;
  const checkCount=()=>remainingChecks(queue?queue():scope().matching);
- const blocked=()=>!!(changed||problem||stale()||saving||!save);
+ const blocked=()=>!!(changed||problem||stale()||waiting||saving||!save);
  function validation(){
   const plan=correctionPlan(current,scope().all,values());
   for(const el of fields()){
@@ -113,7 +113,7 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
     b.disabled=el.disabled||!!err||(b.dataset.step==='-1'?!(Number(el.value)>0):Number(el.value)>=1000000);
    }
   }
-  submit.disabled=blocked()||isSyncing()||!plan.canSubmit;
+  submit.disabled=blocked()||(!queue&&isSyncing())||!plan.canSubmit;
   return plan;
  }
  function next(){
@@ -125,6 +125,10 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
   if(!current||signal.aborted)return;
   const row=lookup(current.id),pending=isSyncing()||saving;
   if(!saving&&!stale()&&!pending&&signature(row)!==signature(current))changed=true;
+  // Only the overview stock queue can wait for a poll. Consume the intent
+  // before any redraw, including the readback triggered by the write itself.
+  const resume=!pending&&waiting;
+  if(resume)waiting=null;
   close.disabled=cancel.disabled=saving;
   const noSource=stale()||changed||!!problem;
   const notice=problem||(changed?'品項已更新，請關閉後重新查看清單。':stale()?'這是上次的資料，請重新同步後再核對。':!save?'請登入 Google，才能修改原表。':'');
@@ -147,12 +151,18 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
    else if(!prev)group.insertAdjacentHTML('beforeend',link);
    else if(!!prev.querySelector('a')===pending)prev.outerHTML=link;
   }
-  submit.innerHTML=saving?'核對原表中…':art('send')+'儲存並同步';
-  validation();
+  const label=saving?'核對原表中…':waiting?'同步後自動儲存…':queue&&pending?'同步後儲存':'儲存並同步';
+  submit.dataset.waiting=String(!!waiting);
+  if(submit.textContent!==label)submit.innerHTML=(waiting||saving?'':art('send'))+label;
+  const plan=validation();
+  if(resume&&dialog.open&&!blocked()){
+   if(plan.canSubmit&&JSON.stringify(plan.input.changes)===JSON.stringify(resume.changes))writeCheck(resume);
+   else status.textContent='輸入內容已變更，尚未儲存。請確認後再按儲存。';
+  }
  }
  function show(row){
   if(!row?.warning)return;
-  current={...row};done=null;changed=false;problem='';
+  current={...row};waiting=null;done=null;changed=false;problem='';
   cancel.textContent='取消';
   details.innerHTML=editorView(current,scope().all,esc,icon,{syncing:isSyncing(),inline:!!queue}).details;
   const draft=drafts.get(signature(current));
@@ -166,10 +176,17 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
   queue=getQueue;
   drafts.clear();origin=id;show(lookup(id));
  }
- async function submitCheck(){
-  if(saving||signal.aborted||isSyncing()||blocked())return;
+ function submitCheck(){
+  if(signal.aborted||blocked())return;
   const {canSubmit,input}=validation();
   if(!canSubmit)return;
+  if(isSyncing()){
+   if(queue){waiting=input;refreshDialog()}
+   return;
+  }
+  return writeCheck(input);
+ }
+ async function writeCheck(input){
   const list=currentList(),from=checkCount();
   saving=true;refreshDialog();
   try{
@@ -220,7 +237,7 @@ export function mountCheckDialog(root,esc,icon,signal,isSyncing,save,scope){
  });
  dialog.addEventListener('close',()=>{
   if(dialog.open)return;
-  drafts.clear();current=null;done=null;
+  drafts.clear();current=null;waiting=null;done=null;
   if(queue){
    queue=null;
    const list=root.querySelector('.pq-dialog[open] .pq-list');

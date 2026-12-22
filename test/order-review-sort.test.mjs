@@ -49,3 +49,24 @@ test('sort reorders intact table rows without reordering the order draft or crea
   }
  }
 });
+
+test('receipt review uses current valid input, original stock and stable row identity in both directions',async()=>{
+ const {receiptReviewHead,receiptReviewValues}=await import('../web/order-review-sort.mjs');
+ assert.equal((receiptReviewHead.match(/<button type="button"/g)||[]).length,4);
+ assert.deepEqual([...receiptReviewHead.matchAll(/data-order-sort="[^"]+">([^<]+)/g)].map(m=>m[1]),['藥品','本次實收','原庫存','入帳後庫存']);
+ const source=items.slice(0,4).map(r=>({...r,after:r.before+r.quantity}));
+ const next=receiptReviewValues(source,['1','12','3','']);
+ assert.deepEqual(next.map(r=>r.after),[15,19,7,null]);
+ assert.deepEqual(orderReviewIndices(next,'after',true),[1,0,2,3]);
+ assert.deepEqual(orderReviewIndices(next,'after',false),[2,0,1,3]);
+ assert.deepEqual(orderReviewIndices(next,'quantity',true),[1,2,0,3]);
+ assert.deepEqual(orderReviewIndices(next,'quantity',false),[0,2,1,3]);
+ assert.deepEqual(receiptReviewValues(source,['0','1.5','1000001','-2']).map(r=>r.quantity),[null,null,null,null]);
+ assert.deepEqual(source.map(r=>r.quantity),[6,6,3,12]);
+});
+
+test('receipt prices keep desktop headers until the mobile card labels take over',async()=>{
+ const {receiptReviewStyle,orderReviewStyle}=await import('../web/order-review-sort.mjs');
+ assert.match(orderReviewStyle,/@media\(min-width:761px\)\{/);
+ assert.match(receiptReviewStyle,/@media\(max-width:760px\)\{\s*#confirm \[data-receipt-review\] thead/);
+});

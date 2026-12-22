@@ -655,3 +655,96 @@ test('a reservation lost to another tab does not direct the user to a nonexisten
  assert.match(dialogs.at(-1).html,/尚未送出/);
  assert.doesNotMatch(dialogs.at(-1).html,/按「處理上一筆訂貨」/);
 });
+
+test('sorted receipt edits follow the preview identity and only commit the freshly verified draft',async t=>{
+ const m=await client(t),calls=[],dialogs=[];
+ const lines=[
+  ['A1023','白芍',2,9,240],['A1027','白朮',6,14,290],['A083','陳皮',6,7,180],
+  ['A1024','白芷',3,4,180],['A1034','肉蓯蓉',1,4,450],['A1051','板藍根',1,3,200]
+ ].map(([code,name,quantity,before,price])=>({sheet:'科達單方',code,name,quantity,before,unitPriceCents:price*100}));
+ const d={kind:'tcm-cloud',version:2,action:'進貨',id:'ERP-fixture',date:'2026-12-22',actor:'測試',lines:lines.map(({before,...r})=>r)};
+ d.shortageLinks=[{sheet:lines[1].sheet,code:lines[1].code,quantity:4,shortageId:'fixture'}];
+ const original=structuredClone(d),commit={},summary={},note={};
+ let edited,root,success=0;
+ globalThis.document.querySelector=s=>s==='#confirm-detail'?root:s==='#commit'?commit:null;
+ globalThis.fetch=async(_url,init)=>{
+  const [op,payload,token]=JSON.parse(init.body).parameters;
+  calls.push([op,payload,token]);
+  const reversed=payload.lines.map((l,i)=>({...l,before:lines[i].before,after:lines[i].before+l.quantity,amountCents:l.quantity*l.unitPriceCents})).reverse();
+  return response({token:'token-'+calls.length,id:payload.id,lines:reversed});
+ };
+ const ask=(html,confirm)=>{
+  const rows=calls.at(-1)[1].lines.slice().reverse().map((l,i)=>{
+   const cells=new Map(),row={code:l.code,classList:{toggle(_,v){row.edited=v;}},querySelector(s){
+    if(s==='[data-receipt-link]'&&l.code!=='A1027')return null;
+    if(!cells.has(s))cells.set(s,{});
+    return cells.get(s);
+   }};
+   row.input={value:String(l.quantity),closest:()=>row,addEventListener(name,cb){this[name]=cb;}};
+   row.steps=[-1,1].map(step=>({dataset:{reviewStep:String(step),reviewIndex:String(i)}}));
+   return row;
+  });
+  const body={rows,replaceChildren(...list){this.rows=list;}};
+  const buttons=['code','quantity','before','after'].map(orderSort=>({
+   dataset:{orderSort},parentElement:{setAttribute(k,v){this[k]=v;},removeAttribute(k){delete this[k];}},
+   querySelector:()=>({}),addEventListener(name,handler){this[name]=handler;}
+  }));
+  const table={parentElement:{},tBodies:[body],dataset:{},querySelectorAll:()=>buttons};
+  root={querySelectorAll:s=>s==='[data-review-qty]'?body.rows.map(r=>r.input):body.rows.flatMap(r=>r.steps),
+   querySelector:s=>s.startsWith('table')?table:s==='[data-review-note]'?note:summary};
+  dialogs.push({html,confirm,body,buttons});
+ };
+ await m.directReview(d,ask,()=>success++,()=>{},{refreshView:'receipt',onDraftChange:next=>edited=next});
+ const first=dialogs[0];
+ assert.match(first.html,/data-receipt-review/);
+ assert.match(first.html,/進貨金額合計：NT\$ 4,490/);
+ assert.match(first.html,/共 6 項.*19 瓶/);
+ assert.deepEqual(first.body.rows.map(r=>r.input.value),['6','6','3','2','1','1']);
+ const row=first.body.rows.find(r=>r.code==='A1027');
+ first.buttons[0].click();
+ row.steps[0].onclick();
+ assert.equal(edited.lines.find(l=>l.code==='A1027').quantity,5);
+ assert.equal(row.querySelector('[data-label="入帳後庫存"]').textContent,'19');
+ assert.equal(row.querySelector('[data-label="小計（元）"]').textContent,'NT$ 1,450');
+ assert.match(summary.innerHTML,/共 6 項.*18 瓶/);
+ assert.match(summary.innerHTML,/NT\$ 4,200/);
+ assert.equal(commit.textContent,'重新核對數量');
+ assert.equal(row.edited,true);
+ row.input.value='';row.input.input();
+ assert.doesNotMatch(summary.innerHTML,/4,200/);
+ assert.equal(row.querySelector('[data-label="入帳後庫存"]').textContent,'—');
+ assert.equal(commit.disabled,true);
+ const other=first.body.rows.find(r=>r.code==='A1023');
+ other.input.value='';other.input.input();
+ row.input.value='2';row.input.input();
+ assert.equal(edited.lines[1].quantity,2);
+ assert.equal(edited.lines[0].quantity,2);
+ assert.equal(edited.shortageLinks[0].quantity,2);
+ assert.equal(row.querySelector('[data-receipt-link]').textContent,'缺藥關聯 2 瓶');
+ assert.match(note.textContent,/上次有效/);
+ row.input.value='';row.input.input();
+ assert.equal(row.querySelector('[data-receipt-link]').textContent,'');
+ row.steps[1].onclick();assert.equal(row.input.value,'3');
+ other.input.value='2';other.input.input();
+ assert.equal(commit.disabled,false);
+ row.input.value='12';row.input.input();
+ first.buttons[1].click();first.buttons[1].click();
+ assert.equal(first.body.rows[0],row);
+ row.steps[1].onclick();
+ assert.equal(edited.lines[1].quantity,13);
+ first.buttons[3].click();
+ assert.equal(first.body.rows.at(-1),row);
+ assert.deepEqual(calls.map(c=>c[0]),['preview']);
+ await first.confirm();
+ assert.deepEqual(calls.map(c=>c[0]),['preview','preview']);
+ assert.equal(dialogs[1].buttons[3].parentElement['aria-sort'],'ascending');
+ assert.equal(dialogs[1].body.rows.at(-1).code,'A1027');
+ await dialogs[1].confirm();
+ assert.deepEqual(calls.map(c=>c[0]),['preview','preview','commit']);
+ const expected=structuredClone(original);expected.lines[1].quantity=13;
+ assert.deepEqual(calls[1][1],expected);
+ assert.deepEqual(calls[2][1],{...expected,refreshView:'receipt'});
+ assert.equal(calls[2][2],'token-2');
+ assert.equal(success,1);
+ assert.deepEqual(d,original);
+});

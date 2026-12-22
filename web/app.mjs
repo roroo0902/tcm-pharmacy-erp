@@ -73,7 +73,7 @@ function render(){scope.invalidate();pending=null;if($('#confirm').open)$('#conf
 }
 function showAsk(html,action,label='確認入帳',cancelLabel='返回修改',onReturn){
  const dialog=$('#confirm'),back=$('#cancel');
- $('#receipt-review-discard')?.remove?.();$('#commit').textContent=label;back.hidden=!cancelLabel;back.textContent=cancelLabel||'';
+ $('#receipt-review-discard')?.remove?.();$('#commit').disabled=false;$('#commit').textContent=label;back.hidden=!cancelLabel;back.textContent=cancelLabel||'';
  // Some deployed shells style every action as inline-flex, even hidden buttons.
  if(back.hidden)back.style?.setProperty('display','none','important');
  else back.style?.removeProperty('display');

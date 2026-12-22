@@ -43,7 +43,7 @@ async function client(t){
  t.after(()=>{for(const [k,v] of Object.entries(saved))if(v===undefined)delete globalThis[k];else globalThis[k]=v;});
  globalThis.google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:o=>({requestAccessToken:()=>queueMicrotask(()=>o.callback({access_token:'test-only',expires_in:3600}))})}}};
  globalThis.document={querySelectorAll:()=>[],querySelector:()=>null};globalThis.window={dispatchEvent:()=>{}};
- const source=fs.readFileSync('web/direct-sync.mjs','utf8').replace("'./order-review-sort.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-review-sort.mjs').href)).replace("'../src/order-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/src/order-label.mjs').href)).replace("'./receipt-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-label.mjs').href)).replace("'./initial-reads.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/initial-reads.mjs').href)).replace("'./catalog-events.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/catalog-events.mjs').href)).replace("'./order-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-add.mjs').href)).replace("'./receipt-review-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-review-add.mjs').href)).replace("'./order-print.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-print.mjs').href)).replace("'./loss-unified.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/loss-unified.mjs').href)).replace("'./processing-screen.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/processing-screen.mjs').href)).replace("import {DIRECT} from './direct-config.mjs';","const DIRECT={enabled:true,clientId:'test-client',deploymentId:'api-deployment',pollMs:15000};");
+ const source=fs.readFileSync('web/direct-sync.mjs','utf8').replace("'./loss-review-editor.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/loss-review-editor.mjs').href)).replace("'./order-review-sort.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-review-sort.mjs').href)).replace("'../src/order-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/src/order-label.mjs').href)).replace("'./receipt-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-label.mjs').href)).replace("'./initial-reads.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/initial-reads.mjs').href)).replace("'./catalog-events.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/catalog-events.mjs').href)).replace("'./order-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-add.mjs').href)).replace("'./receipt-review-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-review-add.mjs').href)).replace("'./order-print.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-print.mjs').href)).replace("'./loss-unified.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/loss-unified.mjs').href)).replace("'./processing-screen.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/processing-screen.mjs').href)).replace("import {DIRECT} from './direct-config.mjs';","const DIRECT={enabled:true,clientId:'test-client',deploymentId:'api-deployment',pollMs:15000};");
  const mod=await import('data:text/javascript;base64,'+Buffer.from(source+'\n//'+serial++).toString('base64'));
  return mod;
 }
@@ -747,4 +747,49 @@ test('sorted receipt edits follow the preview identity and only commit the fresh
  assert.equal(calls[2][2],'token-2');
  assert.equal(success,1);
  assert.deepEqual(d,original);
+});
+
+test('changed daily totals require a fresh preview before a single commit and verified readback',async t=>{
+ const m=await client(t),calls=[],dialogs=[];
+ let success=0,root,active,commit={},returns=[];
+ globalThis.document.querySelector=s=>s==='#confirm-detail'?root:s==='#commit'?commit:null;
+ const d={...lossDraft,actor:'甲',reason:'',lines:[{...lossItem,total:6}]};
+ const ask=(html,confirm,label,_cancel,back)=>{
+  const row={classList:{toggle(){}},querySelector:()=>({}),cells:[{},{},{},{},{},{}]};
+  const input={value:String(active.lines[0].total),setAttribute(){},classList:{toggle(){}},closest:()=>row,addEventListener(n,fn){this[n]=fn;}};
+  const steps=[-1,1].map(n=>({dataset:{reviewStep:String(n),reviewIndex:'0'}}));
+  const nodes=new Map(),node=s=>{
+   if(!nodes.has(s))nodes.set(s,{value:'',classList:{toggle(){}},addEventListener(n,fn){this[n]=fn;}});
+   return nodes.get(s);
+  };
+  const table={dataset:{},tBodies:[{rows:[row],replaceChildren(){}}],querySelectorAll:()=>[]};
+  root={querySelector:s=>s.startsWith('table')?table:node(s),querySelectorAll:s=>s==='[data-review-qty]'?[input]:steps};
+  dialogs.push({html,confirm,label,input,node,back});
+ };
+ globalThis.fetch=async(_url,init)=>{
+  const [op,payload,token]=JSON.parse(init.body).parameters;
+  calls.push([op,payload,token]);
+  const total=payload.lines[0].total;
+  const post=calls.some(c=>c[0]==='commit'),before=post?total:2,stock=post?16-total:14;
+  const line={...previewLine,before,stock,total,stockAfter:16-total,delta:total-before,revision:post?8:7,date:d.date};
+  return response({token:'token-'+calls.length,lines:[line]});
+ };
+ const open=async (draft,lossSort={})=>{
+  active=draft;
+  await m.directReview(draft,ask,()=>success++,()=>{},{lossSort,onReturn:edits=>returns.push(edits),onLossRevision:(edits,state)=>
+   open({...draft,lines:[{...lossItem,total:edits.totals[0]}],reason:edits.reason},state)});
+ };
+ await open(d);
+ const first=dialogs[0];assert.match(first.html,/data-loss-review/);assert.match(first.html,/今日已入帳/);
+ assert.doesNotMatch(first.html,/：本次差額/);
+ first.input.value='5';first.input.input();
+ assert.equal(commit.textContent,'重新核對數量');
+ await first.confirm();await first.confirm();
+ assert.deepEqual(calls.map(c=>c[0]),['preview','preview']);
+ assert.equal(calls[1][1].lines[0].total,5);
+ assert.equal(commit.textContent,'確認入帳');
+ await dialogs[1].confirm();
+ assert.equal(success,1);assert.deepEqual(calls.map(c=>c[0]),['preview','preview','commit','preview']);
+ assert.equal(calls[2][2],'token-2');assert.equal(calls[2][1].lines[0].total,5);
+ assert.equal(returns.length,0);
 });

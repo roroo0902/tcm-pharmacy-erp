@@ -12,6 +12,7 @@ import {lossSheets,lossSlips} from '../web/loss-pending-list.mjs';
 import {lossResultForView} from '../web/operation-result.mjs';
 import {sheetUrl} from '../web/sheets-data.mjs';
 import {lossPage} from '../web/loss-pagination.mjs';
+import {lossReasonFields,reviseLossSlip,lossReviewReason} from '../web/loss-review.mjs';
 import {lossReasons} from '../web/loss-reasons.mjs';
 import {supplierSelection} from '../web/supplier-catalog.mjs';
 import {protectDraft} from '../web/page-safety.mjs';
@@ -57,7 +58,7 @@ async function mountForm({direct=true,withPrices=false}={}){
   },{dispose(){}}),isCatalogWrite:catalogEvents.isCatalogWrite,lossEntryIssue,lossEntryNotice,assertLossAvailable,fillLossFormulaDisplays,lossResultForView,
   document,localStorage:storage,window:{sessionStorage,addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:type=>listeners.delete(type)},
   navigator:{locks:{request:(_key,fn)=>fn()}},
-  priceCents,readLossForm,writeLossForm,lossDraft,lossCorrectionReason,lossSheets,lossSlips,lossPage,lossReasons,supplierSelection,protectDraft,
+  lossReasonFields,reviseLossSlip,lossReviewReason,priceCents,readLossForm,writeLossForm,lossDraft,lossCorrectionReason,lossSheets,lossSlips,lossPage,lossReasons,supplierSelection,protectDraft,
   today:()=>today,lossLayout:'',lossCompletionMarkup:'',LOSS_SHEET:'#',sheetUrl,
   alignOrderWord:()=>noop,watchSupplierCatalog:()=>noop,quantitySteppers:noop,sortSheetRows:list=>list,
   mountLossCompletion:()=>({show:noop,dispose:noop}),createLossResultCheck:()=>noop,showLossCheckResult:noop,
@@ -66,7 +67,7 @@ async function mountForm({direct=true,withPrices=false}={}){
   runDirect:async(method,input,token,options)=>{assert.equal(method,'readDailyLossGrid');reads.push({input,options});return onRead();},
   directEnabled:()=>direct,operationResult:()=>'',showLossSlips:()=>({close:noop}),
   directReview:(draft,_ask,onSuccess,_message,options)=>previews.push({
-   draft,back:options.onReturn,rejected:options.onLossConflict,receiveReply:()=>onSuccess({message:'ok'}),
+   draft,back:options.onReturn,revise:options.onLossRevision,sort:options.lossSort,rejected:options.onLossConflict,receiveReply:()=>onSuccess({message:'ok'}),
    async post({loseReply=false}={}){
     await options.beforeCommit(draft);
     posted.push(structuredClone(draft));
@@ -396,4 +397,42 @@ test('the single source link follows the active loss sheet even when search retu
   assert.match(f.$('#loss-table tbody').innerHTML,/colspan="7"/);
   assert.equal(link.href,sheetUrl(source));
  }
+});
+
+test('loss review returns edited cumulative totals across suppliers without mutating another slip',async()=>{
+ const f=await mountForm({withPrices:true});
+ const first=f.previews[0];
+ assert.equal(typeof first.revise,'function');
+ await first.back({totals:[3,1],reason:''});
+ f.visible(0,'3');f.visible(1,'1');
+ assert.equal(f.$('#loss-actor').value,actor);
+ f.choose('科達');assert.match(f.$('#loss-table tbody').innerHTML,/value="132.50"/);
+ assert.deepEqual(f.slips.list(),[prior]);
+ assert.equal(f.posted.length,0);
+});
+test('loss recheck persists only the revised draft and ties confirmation to that exact copy',async()=>{
+ const f=await mountForm({withPrices:true}),first=f.previews[0];
+ const saved=f.slips.list().find(s=>s.id!==prior.id),sort={key:'after',descending:true};
+ await first.revise({totals:[5,1],reason:''},sort);
+ assert.equal(f.previews.length,2);assert.equal(f.posted.length,0);
+ const second=f.previews[1],next=f.slips.get(saved.id);
+ assert.deepEqual(second.sort,sort);assert.deepEqual(next.formPrices,saved.formPrices);
+ assert.deepEqual(second.draft.lines.map(l=>l.total),[5,1]);
+ assert.deepEqual(next.draft.lines,second.draft.lines);
+ assert.deepEqual(next.draft.completionSheets,saved.draft.completionSheets);
+ assert.equal(next.draft.reason,'');assert.equal(next.draft.actor,actor);
+ await assert.rejects(first.post(),/變更/);
+ await second.post();assert.equal(f.posted.length,1);
+ assert.deepEqual(f.posted[0].lines.map(l=>l.total),[5,1]);
+ assert.equal(f.slips.get(saved.id).verified,true);assert.deepEqual(f.slips.get(prior.id),prior);
+});
+test('another tab claiming a loss draft blocks recheck and return without overwriting it',async()=>{
+ const f=await mountForm(),first=f.previews[0];
+ const saved=f.slips.list().find(s=>s.id!==prior.id),live={...saved,phase:'submitted',attempt:'another-tab'};
+ f.slips.save(live);
+ const change={totals:[1,2],reason:''};
+ await first.revise(change,{});await first.back(change);
+ assert.equal(f.previews.length,1);assert.equal(f.posted.length,0);
+ assert.deepEqual(f.slips.get(saved.id),live);
+ assert.match(f.$('#loss-state-text').textContent,/變更/);
 });

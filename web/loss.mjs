@@ -5,6 +5,7 @@ import {priceCents} from './receipt-pricing.mjs?v=compact20261030';
 import {readLossForm,writeLossForm} from './loss-form-drafts.mjs';
 import {lossPage} from './loss-pagination.mjs';
 import {lossReasons} from './loss-reasons.mjs';
+import {lossReasonFields,reviseLossSlip,lossReviewReason} from './loss-review.mjs';
 import {protectDraft} from './page-safety.mjs?v=lossForm20261128';
 import {createLossResultCheck,showLossCheckResult} from './loss-result-check.mjs?v=lossRemove20261127';
 import {alignOrderWord} from './order-word-axis.mjs';
@@ -344,14 +345,11 @@ export function mountLoss({esc,fmt,ask,message}){
  const options=reasonOptions(dayDraft.reasonKind);
  ask('<form id="loss-correction"><h3>每日耗損更正預覽</h3><p>'+esc(date)+' · 以下品項將調低當日累計或登錄為 0 瓶</p><ul>'+items+'</ul><label>更正原因（必選）<select id="loss-reason-kind" required><option value="">請選擇更正原因</option>'+options+'</select></label><label>補充說明（選「其他原因」時必填）<textarea id="loss-reason" maxlength="490" rows="2">'+esc(dayDraft.reason)+'</textarea></label></form>',()=>{
  const kind=$('#loss-reason-kind').value;
- const choice=lossReasons.find(([id])=>id===kind);
- const label=choice?.[1];
- if(!label){message('請選擇更正原因',true);return;}
  const note=$('#loss-reason').value.trim();
+ let reason;
+ try{reason=lossReviewReason(kind,note);}catch(e){message(e.message,true);return;}
  dayDraft.reasonKind=kind;dayDraft.reason=note;
  saveFormDraft();summary();
- let reason=label;
- if(note)reason=note===choice[2]?note:label+'：'+note;
  proceed(reason);
  },'繼續核對差額');
  const reasonKind=$('#loss-reason-kind'),reasonNote=$('#loss-reason');
@@ -378,17 +376,11 @@ export function mountLoss({esc,fmt,ask,message}){
    if(price&&!dayDraft.prices.has(row.id))dayDraft.prices.set(row.id,price.value);
   }
   $('#loss-actor').value=record.draft.actor;
-  const reason=lossCorrectionReason(record.draft.reason);
-  const choice=lossReasons.find(([,label,legacy])=>reason===label||reason.startsWith(label+'：')||(legacy&&reason===legacy));
-  dayDraft.reasonKind=choice?.[0]||(reason?'other':'');
-  dayDraft.reason=reason;
-  if(choice){
-   if(reason===choice[1])dayDraft.reason='';
-   else if(reason.startsWith(choice[1]+'：'))dayDraft.reason=reason.slice(choice[1].length+1);
-  }
+  const {kind,note}=lossReasonFields(record.draft.reason);
+  dayDraft.reasonKind=kind;dayDraft.reason=note;
   saveFormDraft();
  }
- async function returnLossPreview(record){
+ async function returnLossPreview(record,edits){
   if(disposed)return;
   try{
    const sameDraft=()=>record.phase==='draft'&&!record.verified&&JSON.stringify(slips.get(record.id))===JSON.stringify(record);
@@ -400,7 +392,9 @@ export function mountLoss({esc,fmt,ask,message}){
    await withSlipLock(()=>{
     if(disposed)return;
     if(!sameDraft())throw Error('耗損單狀態已變更，請先查詢同步結果。');
-    restoreSlipInputs(record);
+    const restored=edits?{...record,draft:{...record.draft,reason:edits.reason,
+     lines:record.draft.lines.map((l,i)=>({...l,total:edits.totals[i]}))}}:record;
+    restoreSlipInputs(restored);
     slips.remove(record.id);
     reuseResultId='';
     currentId=undefined;
@@ -448,12 +442,25 @@ export function mountLoss({esc,fmt,ask,message}){
   showPending();
   return sent.attempt;
  }
- function sendLoss(record){const draft={...record.draft,reason:lossCorrectionReason(record.draft.reason)};
+ function sendLoss(record,lossSort={}){const draft={...record.draft,reason:lossCorrectionReason(record.draft.reason)};
  if(!draft.reason&&(draft.lines.some(line=>line.total===0)||/^其他原因[：:\s]*$/.test(String(record.draft.reason).trim()))){
   status(record.phase==='draft'?'請先修改此耗損單並填妥更正原因，再重新預覽。':'請先讀回這筆耗損單的入帳結果，核對更正原因。');
   return;
  }
- const onReturn=record.phase==='draft'&&!record.verified?()=>returnLossPreview(record):undefined;
+ const onReturn=record.phase==='draft'&&!record.verified?edits=>returnLossPreview(record,edits):undefined;
+ const onLossRevision=onReturn&& (async(edits,sort)=>{
+  try{
+   const revised=await withSlipLock(()=>{
+    if(disposed)return;
+    const next=reviseLossSlip(record,slips.get(record.id),edits);
+    slips.save(next);
+    return next;
+   });
+   if(!revised||disposed)return;
+   currentId=revised.id;showPending();
+   return sendLoss(revised,sort);
+  }catch(e){if(!disposed){showPending();status(e.message);}}
+ });
  let attempt;
  const beforeCommit=()=>withSlipLock(()=>{attempt=markSent(record);});
  const onLossConflict=async()=>{
@@ -495,7 +502,7 @@ export function mountLoss({esc,fmt,ask,message}){
    $('#loss-table tbody').innerHTML='';
   }
   showPending();await load({postWrite:date===draft.date?postWrite:undefined});
- },text=>{if(!disposed)message(text);},{beforeCommit,onReadback,onLossConflict,refreshOwner:sync,onReturn,reviewIntro:()=>draft.reason?'<p>更正原因：'+esc(draft.reason)+'</p>':''});
+ },text=>{if(!disposed)message(text);},{beforeCommit,onReadback,onLossConflict,refreshOwner:sync,onReturn,onLossRevision,lossSort,reviewIntro:()=>draft.reason?'<p>更正原因：'+esc(draft.reason)+'</p>':''});
  ask('<p>將重新開啟這筆耗損的 Google 核對頁，日期與累計量保持不變，確認前不扣庫存。</p>',async()=>{try{await beforeCommit();}catch(e){status(e.message);return;}const form=document.createElement('form');form.method='POST';form.action=LOSS_ENDPOINT;form.target='_blank';const input=document.createElement('input');input.type='hidden';input.name='payload';input.value=JSON.stringify(draft);form.append(input);document.body.append(form);form.submit();form.remove();message('已開啟 Google 核對頁，請於完成後查詢同步結果。');},'開啟 Google 核對頁',undefined,onReturn);
  }
  function syncSlips(event){

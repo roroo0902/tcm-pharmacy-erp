@@ -1,3 +1,4 @@
+import {lossReviewEditor} from './loss-review-editor.mjs';
 import {orderReviewHead,orderReviewStyle,bindOrderReview,projectedStock,receiptReviewHead,receiptReviewValues,receiptReviewStyle} from './order-review-sort.mjs';
 import {transactionLabel} from '../src/order-label.mjs';
 import {receiptLabel} from './receipt-label.mjs';
@@ -245,10 +246,14 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
    return fields.length?'<li>'+escape(line.sheet+' '+line.code+' '+line.name+'：'+fields.join('、'))+'</li>':'';
   }).join('');
   const reversalChanges=reversing?reversalDetails(preview.lines):'';
+  const lossEditor=loss&&reviewed.lines.length&&options.onLossRevision?lossReviewEditor(reviewed,preview,escape):null;
+  const lossSort=options.lossSort||{};
+  const reviewLabel=options.reviewLabel??(reversing?'確認沖銷這筆進貨':order?(reviewed.action==='取消訂貨'?'確認取消訂貨並還原':'確認訂貨並同步 Google Sheet'):reviewed.completionSheets?'確認入帳並完成正常品項登錄':'確認入帳');
+  let readLoss;
   const returnFromPreview=options.onReturn && (()=>{
    if(sequence!==reviewSequence||writing)return;
    reviewSequence++;
-   return options.onReturn();
+   return readLoss?options.onReturn(readLoss(true)):options.onReturn();
   });
   const head=forecast?orderReviewHead:receipt?receiptReviewHead:`<th>藥品</th><th>${loss?'新累計':cancelling?'取消訂量':reversing?'沖銷數量':'數量'}</th><th>${loss?'原累計':cancelling?'目前庫存':'原庫存'}</th><th>${stockHeading}</th>`;
   const explanation=loss?'當日累計以差額入帳；原值欄為已登錄累計。':
@@ -257,7 +262,7 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
    reversing?'請核對這筆進貨要扣回的數量和沖銷後庫存。':
    editable?receiptNote(reviewed.shortageLinks?.length):'請核對數量與庫存。';
   const reviewTable=receipt?' data-order-review data-receipt-review':forecast?' data-order-review':'';
-  ask(`${forecast||receipt?orderReviewStyle:''}${receipt?receiptReviewStyle:''}${options.reviewIntro?.(reviewed)??''}
+  ask(lossEditor?lossEditor.html:`${forecast||receipt?orderReviewStyle:''}${receipt?receiptReviewStyle:''}${options.reviewIntro?.(reviewed)??''}
    ${editable?'<form id="receipt-review-form">':''}<p>${escape(reviewed.date)} · ${actorReason}</p>
    <p${editable?' data-review-note role="status"':''}>${explanation}</p>
    <div class="tablewrap"><table class="direct-review-table"${reviewTable}><thead><tr>${head}${priceHead}</tr></thead><tbody>${lines}</tbody></table></div>
@@ -271,6 +276,15 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
    ${editable?'</form>':''}
    ${reviewed.action==='訂貨'&&options.orderRows?orderAddMarkup:''}`,
    async()=>{if(writing||sequence!==reviewSequence)return;
+    if(lossEditor){
+     if(!readLoss){status('預覽未完成，請重新核對。');return;}
+     const edit=readLoss();
+     if(edit.issue){status(edit.issue);return;}
+     if(edit.dirty){
+      reviewSequence++;
+      return options.onLossRevision({totals:edit.totals,reason:edit.reason},lossSort);
+     }
+    }
     if(editable){let next;try{next=readEdited();}catch(e){status(e.message);options.onPreviewError?.(e.message);return;}if(next.lines.some((l,i)=>l.quantity!==reviewed.lines[i].quantity)){options.onDraftChange(next);return directReview(next,ask,onSuccess,status,options);}}
     writing=true;const controls=[...document.querySelectorAll('#content input,#content select,#content button')].map(el=>[el,el.disabled]);controls.forEach(([el])=>el.disabled=true);status(order?(reviewed.action==='取消訂貨'?'正在取消訂單…':'正在同步訂單…'):'正在入帳與讀回核對，請勿重複送出…');let screen,requested=false;try{screen=beginProcessing({action:reviewed.action});
     if(options.beforeCommit){
@@ -344,7 +358,8 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
    }finally{
     screen?.close();writing=false;controls.forEach(([el,disabled])=>{if(el.isConnected)el.disabled=disabled;});
     options.afterCommit?.();
-   }},options.reviewLabel??(reversing?'確認沖銷這筆進貨':order?(reviewed.action==='取消訂貨'?'確認取消訂貨並還原':'確認訂貨並同步 Google Sheet'):reviewed.completionSheets?'確認入帳並完成正常品項登錄':'確認入帳'),options.returnLabel,returnFromPreview);
+   }},reviewLabel,options.returnLabel,returnFromPreview);
+  if(lossEditor)readLoss=lossEditor.bind(document.querySelector('#confirm-detail'),document.querySelector('#commit'),reviewLabel,lossSort);
   if(forecast||(receipt&&!editable))bindOrderReview(document.querySelector('#confirm-detail'),preview.lines);
   if(forecast&&options.orderRows)bindOrderAdd(document.querySelector('#confirm-detail'),options.orderRows,()=>reviewed.lines,async line=>{
    const next={...reviewed,lines:[...reviewed.lines,line]};options.onOrderAdd(line);options.onOrderDraft(next);document.querySelector('#confirm').close();await directReview(next,ask,onSuccess,status,options);

@@ -6,6 +6,7 @@ const sortHead=columns=>columns.map(([key,label])=>
 ).join('');
 
 export const orderReviewHead=sortHead([['code','藥品'],['quantity','本次訂貨數量'],['before','原庫存'],['projected','入帳後預計庫存']]);
+export const lossReviewHead=sortHead([['code','藥品'],['quantity','本次耗損'],['before','原庫存'],['after','入帳後庫存']]);
 export const receiptReviewHead=sortHead([['code','藥品'],['quantity','本次實收'],['before','原庫存'],['after','入帳後庫存']]);
 
 // Values and rows are captured in server order. Invalid edits sort last, never as zero.
@@ -112,66 +113,66 @@ export const orderReviewStyle=`<style>
 }
 </style>`;
 
-export const receiptReviewStyle=`<style>
-#confirm:has([data-receipt-review]) h2::after{content:"進貨登錄";float:right;color:#f1dca4;font:500 15px/36px system-ui,"Microsoft JhengHei",sans-serif;letter-spacing:2px}
-#confirm:has([data-receipt-review]) .receipt-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;color:#dfebf4;font-size:15px;margin:12px 0}
-#confirm:has([data-receipt-review]) .receipt-summary .price-total{margin:0 0 0 auto}
-#confirm:has([data-receipt-review]) #commit:disabled{background:#b3bcca;border-color:#acb8c4;color:#283f58;box-shadow:none;cursor:not-allowed}
-#confirm:has(.receipt-edited) [data-review-note]{color:#ffde8c}
-#confirm [data-receipt-review] td{vertical-align:middle}
-#confirm [data-receipt-review] td:nth-child(2){padding:8px}
-#confirm [data-receipt-review] .review-quantity{display:flex;justify-content:center;align-items:center;gap:6px;min-width:0}
-#confirm [data-receipt-review] .review-quantity input{appearance:textfield;width:62px;min-width:0;height:36px;min-height:36px;margin:0;padding:0 2px;text-align:center;font-size:18px;font-weight:700;color:#112a43;background:#fffef8;border:1px solid #b7a779;box-shadow:inset 0 1px 2px #172c4214;border-radius:5px}
+const quantityStyle=(kind,title)=>`<style>
+#confirm:has([data-${kind}-review]) h2::after{content:"${title}";float:right;color:#f1dca4;font:500 15px/36px system-ui,"Microsoft JhengHei",sans-serif;letter-spacing:2px}
+#confirm:has([data-${kind}-review]) .${kind}-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;color:#dfebf4;font-size:15px;margin:12px 0}
+#confirm:has([data-${kind}-review]) .${kind}-summary .price-total{margin:0 0 0 auto}
+#confirm:has([data-${kind}-review]) #commit:disabled{background:#b3bcca;border-color:#acb8c4;color:#283f58;box-shadow:none;cursor:not-allowed}
+#confirm:has(.${kind}-edited) [data-review-note]{color:#ffde8c}
+#confirm [data-${kind}-review] td{vertical-align:middle}
+#confirm [data-${kind}-review] td:nth-child(2){padding:8px}
+#confirm [data-${kind}-review] .review-quantity{display:flex;justify-content:center;align-items:center;gap:6px;min-width:0}
+#confirm [data-${kind}-review] .review-quantity input{appearance:textfield;width:62px;min-width:0;height:36px;min-height:36px;margin:0;padding:0 2px;text-align:center;font-size:18px;font-weight:700;color:#112a43;background:#fffef8;border:1px solid #b7a779;box-shadow:inset 0 1px 2px #172c4214;border-radius:5px}
 #confirm .review-quantity input::-webkit-inner-spin-button,#confirm .review-quantity input::-webkit-outer-spin-button{appearance:none;margin:0}
-#confirm [data-receipt-review] .review-quantity button{display:inline-flex;align-items:center;justify-content:center;flex:none;width:35px;min-width:0;height:35px;min-height:35px;line-height:1;margin:0;padding:0 0 2px;border:1px solid #173755;border-radius:5px;font-size:21px;font-weight:500;color:#fff7da;background:linear-gradient(#325371,#233f5d);box-shadow:inset 0 1px 0 #ffffff20,0 2px 0 #0f2844}
-#confirm [data-receipt-review] .review-quantity button:hover{background:#3a6689}
-#confirm [data-receipt-review] .review-quantity :focus-visible{outline:2px solid #3587a5;outline-offset:1px}
-#confirm [data-receipt-review] [data-receipt-link]{display:block;text-align:center;color:#475e72;margin-top:6px;font-weight:500}
-#confirm [data-receipt-review] .receipt-edited .review-quantity input{background:#fff1c5;border:2px solid #bf8126}
-#confirm [data-receipt-review] .review-quantity input:invalid{background:#ffe5db;border-color:#b75030}
-#confirm [data-receipt-review] tr.receipt-edited td:first-child{border-left:4px solid #d19839}
-#confirm [data-receipt-review] tr.receipt-edited td:is(:nth-child(4),:last-child){color:#894914;font-weight:700}
+#confirm [data-${kind}-review] .review-quantity button{display:inline-flex;align-items:center;justify-content:center;flex:none;width:35px;min-width:0;height:35px;min-height:35px;line-height:1;margin:0;padding:0 0 2px;border:1px solid #173755;border-radius:5px;font-size:21px;font-weight:500;color:#fff7da;background:linear-gradient(#325371,#233f5d);box-shadow:inset 0 1px 0 #ffffff20,0 2px 0 #0f2844}
+#confirm [data-${kind}-review] .review-quantity button:hover{background:#3a6689}
+#confirm [data-${kind}-review] .review-quantity :focus-visible{outline:2px solid #3587a5;outline-offset:1px}
+#confirm [data-${kind}-review] [data-receipt-link]{display:block;text-align:center;color:#475e72;margin-top:6px;font-weight:500}
+#confirm [data-${kind}-review] .${kind}-edited .review-quantity input{background:#fff1c5;border:2px solid #bf8126}
+#confirm [data-${kind}-review] .review-quantity input:invalid{background:#ffe5db;border-color:#b75030}
+#confirm [data-${kind}-review] tr.${kind}-edited td:first-child{border-left:4px solid #d19839}
+#confirm [data-${kind}-review] tr.${kind}-edited td:is(:nth-child(4),:last-child){color:#894914;font-weight:700}
 @media(min-width:761px){
- #confirm:has([data-receipt-review]){max-width:1160px}
- #confirm:has([data-receipt-review]) #commit{min-width:150px}
- #confirm:has([data-receipt-review]) #cancel{min-width:112px}
- #confirm .tablewrap:has([data-receipt-review]){max-height:clamp(180px,calc(93dvh - 382px),62dvh)}
- #confirm [data-receipt-review] th:nth-child(2){width:max(19%,146px)}
- #confirm [data-receipt-review] th:nth-child(4){width:15%}
- #confirm [data-receipt-review] th:nth-child(n+5){width:15%}
- #confirm [data-receipt-review] .review-quantity{width:100%}
+ #confirm:has([data-${kind}-review]){max-width:1160px}
+ #confirm:has([data-${kind}-review]) #commit{min-width:150px}
+ #confirm:has([data-${kind}-review]) #cancel{min-width:112px}
+ #confirm .tablewrap:has([data-${kind}-review]){max-height:clamp(180px,calc(93dvh - 382px),62dvh)}
+ #confirm [data-${kind}-review] th:nth-child(2){width:max(19%,146px)}
+ #confirm [data-${kind}-review] th:nth-child(4){width:15%}
+ #confirm [data-${kind}-review] th:nth-child(n+5){width:15%}
+ #confirm [data-${kind}-review] .review-quantity{width:100%}
 }
 @media(max-width:1024px){
- #confirm [data-receipt-review] .review-quantity button{width:32px}
- #confirm [data-receipt-review] .review-quantity{gap:4px}
- #confirm [data-receipt-review] .review-quantity input{width:52px;font-size:16px}
- #confirm [data-receipt-review] td:nth-child(2){padding-inline:5px}
+ #confirm [data-${kind}-review] .review-quantity button{width:32px}
+ #confirm [data-${kind}-review] .review-quantity{gap:4px}
+ #confirm [data-${kind}-review] .review-quantity input{width:52px;font-size:16px}
+ #confirm [data-${kind}-review] td:nth-child(2){padding-inline:5px}
 }
 @media(min-width:761px) and (max-height:815px){
- #confirm [data-receipt-review] td:nth-child(2){padding-block:4px}
- #confirm [data-receipt-review] .review-quantity button{height:34px;min-height:34px}
- #confirm [data-receipt-review] .review-quantity input{height:34px;min-height:34px}
+ #confirm [data-${kind}-review] td:nth-child(2){padding-block:4px}
+ #confirm [data-${kind}-review] .review-quantity button{height:34px;min-height:34px}
+ #confirm [data-${kind}-review] .review-quantity input{height:34px;min-height:34px}
 }
 @media(max-height:680px) and (min-width:761px){
- #confirm .tablewrap:has([data-receipt-review]){max-height:max(165px,calc(93dvh - 310px))}
- #confirm:has([data-receipt-review]) .receipt-summary{margin:6px 0}
+ #confirm .tablewrap:has([data-${kind}-review]){max-height:max(165px,calc(93dvh - 310px))}
+ #confirm:has([data-${kind}-review]) .${kind}-summary{margin:6px 0}
  #confirm .review-add-disclosure{margin:6px 0}
 }
 @media(max-width:760px){
- #confirm [data-receipt-review] thead{display:block}
- #confirm [data-receipt-review] thead tr{display:grid;grid-template-columns:1fr 1fr;margin:0;gap:1px;border:1px solid #ceb97c;background:#ceb97c}
- #confirm [data-receipt-review] thead th{display:block;width:auto;padding:0;border:0}
- #confirm [data-receipt-review] thead th:nth-child(n+5){display:none}
- #confirm [data-receipt-review] thead th button{width:100%;padding:8px 2px;min-height:44px;font-size:14px;border:0;border-radius:0;box-shadow:none;background:#213d59;color:#fff9ec}
- #confirm [data-receipt-review] thead th[aria-sort] button{background:#f7cd6e;color:#112a43}
- #confirm [data-receipt-review] thead th button span{margin-left:4px}
- #confirm [data-receipt-review] td:nth-child(2){align-items:center;gap:6px;flex-wrap:wrap;padding-inline:12px}
- #confirm [data-receipt-review] td:nth-child(2)::before{flex:1 1 60px}
- #confirm [data-receipt-review] .review-quantity button{width:38px;min-height:44px}
- #confirm [data-receipt-review] .review-quantity input{height:44px}
- #confirm [data-receipt-review] [data-receipt-link]{width:100%;text-align:right}
- #confirm:has([data-receipt-review]) .receipt-summary{font-size:14px}
- #confirm:has([data-receipt-review]) h2::after{font-size:13px}
+ #confirm [data-${kind}-review] thead{display:block}
+ #confirm [data-${kind}-review] thead tr{display:grid;grid-template-columns:1fr 1fr;margin:0;gap:1px;border:1px solid #ceb97c;background:#ceb97c}
+ #confirm [data-${kind}-review] thead th{display:block;width:auto;padding:0;border:0}
+ #confirm [data-${kind}-review] thead th:nth-child(n+5){display:none}
+ #confirm [data-${kind}-review] thead th button{width:100%;padding:8px 2px;min-height:44px;font-size:14px;border:0;border-radius:0;box-shadow:none;background:#213d59;color:#fff9ec}
+ #confirm [data-${kind}-review] thead th[aria-sort] button{background:#f7cd6e;color:#112a43}
+ #confirm [data-${kind}-review] thead th button span{margin-left:4px}
+ #confirm [data-${kind}-review] td:nth-child(2){align-items:center;gap:6px;flex-wrap:wrap;padding-inline:12px}
+ #confirm [data-${kind}-review] td:nth-child(2)::before{flex:1 1 60px}
+ #confirm [data-${kind}-review] .review-quantity button{width:38px;min-height:44px}
+ #confirm [data-${kind}-review] .review-quantity input{height:44px}
+ #confirm [data-${kind}-review] [data-receipt-link]{width:100%;text-align:right}
+ #confirm:has([data-${kind}-review]) .${kind}-summary{font-size:14px}
+ #confirm:has([data-${kind}-review]) h2::after{font-size:13px}
 }
 #confirm .review-add-disclosure{margin:10px 0;border:1px solid #8299af;border-radius:6px}
 #confirm .review-add-disclosure>summary{display:flex;align-items:center;gap:10px;min-height:42px;padding:8px 14px;cursor:pointer;list-style:none;color:#fff4d7}
@@ -191,3 +192,5 @@ export const receiptReviewStyle=`<style>
 #confirm .review-add-unit input{flex:1;width:0}
 #confirm .review-add-unit>span{flex:none}
 </style>`;
+export const receiptReviewStyle=quantityStyle('receipt','進貨登錄');
+export const lossReviewStyle=quantityStyle('loss','每日耗損');

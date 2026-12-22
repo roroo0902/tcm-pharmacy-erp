@@ -43,7 +43,7 @@ async function client(t){
  t.after(()=>{for(const [k,v] of Object.entries(saved))if(v===undefined)delete globalThis[k];else globalThis[k]=v;});
  globalThis.google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:o=>({requestAccessToken:()=>queueMicrotask(()=>o.callback({access_token:'test-only',expires_in:3600}))})}}};
  globalThis.document={querySelectorAll:()=>[],querySelector:()=>null};globalThis.window={dispatchEvent:()=>{}};
- const source=fs.readFileSync('web/direct-sync.mjs','utf8').replace("'./loss-review-editor.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/loss-review-editor.mjs').href)).replace("'./order-review-sort.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-review-sort.mjs').href)).replace("'../src/order-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/src/order-label.mjs').href)).replace("'./receipt-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-label.mjs').href)).replace("'./initial-reads.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/initial-reads.mjs').href)).replace("'./catalog-events.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/catalog-events.mjs').href)).replace("'./order-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-add.mjs').href)).replace("'./receipt-review-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-review-add.mjs').href)).replace("'./order-print.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-print.mjs').href)).replace("'./loss-unified.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/loss-unified.mjs').href)).replace("'./processing-screen.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/processing-screen.mjs').href)).replace("import {DIRECT} from './direct-config.mjs';","const DIRECT={enabled:true,clientId:'test-client',deploymentId:'api-deployment',pollMs:15000};");
+ const source=fs.readFileSync('web/direct-sync.mjs','utf8').replace("'./order-review-editor.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-review-editor.mjs').href)).replace("'./loss-review-editor.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/loss-review-editor.mjs').href)).replace("'./order-review-sort.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-review-sort.mjs').href)).replace("'../src/order-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/src/order-label.mjs').href)).replace("'./receipt-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-label.mjs').href)).replace("'./initial-reads.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/initial-reads.mjs').href)).replace("'./catalog-events.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/catalog-events.mjs').href)).replace("'./order-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-add.mjs').href)).replace("'./receipt-review-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-review-add.mjs').href)).replace("'./order-print.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-print.mjs').href)).replace("'./loss-unified.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/loss-unified.mjs').href)).replace("'./processing-screen.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/processing-screen.mjs').href)).replace("import {DIRECT} from './direct-config.mjs';","const DIRECT={enabled:true,clientId:'test-client',deploymentId:'api-deployment',pollMs:15000};");
  const mod=await import('data:text/javascript;base64,'+Buffer.from(source+'\n//'+serial++).toString('base64'));
  return mod;
 }
@@ -792,4 +792,76 @@ test('changed daily totals require a fresh preview before a single commit and ve
  assert.equal(success,1);assert.deepEqual(calls.map(c=>c[0]),['preview','preview','commit','preview']);
  assert.equal(calls[2][2],'token-2');assert.equal(calls[2][1].lines[0].total,5);
  assert.equal(returns.length,0);
+});
+
+test('edited orders recheck the correct items and use only the new preview token, preserving sort',async t=>{
+ const m=await client(t),calls=[],dialogs=[],revisions=[],commit={},summary={},note={};
+ const lines=[
+  {sheet:'科達單方',code:'A1027',name:'白朮',quantity:6,unitPriceCents:29000},
+  {sheet:'科達單方',code:'A083',name:'陳皮',quantity:6,unitPriceCents:18000}
+ ];
+ const d=cloudDraft({kind:'tcm-cloud',version:2,currency:'TWD',action:'訂貨',id:'ERP-order-update',date:'2026-12-22',actor:'測試',note:'',lines});
+ let root,success=0,last;
+ globalThis.document.querySelector=s=>s==='#confirm-detail'?root:s==='#commit'?commit:null;
+ globalThis.fetch=async(_url,init)=>{
+  const [op,payload,token]=JSON.parse(init.body).parameters;
+  calls.push([op,payload,token]);
+  last=payload.lines.map((l,i)=>({...l,before:i?7:14,after:i?7:14,amountCents:l.unitPriceCents*l.quantity})).reverse();
+  return response({token:'checked-'+calls.length,id:payload.id,lines:last});
+ };
+ const ask=(html,confirm,label,_back,cancel)=>{
+  const rows=last.map((l,i)=>{
+   const cells=new Map(),row={code:l.code,classList:{toggle(){}},querySelector(s){
+    if(!cells.has(s))cells.set(s,{});
+    return cells.get(s);
+   }};
+   row.input={value:String(l.quantity),closest:()=>row,addEventListener(event,fn){this[event]=fn;}};
+   row.steps=[-1,1].map(step=>({dataset:{reviewIndex:String(i),reviewStep:String(step)}}));
+   return row;
+  });
+  const body={rows,replaceChildren(...r){this.rows=r;}};
+  const buttons=['code','quantity','before','projected'].map(orderSort=>({
+   dataset:{orderSort},parentElement:{setAttribute(k,v){this[k]=v;},removeAttribute(k){delete this[k];}},
+   querySelector:()=>({}),addEventListener(name,fn){this[name]=fn;}
+  }));
+  const table={dataset:{},parentElement:{},tBodies:[body],querySelectorAll:()=>buttons};
+  root={querySelector:s=>s.startsWith('table')?table:s==='[data-review-note]'?note:summary,
+   querySelectorAll:s=>s==='[data-review-qty]'?body.rows.map(r=>r.input):body.rows.flatMap(r=>r.steps)};
+  dialogs.push({html,label,confirm,cancel,body,buttons});
+ };
+ const options={refreshView:'order',onOrderRevision:next=>revisions.push(next),onReturn:()=>{},reviewLabel:'確認本筆訂貨並同步'};
+ await m.directReview(d,ask,()=>success++,()=>{},options);
+ const a=dialogs[0];
+ assert.match(a.html,/data-review-qty/);
+ assert.match(a.html,/共 2 項.*12 瓶/);
+ a.buttons[2].click();
+ const white=a.body.rows.find(r=>r.code==='A1027');
+ white.steps[1].onclick();white.steps[1].onclick();
+ assert.equal(white.input.value,'8');
+ assert.equal(white.querySelector('[data-label="入帳後預計庫存"]').textContent,'22');
+ assert.equal(white.querySelector('[data-label="訂貨小計（元）"]').textContent,'NT$ 2,320');
+ assert.match(summary.innerHTML,/14 瓶.*增加 NT\$ 580.*NT\$ 3,400/);
+ assert.equal(commit.textContent,'重新核對數量');
+ assert.equal(calls.length,1);
+ await a.confirm();await a.confirm();
+ assert.deepEqual(calls.map(c=>c[0]),['preview','preview']);
+ assert.deepEqual(calls[1][1],revisions[0]);
+ assert.deepEqual(revisions[0].lines.map(l=>l.quantity),[8,6]);
+ const b=dialogs[1];
+ assert.equal(b.buttons[2].parentElement['aria-sort'],'ascending');
+ assert.equal(b.label,options.reviewLabel);
+ assert.match(b.html,/NT\$ 3,400/);
+ await b.confirm();
+ assert.deepEqual(calls[2],['commit',{...revisions[0],refreshView:'order'},'checked-2']);
+ assert.equal(success,1);
+ assert.equal(lines[0].quantity,6);
+
+ await m.directReview(d,ask,()=>{},()=>{},options);
+ const c=dialogs.at(-1),row=c.body.rows.find(r=>r.code==='A083');
+ row.input.value='4';row.input.input();row.input.value='';row.input.input();
+ assert.equal(commit.disabled,true);
+ assert.doesNotMatch(summary.innerHTML,/2,460/);
+ await c.cancel();await c.confirm();
+ assert.deepEqual(revisions.at(-1).lines.map(l=>l.quantity),[6,4]);
+ assert.equal(calls.length,4);
 });

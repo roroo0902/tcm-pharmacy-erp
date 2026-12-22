@@ -41,24 +41,37 @@ export function bindOrderReview(root,lines,{readLines=()=>lines,state={}}={}){
  const body=table.tBodies[0],rows=Array.from(body.rows);
  const buttons=table.querySelectorAll('[data-order-sort]');
  let {key='quantity',descending=true}=state;
- function render(){
-  table.dataset.orderReview=key;
+ let pending=false;
+ function headers(){
+  table.dataset.orderReview=pending?'':key;
   for(const button of buttons){
-   const active=button.dataset.orderSort===key;
+   const active=!pending&&button.dataset.orderSort===key;
+   button.title=pending&&button.dataset.orderSort===key?'數量已變更，點選重新排序':'';
    if(active)button.parentElement.setAttribute('aria-sort',descending?'descending':'ascending');
    else button.parentElement.removeAttribute('aria-sort');
    button.querySelector('span').textContent=active?(descending?'↓':'↑'):'↕';
   }
+ }
+ function render(){
+  pending=false;
+  headers();
   body.replaceChildren(...orderReviewIndices(readLines(),key,descending).map(i=>rows[i]));
  }
  for(const button of buttons)button.addEventListener('click',()=>{
-  descending=key===button.dataset.orderSort&&!descending;
+  descending=!pending&&key===button.dataset.orderSort&&!descending;
   key=button.dataset.orderSort;
   Object.assign(state,{key,descending});
   render();
   table.parentElement.scrollTop=0;
  });
  render();
+ // Do not move a stepper out from under the pointer mid-edit. Only show a
+ // direction if the displayed order still agrees with the current quantities.
+ return edited=>{
+  if(key!=='quantity'&&key!=='projected')return;
+  const stale=orderReviewIndices(edited,key,descending).some((i,j)=>body.rows[j]!==rows[i]);
+  if(stale!==pending){pending=stale;headers();}
+ };
 }
 
 // Keep the private Apps Script shell and the public page on the same dialog layout.
@@ -194,3 +207,39 @@ const quantityStyle=(kind,title)=>`<style>
 </style>`;
 export const receiptReviewStyle=quantityStyle('receipt','進貨登錄');
 export const lossReviewStyle=quantityStyle('loss','每日耗損');
+
+export const purchaseReviewStyle=quantityStyle('purchase','廠商訂貨')+`<style>
+#confirm:has([data-purchase-review]) .order-unit{float:right;font-size:14px;color:#d4e4f0}
+#confirm:has([data-purchase-review]) [data-review-note]{display:flex;flex-wrap:wrap;gap:2px 18px;color:#deebf4}
+#confirm:has(.purchase-edited) [data-review-note]{color:#ffde8c}
+#confirm:has([data-purchase-review]) [data-review-note] span+span:before{content:"·";margin-right:18px}
+#confirm [data-purchase-review] .purchase-edited td:is(:nth-child(4),:last-child){background:#ffefb3}
+#confirm [data-purchase-review] .review-quantity button:disabled{opacity:.45;cursor:default}
+#confirm:has([data-purchase-review]) .order-delta{padding:3px 10px;color:#ffdf96;background:#2a435b;border:1px solid #957f53;border-radius:5px;margin-left:auto}
+#confirm:has([data-purchase-review]) .order-delta+.price-total{margin-left:0}
+#confirm:has([data-purchase-review]) .price-total{font-variant-numeric:tabular-nums}
+@media(min-width:761px){
+ #confirm [data-purchase-review] th:nth-child(4){width:17%}
+ #confirm [data-purchase-review] th:first-child{width:23%}
+ #confirm [data-purchase-review] td:nth-child(n+5){text-align:right}
+ #confirm:has([data-purchase-review]) #commit{min-width:256px}
+ #confirm:has([data-purchase-review]) .tablewrap:has([data-purchase-review]){max-height:clamp(180px,calc(93dvh - 370px),62dvh)}
+}
+@media(min-width:761px) and (max-height:815px){
+ #confirm:has([data-purchase-review]){padding-block:16px 18px}
+ #confirm:has([data-purchase-review]) .purchase-summary{margin-block:8px}
+ #confirm:has([data-purchase-review]) .actions{margin-top:10px;padding-top:10px}
+ #confirm:has([data-purchase-review]) .tablewrap:has([data-purchase-review]){max-height:clamp(165px,calc(93dvh - 338px),62dvh)}
+}
+@media(min-width:761px) and (max-height:680px){
+ #confirm:has([data-purchase-review]) .tablewrap:has([data-purchase-review]){max-height:max(165px,calc(93dvh - 310px))}
+}
+@media(min-width:1025px){
+ #confirm [data-purchase-review] .review-quantity input{width:70px}
+}
+@media(max-width:760px){
+ #confirm:has([data-purchase-review]) [data-review-note] span+span:before{display:none}
+ #confirm:has([data-purchase-review]) .order-delta{padding:2px 6px;font-size:13px;margin-left:0}
+ #confirm:has([data-purchase-review]) .order-delta+.price-total{margin-left:auto}
+}
+</style>`;

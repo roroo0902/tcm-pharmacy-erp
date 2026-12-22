@@ -1,5 +1,6 @@
+import {orderReviewModel,orderSummary,orderHint,bindOrderEditor} from './order-review-editor.mjs';
 import {lossReviewEditor} from './loss-review-editor.mjs';
-import {orderReviewHead,orderReviewStyle,bindOrderReview,projectedStock,receiptReviewHead,receiptReviewValues,receiptReviewStyle} from './order-review-sort.mjs';
+import {orderReviewHead,orderReviewStyle,bindOrderReview,projectedStock,purchaseReviewStyle,receiptReviewHead,receiptReviewValues,receiptReviewStyle} from './order-review-sort.mjs';
 import {transactionLabel} from '../src/order-label.mjs';
 import {receiptLabel} from './receipt-label.mjs';
 import {markCatalogWrite} from './catalog-events.mjs';
@@ -222,9 +223,19 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
   const loss=reviewed.kind==='tcm-loss-cumulative',editable=reviewed.kind==='tcm-cloud'&&reviewed.action==='進貨'&&typeof options.onDraftChange==='function';let readEdited;
   // Keep originally partial allocations partial throughout this review; never persist review metadata.
   if(editable&&!options.receiptLinkBasis)options={...options,receiptLinkBasis:partialReceiptLinkKeys(reviewed)};
-  const quantityCell=(l,i)=>editable?`<div class="review-quantity"><button type="button" data-review-step="-1" data-review-index="${i}" aria-label="${escape(l.sheet+' '+l.code+' '+l.name)} 減少一瓶">−</button><input data-review-qty type="number" min="1" max="1000000" step="1" required inputmode="numeric" aria-label="${escape(l.sheet+' '+l.code+' '+l.name)} 確認進貨數量" value="${escape(l.quantity)}"><button type="button" data-review-step="1" data-review-index="${i}" aria-label="${escape(l.sheet+' '+l.code+' '+l.name)} 增加一瓶">＋</button></div>`:escape(l.quantity??l.total);
-  const linkedQuantity=l=>{const a=reviewed.action==='進貨'&&matchingReceiptLink(reviewed,l);return a?'<small class="muted" data-receipt-link>缺藥關聯 '+escape(a.quantity)+' 瓶</small>':'';};
   const forecast=reviewed.action==='訂貨',cancelling=reviewed.action==='取消訂貨';
+  const editOrder=forecast&&typeof options.onOrderRevision==='function';
+  if(editOrder&&preview.duplicate)throw Error('此筆訂貨已同步，請先核對交易紀錄。');
+  const orderModel=editOrder?orderReviewModel(reviewed,preview.lines):null;
+  if(editOrder&&!options.orderSort)options={...options,orderSort:{}};
+  let readOrder;
+  const applyOrder=(returning=false)=>{
+   const next=readOrder?.(returning);
+   if(next)options.onOrderRevision(next);
+   return next;
+  };
+  const quantityCell=(l,i)=>editable||editOrder?`<div class="review-quantity"><button type="button" data-review-step="-1" data-review-index="${i}" aria-label="${escape(l.sheet+' '+l.code+' '+l.name)} 減少一瓶">−</button><input data-review-qty type="number" min="1" max="1000000" step="1" required inputmode="numeric" aria-label="${escape(l.sheet+' '+l.code+' '+l.name)} ${editOrder?'本次訂貨數量':'確認進貨數量'}" value="${escape(l.quantity)}"><button type="button" data-review-step="1" data-review-index="${i}" aria-label="${escape(l.sheet+' '+l.code+' '+l.name)} 增加一瓶">＋</button></div>`:escape(l.quantity??l.total);
+  const linkedQuantity=l=>{const a=reviewed.action==='進貨'&&matchingReceiptLink(reviewed,l);return a?'<small class="muted" data-receipt-link>缺藥關聯 '+escape(a.quantity)+' 瓶</small>':'';};
   const receipt=reviewed.kind==='tcm-cloud'&&reviewed.action==='進貨';
   if(editable&&!options.receiptSort)options={...options,receiptSort:{}};
   const actorReason=escape(reviewed.actor)+(cancelling||reversing?(cancelling?' · 取消原因：':' · 沖銷原因：')+escape(reviewed.note):'');
@@ -253,27 +264,28 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
   const returnFromPreview=options.onReturn && (()=>{
    if(sequence!==reviewSequence||writing)return;
    reviewSequence++;
+   if(readOrder)try{applyOrder(true);}catch(e){options.onReturn();status(e.message);return;}
    return readLoss?options.onReturn(readLoss(true)):options.onReturn();
   });
   const head=forecast?orderReviewHead:receipt?receiptReviewHead:`<th>藥品</th><th>${loss?'新累計':cancelling?'取消訂量':reversing?'沖銷數量':'數量'}</th><th>${loss?'原累計':cancelling?'目前庫存':'原庫存'}</th><th>${stockHeading}</th>`;
   const explanation=loss?'當日累計以差額入帳；原值欄為已登錄累計。':
-   forecast?'預計庫存以本次訂貨全數到貨計算，完成進貨登錄後才會更新實際庫存。':
+   editOrder?orderHint:forecast?'預計庫存以本次訂貨全數到貨計算，完成進貨登錄後才會更新實際庫存。':
    cancelling?'本次取消保留原交易，不異動庫存。下列金額為原訂貨金額。':
    reversing?'請核對這筆進貨要扣回的數量和沖銷後庫存。':
    editable?receiptNote(reviewed.shortageLinks?.length):'請核對數量與庫存。';
-  const reviewTable=receipt?' data-order-review data-receipt-review':forecast?' data-order-review':'';
-  ask(lossEditor?lossEditor.html:`${forecast||receipt?orderReviewStyle:''}${receipt?receiptReviewStyle:''}${options.reviewIntro?.(reviewed)??''}
-   ${editable?'<form id="receipt-review-form">':''}<p>${escape(reviewed.date)} · ${actorReason}</p>
-   <p${editable?' data-review-note role="status"':''}>${explanation}</p>
+  const reviewTable=receipt?' data-order-review data-receipt-review':editOrder?' data-order-review data-purchase-review':forecast?' data-order-review':'';
+  ask(lossEditor?lossEditor.html:`${forecast||receipt?orderReviewStyle:''}${receipt?receiptReviewStyle:editOrder?purchaseReviewStyle:''}${options.reviewIntro?.(reviewed)??''}
+   ${editable?'<form id="receipt-review-form">':editOrder?'<form id="order-review-form">':''}<p>${escape(reviewed.date)} · ${actorReason}${editOrder?'<span class="order-unit">單位　瓶</span>':''}</p>
+   <p${editable||editOrder?' data-review-note role="status"':''}>${explanation}</p>
    <div class="tablewrap"><table class="direct-review-table"${reviewTable}><thead><tr>${head}${priceHead}</tr></thead><tbody>${lines}</tbody></table></div>
    ${weeklyChanges?'<p>尚未儲存；確認後同步各廠商分頁：</p><ul>'+weeklyChanges+'</ul>':''}
-   ${receipt?`<div class="receipt-summary" data-receipt-summary aria-live="polite">${receiptSummary(preview.lines)}</div>`:priced?priceTotal(preview.lines,order,reversing):''}
+   ${editOrder?`<div class="purchase-summary" data-order-summary aria-live="polite">${orderSummary(orderModel(preview.lines.map(l=>l.quantity)))}</div>`:receipt?`<div class="receipt-summary" data-receipt-summary aria-live="polite">${receiptSummary(preview.lines)}</div>`:priced?priceTotal(preview.lines,order,reversing):''}
    ${priceChanges?'<p>確認入帳後同步更新原表價格：</p><ul>'+priceChanges+'</ul>':''}
    ${reviewed.action==='沖銷'?'<p>上述金額為原進貨金額；本筆將沖銷原進貨，可核對的原單價與更新日期會一併還原；缺少原值或已有後續更新的欄位會保留目前內容。</p>'+(reversalChanges?'<ul>'+reversalChanges+'</ul>':''):''}
    ${lossCompletionPreview(reviewed,preview.completion)}
    ${loss?'<p>'+preview.lines.map(l=>escape(l.sheet+' '+l.code+' '+l.name)+'：本次差額 '+escape(l.delta)+' 瓶').join('；')+'</p>':''}
    ${editable&&options.receiptRows?receiptAddMarkup:''}
-   ${editable?'</form>':''}
+   ${editable||editOrder?'</form>':''}
    ${reviewed.action==='訂貨'&&options.orderRows?orderAddMarkup:''}`,
    async()=>{if(writing||sequence!==reviewSequence)return;
     if(lossEditor){
@@ -284,6 +296,12 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
       reviewSequence++;
       return options.onLossRevision({totals:edit.totals,reason:edit.reason},lossSort);
      }
+    }
+    if(editOrder){
+     if(!readOrder){status('預覽未完成，請重新核對。');return;}
+     let next;
+     try{next=applyOrder();}catch(e){status(e.message);return;}
+     if(next)return directReview(next,ask,onSuccess,status,options);
     }
     if(editable){let next;try{next=readEdited();}catch(e){status(e.message);options.onPreviewError?.(e.message);return;}if(next.lines.some((l,i)=>l.quantity!==reviewed.lines[i].quantity)){options.onDraftChange(next);return directReview(next,ask,onSuccess,status,options);}}
     writing=true;const controls=[...document.querySelectorAll('#content input,#content select,#content button')].map(el=>[el,el.disabled]);controls.forEach(([el])=>el.disabled=true);status(order?(reviewed.action==='取消訂貨'?'正在取消訂單…':'正在同步訂單…'):'正在入帳與讀回核對，請勿重複送出…');let screen,requested=false;try{screen=beginProcessing({action:reviewed.action});
@@ -360,16 +378,26 @@ export async function directReview(draft,ask,onSuccess,status,options={}){
     options.afterCommit?.();
    }},reviewLabel,options.returnLabel,returnFromPreview);
   if(lossEditor)readLoss=lossEditor.bind(document.querySelector('#confirm-detail'),document.querySelector('#commit'),reviewLabel,lossSort);
-  if(forecast||(receipt&&!editable))bindOrderReview(document.querySelector('#confirm-detail'),preview.lines);
+  if(editOrder)readOrder=bindOrderEditor(document.querySelector('#confirm-detail'),document.querySelector('#commit'),preview.lines,orderModel,options.orderSort,reviewLabel,escape);
+  else if(forecast||(receipt&&!editable))bindOrderReview(document.querySelector('#confirm-detail'),preview.lines);
   if(forecast&&options.orderRows)bindOrderAdd(document.querySelector('#confirm-detail'),options.orderRows,()=>reviewed.lines,async line=>{
-   const next={...reviewed,lines:[...reviewed.lines,line]};options.onOrderAdd(line);options.onOrderDraft(next);document.querySelector('#confirm').close();await directReview(next,ask,onSuccess,status,options);
+   if(writing||sequence!==reviewSequence)throw Error('訂單狀態已變更，請重新預覽。');
+   const current=applyOrder()||reviewed;
+   const next={...current,lines:[...current.lines,line]};
+   options.onOrderAdd(line);options.onOrderDraft(next);
+   document.querySelector('#confirm').close();
+   await directReview(next,ask,onSuccess,status,options);
   });
   if(options.onDiscard){
    const discard=document.createElement('button');
    discard.type='button';discard.className='secondary';discard.id='receipt-review-discard';
    discard.textContent=reviewed.action==='進貨'?'放棄本次進貨草稿':'取消這次訂單';
    document.querySelector('#commit').before(discard);
-   discard.onclick=()=>{document.querySelector('#confirm').close();options.onDiscard();};
+   discard.onclick=()=>{
+    if(writing||sequence!==reviewSequence)return;
+    if(readOrder)try{applyOrder(true);}catch(e){status(e.message);document.querySelector('#confirm').close();return;}
+    document.querySelector('#confirm').close();options.onDiscard();
+   };
   }
   if(editable){
    readEdited=receiptEditor(reviewed,preview,options.onDraftChange,options.receiptLinkBasis,options.receiptSort);

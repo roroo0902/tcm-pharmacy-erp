@@ -122,3 +122,48 @@ test('after an uncertain submit, changing quantity or price never merges the sam
   assert.match(f.$('#og-recovery-status').textContent,/已讀回原交易.*修改已保留/);
  }
 });
+
+test('order revision preserves hidden rows, edited prices, manual lines and the exact reviewed submission',async()=>{
+ const f=orderForm();await f.submit();
+ const first=f.previews[0],opts=first.options;
+ opts.onOrderAdd({...manual});
+ const original=cloudDraft({...first.draft,lines:[...first.draft.lines,manual]});
+ opts.onOrderDraft(original);
+ const revised=cloudDraft({...original,lines:original.lines.map((l,i)=>({...l,quantity:[8,11,4][i]}))});
+ assert.equal(typeof opts.onOrderRevision,'function');
+ opts.onOrderRevision(revised);
+ assert.deepEqual(f.api.allLines(),revised.lines);
+ assert.deepEqual([...f.prices.values()],['12.75','0','98.10']);
+ assert.deepEqual(f.rows.map(r=>r.bottles),[10,10,10]);
+ assert.throws(()=>opts.beforeCommit(original),/內容已變更/);
+ assert.equal(f.writes.length,0);
+ first.back();assert.equal(f.writes.length,0);
+ assert.throws(()=>opts.onOrderRevision(original),/狀態已變更/);
+ await f.submit();const second=f.previews[1];
+ assert.deepEqual(second.draft.lines,revised.lines);
+ const last=cloudDraft({...second.draft,lines:second.draft.lines.map(l=>({...l,quantity:l.quantity+1}))});
+ second.options.onOrderRevision(last);
+ second.options.beforeCommit(last);
+ assert.deepEqual(JSON.parse(f.storage()),last);
+ assert.throws(()=>second.options.beforeCommit(last),/狀態已變更/);
+ assert.equal(f.writes.length,1);
+});
+
+test('an order revision never overwrites another tab or accepts a changed identity, price or form',async()=>{
+ for(const change of ['another tab','price','identity','form']){
+  const f=orderForm();await f.submit();const {draft,options}=f.previews[0];
+  const edited=structuredClone(draft);
+  edited.lines[0].quantity=9;
+  if(change==='another tab')f.swap(previous);
+  if(change==='price')edited.lines[1].unitPriceCents=7;
+  if(change==='identity')edited.lines[1].name='改名';
+  if(change==='form')f.quantities.set(orderKey(f.rows[1]),'6');
+  const before=f.api.allLines();
+  assert.equal(typeof options.onOrderRevision,'function');
+  assert.throws(()=>options.onOrderRevision(edited),/已變更|不一致/);
+  assert.deepEqual(f.api.allLines(),before);
+  assert.equal(f.writes.length,0);
+ }
+ const pending=orderForm(previous);await pending.submit();
+ assert.equal(pending.previews[0].options.onOrderRevision,undefined);
+});

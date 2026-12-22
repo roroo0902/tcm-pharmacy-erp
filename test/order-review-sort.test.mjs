@@ -70,3 +70,22 @@ test('receipt prices keep desktop headers until the mobile card labels take over
  assert.match(orderReviewStyle,/@media\(min-width:761px\)\{/);
  assert.match(receiptReviewStyle,/@media\(max-width:760px\)\{\s*#confirm \[data-receipt-review\] thead/);
 });
+
+test('while typing, sorted order rows stay put without claiming an obsolete sort direction',()=>{
+ const original=items.slice(0,3),body={rows:['a','b','c'],replaceChildren(...r){this.rows=r;}};
+ const b={dataset:{orderSort:'quantity'},parentElement:{setAttribute(k,v){this[k]=v;},removeAttribute(k){delete this[k];}},querySelector:()=>({}),addEventListener(event,fn){this[event]=fn;}};
+ const table={dataset:{},parentElement:{},tBodies:[body],querySelectorAll:()=>[b]};
+ const edited=original.map((l,i)=>i?l:{...l,quantity:1});
+ let current=original;
+ const refresh=bindOrderReview({querySelector:()=>table},original,{readLines:()=>current});
+ assert.equal(b.parentElement['aria-sort'],'descending');
+ assert.equal(typeof refresh,'function');
+ current=edited;refresh(edited);
+ assert.deepEqual(body.rows,['a','b','c']);
+ assert.equal(b.parentElement['aria-sort'],undefined);
+ b.click();
+ assert.deepEqual(body.rows,['a','c','b']);
+ assert.equal(b.parentElement['aria-sort'],'ascending');
+ b.click();
+ assert.deepEqual(body.rows,['b','c','a']);
+});

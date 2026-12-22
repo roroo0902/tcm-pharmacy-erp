@@ -415,7 +415,31 @@ export function mountOrderGrid({esc,fmt,ask}){
     quantities.clear();prices.clear();manualLines=[];
     draw();recoveryStatus('已取消這次訂單。',{untilEdit:true});
    },'確認取消這次訂單','返回修改',preview.onReturn),
-   orderRows:()=>rows,onOrderAdd:line=>{preview.assertOpen();addLine(line);},onOrderDraft:next=>{preview.assertOpen();d=cloudDraft(next);input=orderFormFingerprint();},
+   orderRows:()=>rows,
+   onOrderAdd:line=>{
+    preview.assertOpen();
+    if(input!==orderFormFingerprint())throw Error('訂貨內容已變更，請重新預覽。');
+    addLine(line);
+   },
+   onOrderDraft:next=>{preview.assertOpen();d=cloudDraft(next);input=orderFormFingerprint();},
+   onOrderRevision:next=>{
+    preview.assertOpen();
+    if(input!==orderFormFingerprint())throw Error('訂貨內容已變更，請重新預覽。');
+    const revised=cloudDraft(next);
+    // Keep the same draft and item order. The sorted table is never a row index into the grid.
+    const key=l=>orderKey({name:l.sheet,code:l.code,drug:l.name});
+    if(revised.id!==d.id||revised.lines.length!==d.lines.length||revised.lines.some((l,i)=>{
+     const old=d.lines[i];
+     return key(l)!==key(old)||l.unitPriceCents!==old.unitPriceCents||l.manual!==old.manual;
+    }))throw Error('訂貨品項或單價不一致，請重新預覽。');
+    const byItem=new Map(revised.lines.map(l=>[key(l),l.quantity]));
+    const manual=manualLines.map(l=>({...l,quantity:byItem.get(key(l))}));
+    if(manual.some(l=>!l.quantity)||[...quantities.keys()].some(k=>!byItem.has(k)))throw Error('訂貨品項已變更，請重新預覽。');
+    for(const k of quantities.keys())quantities.set(k,String(byItem.get(k)));
+    manualLines=manual;
+    d=revised;input=orderFormFingerprint();
+    draw();
+   },
    beforeCommit:reviewed=>{
     preview.assertOpen();
     if(input!==orderFormFingerprint()||(reviewed&&JSON.stringify(cloudDraft(reviewed))!==JSON.stringify(d)))throw Error('訂貨內容已變更，請重新預覽。');

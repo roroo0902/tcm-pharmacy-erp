@@ -126,7 +126,7 @@ test('stale or impossible current-only selection after a pending lookup miss doe
 
 test('discarding a batch order requires confirmation and preserves previous records',()=>{
  const f=fixture();f.api.send(incoming);
- const review=f.request();assert.equal(review.opts.reviewLabel,'確認入帳');
+ const review=f.request();assert.equal(review.opts.reviewLabel,'確認訂貨並同步 Google Sheet');assert.equal(review.opts.returnLabel,'返回訂貨');
  review.opts.onDiscard();assert.equal(f.qty.size,1);
  review.prompt[1]();assert.equal(f.qty.size,0);assert.equal(f.prices.size,0);
  assert.deepEqual(f.raw(),old);assert.equal(f.writes.length,0);assert.equal(f.statistics().mail,0);

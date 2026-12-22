@@ -43,7 +43,7 @@ async function client(t){
  t.after(()=>{for(const [k,v] of Object.entries(saved))if(v===undefined)delete globalThis[k];else globalThis[k]=v;});
  globalThis.google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:o=>({requestAccessToken:()=>queueMicrotask(()=>o.callback({access_token:'test-only',expires_in:3600}))})}}};
  globalThis.document={querySelectorAll:()=>[],querySelector:()=>null};globalThis.window={dispatchEvent:()=>{}};
- const source=fs.readFileSync('web/direct-sync.mjs','utf8').replace("'../src/order-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/src/order-label.mjs').href)).replace("'./receipt-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-label.mjs').href)).replace("'./initial-reads.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/initial-reads.mjs').href)).replace("'./catalog-events.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/catalog-events.mjs').href)).replace("'./order-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-add.mjs').href)).replace("'./receipt-review-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-review-add.mjs').href)).replace("'./order-print.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-print.mjs').href)).replace("'./loss-unified.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/loss-unified.mjs').href)).replace("'./processing-screen.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/processing-screen.mjs').href)).replace("import {DIRECT} from './direct-config.mjs';","const DIRECT={enabled:true,clientId:'test-client',deploymentId:'api-deployment',pollMs:15000};");
+ const source=fs.readFileSync('web/direct-sync.mjs','utf8').replace("'./order-review-sort.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-review-sort.mjs').href)).replace("'../src/order-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/src/order-label.mjs').href)).replace("'./receipt-label.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-label.mjs').href)).replace("'./initial-reads.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/initial-reads.mjs').href)).replace("'./catalog-events.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/catalog-events.mjs').href)).replace("'./order-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-add.mjs').href)).replace("'./receipt-review-add.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/receipt-review-add.mjs').href)).replace("'./order-print.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/order-print.mjs').href)).replace("'./loss-unified.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/loss-unified.mjs').href)).replace("'./processing-screen.mjs'",JSON.stringify(pathToFileURL(process.cwd()+'/web/processing-screen.mjs').href)).replace("import {DIRECT} from './direct-config.mjs';","const DIRECT={enabled:true,clientId:'test-client',deploymentId:'api-deployment',pollMs:15000};");
  const mod=await import('data:text/javascript;base64,'+Buffer.from(source+'\n//'+serial++).toString('base64'));
  return mod;
 }
@@ -105,7 +105,7 @@ test('receipt price summary hides equivalent prices but shows newly supplied zer
  }
 });
 
-test('order review describes same, updated and blank weekly quantities',async t=>{
+test('order review lists each item once and preserves weekly changes on cancellation',async t=>{
  const m=await client(t);
  const item={sheet:'科達單方',code:'A1042',name:'牡蠣',quantity:2};
  const cases=[
@@ -119,9 +119,45 @@ test('order review describes same, updated and blank weekly quantities',async t=
   let markup;
   const action=orderAfter===''?'取消訂貨':'訂貨';
   await m.directReview({kind:'tcm-cloud',version:2,action,lines:[item]},html=>markup=html,async()=>{},()=>{});
-  assert.ok(markup?.includes('<strong>科達單方｜牡蠣</strong><br>'+ (action==='訂貨'?'本周訂貨：2 瓶｜到貨後預計庫存：2 瓶':'本周訂貨量：'+description)));
+  if(action==='訂貨'){
+   assert.doesNotMatch(markup,/尚未儲存；確認後同步各廠商分頁|本周訂貨：|到貨後預計庫存：/);
+   assert.equal(markup.match(/牡蠣/g)?.length,1);
+   assert.equal(markup.match(/<button [^>]*data-order-sort=/g)?.length,4);
+   assert.match(markup,/<td data-label="入帳後預計庫存">2<\/td>/);
+  }else{
+   assert.ok(markup.includes('<strong>科達單方｜牡蠣</strong><br>本周訂貨量：'+description));
+   assert.doesNotMatch(markup,/data-order-sort/);
+  }
   assert.ok(markup.includes(action==='訂貨'?'入帳後預計庫存':'取消後庫存'));
  }
+});
+test('sorting a priced order keeps the server line order, cents and token for a simulated commit',async t=>{
+ const m=await client(t),calls=[],dialogs=[];
+ const lines=[
+  {sheet:'科達單方',code:'A1023',name:'白芍',quantity:2,unitPriceCents:24025},
+  {sheet:'科達單方',code:'A083',name:'陳皮',quantity:6,unitPriceCents:18000}
+ ];
+ const draft={kind:'tcm-cloud',id:'ERP-order-sort',action:'訂貨',version:2,lines};
+ const preview=lines.map((l,i)=>({...l,before:i?7:9,after:i?7:9,orderAfter:l.quantity,amountCents:l.quantity*l.unitPriceCents}));
+ const body={rows:[0,1],replaceChildren(...rows){this.rows=rows;}};
+ const button={dataset:{orderSort:'quantity'},parentElement:{setAttribute(){}},querySelector:()=>({}),addEventListener(_event,fn){this.click=fn;}};
+ const table={parentElement:{scrollTop:0},tBodies:[body],querySelectorAll:()=>[button],dataset:{}};
+ globalThis.document.querySelector=s=>s==='#confirm-detail'?{querySelector:()=>table}:null;
+ globalThis.fetch=async(_url,init)=>{
+  const params=JSON.parse(init.body).parameters;calls.push(params);
+  return response(params[0]==='preview'?{token:'fixture',lines:preview}:{id:draft.id,lines:preview});
+ };
+ let success=0;
+ await m.directReview(draft,(html,confirm)=>dialogs.push({html,confirm}),()=>success++,()=>{},{refreshView:'order'});
+ assert.match(dialogs[0].html,/訂貨金額合計：NT\$ 1,560\.5/);
+ assert.deepEqual(body.rows,[1,0]);
+ button.click();assert.deepEqual(body.rows,[0,1]);
+ button.click();assert.deepEqual(body.rows,[1,0]);
+ assert.deepEqual(calls.map(c=>c[0]),['preview']);
+ await dialogs[0].confirm();
+ assert.equal(success,1);
+ assert.deepEqual(calls[1],['commit',{...draft,refreshView:'order'},'fixture']);
+ assert.deepEqual(calls[1][1].lines.map(l=>l.code),['A1023','A083']);
 });
 test('order cancellation identifies the acting staff, reason and stock on both preview and receipt',async t=>{
  const m=await client(t),dialogs=[];
@@ -414,7 +450,7 @@ test('isolated order and receipt review only requests previews before confirmati
    ()=>assert.fail('a cancelled preview must not report success'),
    ()=>{},{returnLabel:'返回修改'});
   assert.match(dialog.markup,/QA20261120A/);
-  assert.match(dialog.markup,action==='訂貨'?/本周訂貨：1 瓶｜到貨後預計庫存：1 瓶/:/未提供/);
+  assert.match(dialog.markup,action==='訂貨'?/<td data-label="入帳後預計庫存">1<\/td>/:/未提供/);
   dialog=null;
  }
  assert.deepEqual(requests,['preview','preview']);

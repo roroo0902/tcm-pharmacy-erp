@@ -1,25 +1,57 @@
 import {transactionLabel} from '../src/order-label.mjs';
 import {isOperationalOrderQa} from '../src/orders.mjs?v=release20261120r1';
 import {substitutionPicker,mountSubstitutionPicker} from './substitution-picker.mjs';
-import {runDirect,authorize,directReview} from './direct-sync.mjs?v=release20261120r1';
-import {loadSupplierCatalog} from './supplier-catalog.mjs?v=googlesync20261114';
+import {runDirect,authorize} from './direct-sync.mjs?v=release20261120r1';
+import {delivery,shortageInventory,shortageMetric} from './shortage-view.mjs';
+import {watchSupplierCatalog} from './catalog-events.mjs';
 import {shortageProgress,normalizeShortage,normalizeSubstitution} from '../src/shortage.mjs?v=release20261120r1';
 import {queueShortage} from './shortage-handoff.mjs?v=release20261120r1';
 import {shortageStyle} from './shortage-style.mjs?v=shortageCards3';
 import {shortageLabels as labels,shortageHistoryItem} from './shortage-history.mjs?v=round120261215d';
 export function mountShortage({esc,ask}){
  const c=document.querySelector('#content');let alive=true,busy=false,readState='loading',readError='',state={records:[],substitutions:[],events:[],orders:[],receipts:[]},rows=[],tab='records',filter='',query='',brand='',category='',alternativeSource=null,returnFilters=null;const selectedIds=new Set();
+ let weekStart='',today='',rateError='',readTime='',refreshing=false,version=0;
+ const tabFilters=new Map();
  const key=r=>r.sheet+'|'+r.code,allocations=()=>state.events.filter(e=>e.allocation).map(e=>e.allocation),progress=r=>state.progress?.[r.id]??shortageProgress(r,allocations(),state.orders,state.receipts);
  const status=t=>{const e=c.querySelector('#sh-state');if(e)e.textContent=t;};
  const itemOptions=(value='')=>rows.filter(r=>r.code&&!r.warning?.includes('編號')).map(r=>`<option value="${esc(r.name+'|'+r.code)}" ${value===r.name+'|'+r.code?'selected':''}>${esc(r.brand+' '+r.category+' · '+r.code+' '+r.drug)}（${r.bottles??'待核對'}瓶）</option>`).join('');
  const item=k=>{const r=rows.find(r=>r.name+'|'+r.code===k);if(!r)throw Error('請選擇有效品項');return {sheet:r.name,code:r.code,name:r.drug};};
- async function load({fresh=false}={}){
-  if(busy)return;busy=true;readState='loading';draw();
+ function editing(){
+  return document.hidden||document.querySelector('dialog[open]')||c.querySelector('.sh-more[open]')?.open||
+   document.activeElement?.matches('.shortage-filters input:focus');
+ }
+ async function load({fresh=false,background=false}={}){
+  if(!alive||busy||background&&(refreshing||editing()))return;
+  const ticket=++version,previous=state;
+  const stale=()=>!alive||ticket!==version||background&&(busy||previous!==state||editing());
+  if(background)refreshing=true;
+  else{busy=true;readState='loading';draw();}
   try{
-   await authorize();const result=await Promise.all([runDirect('readShortage',{view:'summary'}),loadSupplierCatalog({fresh})]);if(!alive)return;
-   state=result[0];rows=result[1].rows;readState='ready';
-  }catch(e){readState='error';readError=e.message;}finally{busy=false;}
-  if(alive){draw();if(readState==='ready')status('已讀回 Google 工作表 · '+new Date().toLocaleTimeString('zh-TW'));}
+   if(!background)await authorize();
+   const [summary,snapshot,arrivals]=await Promise.all([
+    runDirect('readShortage',{view:'summary'},null,{fresh}),
+    runDirect('readOverviewCatalog',null,null,{fresh}),
+    runDirect('readArrivals',null,null,{fresh:true}).catch(()=>null)
+   ]);
+   if(stale())return;
+   const groups=arrivals?.revision&&Array.isArray(arrivals.groups)?arrivals.groups:null;
+   const now=new Date();
+   const inventory=shortageInventory(snapshot,groups,now);
+   readTime=now.toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei'});
+   if(background&&readState==='ready'&&inventory.today===today&&!rateError&&groups&&
+    JSON.stringify(summary)===JSON.stringify(state)&&JSON.stringify(inventory.rows)===JSON.stringify(rows)){
+    const time=c.querySelector('#sh-state time');
+    if(time)time.textContent=readTime;
+    return;
+   }
+   ({rows,weekStart,today}=inventory);
+   state=summary;
+   rateError=groups===null?'到貨資料讀取失敗，缺藥率與本週訂貨尚未核對。請按「重新讀取」。':'';
+   readState='ready';
+  }catch(e){if(stale())return;readState='error';readError=e.message;}finally{
+   if(background)refreshing=false;else busy=false;
+  }
+  if(alive)draw();
  }
  async function save(kind,value,actor,retry=false){if(busy)return;if(!retry){try{if(kind==='record')value=normalizeShortage(value);if(kind==='substitution')value=normalizeSubstitution(value);}catch(e){status(e.message);return;}}const pendingKey='tcm-shortage-pending-v1';const old=JSON.parse(localStorage.getItem(pendingKey)||'null');if(old&&!retry){status('有一筆儲存結果待確認，請先按「重試待確認儲存」');return;}busy=true;const request=old||{operationId:'SE-'+crypto.randomUUID(),kind,value,...(actor?{actor}:{})};localStorage.setItem(pendingKey,JSON.stringify(request));try{status('正在儲存並讀回…');await runDirect('saveShortage',request);const check=await runDirect('readShortage');if(!check.events.some(e=>e.operationId===request.operationId))throw Error('尚未讀回此操作，請重新整理核對');localStorage.removeItem(pendingKey);state=check;draw();status('已儲存並讀回確認');}catch(e){if(/其他人已更新|此藥品已有|替代關係已存在|關聯數量超過|原交易已取消|找不到唯一|名稱不符|藥品編號或名稱已變動/.test(e.message))localStorage.removeItem(pendingKey);draw();status(e.message+'；請重新讀取核對，或重試同一筆待確認儲存');}finally{busy=false;}}
  const field=(name,label,value='',type='text',extra='')=>`<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
@@ -74,35 +106,33 @@ export function mountShortage({esc,ask}){
  const metricNames={pending:'待確認缺藥',low:'低庫存待補',arrival:'已訂待到貨',unavailable:'廠商缺貨'};
  function draw(){
   if(!alive)return;
-  const catalog=new Map(rows.map(row=>[row.name+'|'+row.code,row]));
-  const records=state.records.map(record=>({
-   record,row:catalog.get(key(record)),p:progress(record),
-   open:!['closed','cancelled'].includes(record.status)
-  }));
+  const catalog=new Map(rows.filter(r=>r.code&&!r.warning?.includes('編號')).map(row=>[row.name+'|'+row.code,row]));
+  const records=state.records.map(record=>{
+   const row=catalog.get(key(record));
+   return {record,row:row?.drug===record.name?row:undefined,p:progress(record),open:!['closed','cancelled'].includes(record.status)};
+  });
+  const openRows=new Set(records.filter(x=>x.open).map(x=>x.row));
   const openKeys=new Set(records.filter(x=>x.open).map(x=>key(x.record)));
-  const delivery=row=>['缺藥','部分缺藥'].includes(row?.stockout)&&row.shortage?row.stockout+' '+row.shortage:'';
-  const implicit=rows.filter(row=>(row.bottles===0||delivery(row))&&row.code&&!openKeys.has(row.name+'|'+row.code));
-  const includesMetric=(entry,k)=>{
-   if(!entry.open)return false;
-   const {record:r,row,p}=entry;
-   if(k==='pending')return r.status==='pending';
-   if(k==='low')return row?.bottles!=null&&row.bottles<r.threshold;
-   if(k==='arrival')return p.outstanding>0;
-   return r.supply==='unavailable';
-  };
+  const implicit=rows.filter(row=>(row.bottles===0||delivery(row))&&!openRows.has(row))
+   .map(row=>({row,open:true}));
+  const inScope=({record,row})=>matches(record||{name:row.drug,code:row.code},record?.note,row);
+  const scoped=()=>[...implicit,...records].filter(inScope);
+  let entries=scoped();
+  const count=k=>entries.filter(x=>shortageMetric(x,k)).length;
+  const failed=k=>Boolean(rateError&&k!=='unavailable');
   const recordTab=tab==='records',ready=readState==='ready';
   const card=(k,title)=>{
-   const count=records.filter(x=>includesMetric(x,k)).length+(k==='pending'?implicit.length:0);
-   return `<button type="button" aria-pressed="${filter===k}" data-filter="${k}"${ready?'':' disabled'}>
+   const enabled=ready&&!failed(k);
+   return `<button type="button" aria-pressed="${filter===k}" data-filter="${k}"${enabled?'':' disabled'}>
     <img src="./web/assets/shortage-${k}.png?v=shortageCards3" width="64" height="64" alt="">
-    <span class="sh-metric-copy"><span>${title}</span><span class="sh-metric-value"><strong>${ready?count:readState==='error'?'無法取得':'待讀取'}</strong>${ready?'項':''}</span></span>
+    <span class="sh-metric-copy"><span>${title}</span><span class="sh-metric-value"><strong>${enabled?count(k):readState==='loading'?'待讀取':'無法取得'}</strong>${enabled?'項':''}</span></span>
    </button>`;
   };
   const options=(entries,current)=>entries.map(([v,label])=>`<option value="${esc(v)}" ${current===v?'selected':''}>${esc(label)}</option>`).join('');
   const brands=[...new Set(rows.map(r=>r.brand))],categories=[...new Set(rows.map(r=>r.category).filter(Boolean))];
   c.innerHTML=`${shortageStyle}
    <div class="shortage-tabs"><button data-tab="records" aria-pressed="${recordTab}" class="${recordTab?'':'secondary'}">缺藥與補貨清單</button><button data-tab="substitutions" aria-pressed="${!recordTab}" class="${recordTab?'secondary':''}">替代候選</button></div>
-   <p id="sh-state" role="status"></p>${localStorage.getItem('tcm-shortage-pending-v1')?'<button id="sh-retry">重試待確認儲存</button>':''}
+   <p id="sh-state" role="status">${ready?'已同步 · <time>'+esc(readTime)+'</time>':''}</p>${localStorage.getItem('tcm-shortage-pending-v1')?'<button id="sh-retry">重試待確認儲存</button>':''}
    ${recordTab?`<div class="shortage-cards">${Object.entries(metricNames).map(([k,title])=>card(k,title)).join('')}</div>`:''}
    <section class="panel shortage-panel"><div class="panelhead"><h2>${recordTab?'缺藥與補貨清單':'替代候選'}</h2>
    <div class="actions"><button id="sh-new">＋${recordTab?'登記缺藥':'建立替代候選'}</button><button id="sh-reload" class="secondary">重新讀取</button></div></div>
@@ -110,11 +140,14 @@ export function mountShortage({esc,ask}){
    <select id="sh-brand" aria-label="廠商">${options([['','全部廠商'],...brands.map(b=>[b,b])],brand)}</select>
    <select id="sh-category" aria-label="類別">${options([['','全部類別'],...categories.map(v=>[v,v])],category)}</select>
    ${recordTab?`<select id="sh-filter" aria-label="處理進度">${options([['','全部待處理'],...Object.entries(metricNames),['closed','已結案／取消'],['all','全部紀錄']],filter)}</select>`:''}</div>
+   ${recordTab&&ready&&rateError?'<p role="alert">'+esc(rateError)+'</p>':''}
    <div id="sh-list"></div>${recordTab?'<div class="sh-batch"><button id="sh-batch" disabled>將已選 0 項加入訂貨草稿</button><span id="sh-hidden" role="status"></span></div>':''}</section>`;
   const find=s=>c.querySelector(s),all=s=>Array.from(c.querySelectorAll(s));
   function goTab(dest){
-   if(dest==='records'&&returnFilters)({query,brand,category,filter}=returnFilters);
-   else filter='';
+   if(dest!==tab){
+    if(!returnFilters)tabFilters.set(tab,{query,brand,category,filter});
+    ({query,brand,category,filter}=dest==='records'&&returnFilters||tabFilters.get(dest)||{query:'',brand:'',category:'',filter:''});
+   }else filter='';
    returnFilters=null;alternativeSource=null;tab=dest;draw();
   }
   all('[data-tab]').forEach(b=>b.onclick=()=>goTab(b.dataset.tab));
@@ -148,9 +181,15 @@ export function mountShortage({esc,ask}){
   };
   const inputs=[['sh-search',v=>{query=v;alternativeSource=null;}],['sh-brand',v=>brand=v],['sh-category',v=>category=v]];
   if(recordTab)inputs.push(['sh-filter',v=>filter=v]);
-  for(const [id,set] of inputs)find('#'+id).oninput=e=>{set(e.target.value);list();};
-  function matches(it,note=''){
-   const row=catalog.get(key(it));
+  for(const [id,set] of inputs)find('#'+id).oninput=e=>{
+   set(e.target.value);
+   if(recordTab&&ready){
+    entries=scoped();
+    for(const k of Object.keys(metricNames))if(!failed(k))find('[data-filter="'+k+'"] strong').textContent=count(k);
+   }
+   list();
+  };
+  function matches(it,note='',row=catalog.get(key(it))){
    return (!brand||row?.brand===brand)&&(!category||row?.category===category)&&`${it.name} ${it.code} ${note}`.toLowerCase().includes(query.trim().toLowerCase());
   }
   function section(id,title,statusHeading,html){
@@ -160,6 +199,26 @@ export function mountShortage({esc,ask}){
      <thead><tr><th scope="col">藥品</th><th scope="col" class="sh-qty">未拆封庫存</th><th scope="col">${statusHeading}</th><th scope="col">操作</th></tr></thead>
      <tbody>${html}</tbody>
     </table></details>`:'';
+  }
+  function orderInfo(row){
+   if(!delivery(row))return '';
+   const when=row.orderDate.replaceAll('-','/');
+   const summary=when+' 訂 '+row.ordered+' 瓶，已到 '+row.received+' 瓶';
+   return '<small>'+esc(summary)+'</small>'+(row.weeklyOrderDate&&row.weeklyOrderDate!==row.orderDate?
+    '<small>本週訂貨 '+esc(row.weeklyOrderDate.replaceAll('-','/'))+'</small>':'');
+  }
+  function checkRow({row:r}){
+   const k=r.name+'|'+r.code;
+   const canTrack=catalog.get(k)===r&&!openKeys.has(k)&&['單方','複方','OTC'].includes(r.category);
+   const reason=!r.code?'未填編號':r.warning?.includes('編號')?'編號重複':openKeys.has(k)?'追蹤藥名待核對':'類別待核對';
+   const action=canTrack?`<button type="button" data-implicit="${esc(k)}">${delivery(r)?'登記追蹤':'核對開封量'}</button>`:
+    `<small>${reason} · 第 ${r.row} 列</small><a href="#overview">到庫存總覽核對</a>`;
+   return `<tr>
+    <td class="sh-drug"><b class="sh-drug-name">${esc(r.drug)}</b><small>${esc(r.name+' · '+(r.code||'未填編號'))}</small></td>
+    <td class="sh-qty"><span class="sh-mobile-label">未拆封 </span><b>${r.bottles==null?'待核對':esc(r.bottles)+' 瓶'}</b></td>
+    <td><span class="sh-pending-tag">${esc(delivery(r)||'開封量待核對')}</span>${orderInfo(r)}</td>
+    <td class="sh-row-actions">${action}</td>
+   </tr>`;
   }
   function recordRow(entry){
    const {record:r,row,p,open}=entry,id=esc(r.id);
@@ -172,7 +231,7 @@ export function mountShortage({esc,ask}){
      <div><label for="sh-select-${id}" class="sh-drug-name">${esc(r.name)}</label><small>${esc(r.sheet+' · '+r.code)}</small>${r.note?`<small>${esc(r.note)}</small>`:''}</div>
     </div></td>
     <td class="sh-qty"><span class="sh-mobile-label">未拆封 </span><b>${row?.bottles==null?'待核對':esc(row.bottles)+' 瓶'}</b></td>
-    <td class="sh-followup">${open&&delivery(row)?'<strong>本筆 '+esc(delivery(row))+'</strong>':''}<small>${esc(labels[r.status])} · ${esc(labels[r.supply])}</small>
+    <td class="sh-followup">${open&&delivery(row)?'<strong>本筆 '+esc(delivery(row))+'</strong>'+orderInfo(row):''}<small>${esc(labels[r.status])} · ${esc(labels[r.supply])}</small>
      <small>${open?'需補':'原需補'} ${r.need}　已訂 ${p.ordered}　已到 ${p.received}</small>
      ${order?`<strong>尚需訂 ${p.toOrder} 瓶</strong>`:''}${waiting?`<strong>待到 ${p.outstanding} 瓶</strong>`:''}
      ${waiting&&!receive?'<small>要登錄到貨，請先按「更新追蹤」恢復追蹤。</small>':''}
@@ -191,15 +250,22 @@ export function mountShortage({esc,ask}){
     if(returnFilters)find('#sh-back').onclick=()=>goTab('records');
     all('[data-sub]').forEach(b=>b.onclick=()=>substitute(state.substitutions.find(r=>r.id===b.dataset.sub)));
    }else{
-    const visible=records.filter(x=>matches(x.record,x.record.note)&&(filter==='all'||(filter==='closed'?!x.open:filter?includesMetric(x,filter):x.open))).sort((a,b)=>Number(b.record.priority==='urgent')-Number(a.record.priority==='urgent'));
-    const checks=(!filter||filter==='pending'||filter==='all')?implicit.filter(row=>matches({sheet:row.name,name:row.drug,code:row.code})):[];
-    const checkRows=checks.map(r=>`<tr>
-     <td class="sh-drug"><b class="sh-drug-name">${esc(r.drug)}</b><small>${esc(r.name+' · '+r.code)}</small></td>
-     <td class="sh-qty"><span class="sh-mobile-label">未拆封 </span><b>${r.bottles==null?'待核對':esc(r.bottles)+' 瓶'}</b></td>
-     <td><span class="sh-pending-tag">${esc(delivery(r)||'開封量待核對')}</span></td>
-     <td class="sh-row-actions"><button type="button" data-implicit="${esc(r.name+'|'+r.code)}">${delivery(r)?'登記追蹤':'核對開封量'}</button></td>
-    </tr>`).join('');
-    el.innerHTML=section('check',checks.some(delivery)?'待核對缺藥與開封量':'待核對開封量','核對事項',checkRows)+section('tracked','補貨追蹤','補貨進度',visible.map(recordRow).join(''))||'<p>沒有符合條件的紀錄。</p>';
+    const result=entries.filter(x=>filter==='all'||(filter==='closed'?!x.open:filter?shortageMetric(x,filter):x.open));
+    const visible=result.filter(x=>x.record).sort((a,b)=>Number(b.record.priority==='urgent')-Number(a.record.priority==='urgent'));
+    const checks=result.filter(x=>!x.record);
+    if(filter==='low'||filter==='arrival')checks.sort((a,b)=>b.row.rate-a.row.rate);
+    const criterion={
+     unavailable:'庫存總覽的未拆封庫存為 0 瓶。實際供貨狀況請向廠商確認。',
+     low:'庫存總覽的缺藥率超過 30%，含本週已訂貨的品項。',
+     arrival:'缺藥率超過 30%，且本週有有效訂單（'+weekStart.replaceAll('-','/')+' 至 '+today.replaceAll('-','/')+'）。'
+    }[filter];
+    const summary=criterion?'<p><strong>'+metricNames[filter]+' · 共 '+result.length+' 項</strong>　'+esc(criterion)+'</p>':'';
+    const heading=criterion?'待核對 · '+checks.length+' 項':checks.some(x=>delivery(x.row))?'待核對缺藥與開封量':'待核對開封量';
+    const tracking=criterion?'補貨追蹤 · '+visible.length+' 項':'補貨追蹤';
+    const tables=section('check',heading,'核對事項',checks.map(checkRow).join(''))+
+     section('tracked',tracking,'補貨進度',visible.map(recordRow).join(''));
+    el.innerHTML=failed(filter)&&Object.hasOwn(metricNames,filter)?'<p>請重新讀取到貨資料。</p>':
+     summary+(tables||'<p>沒有符合條件的紀錄。</p>');
     for(const d of all('[data-section]'))d.ontoggle=()=>{if(d.open)closedSections.delete(d.dataset.section);else closedSections.add(d.dataset.section);};
     all('[data-implicit]').forEach(b=>b.onclick=()=>edit(null,{...item(b.dataset.implicit),arrival:delivery(catalog.get(b.dataset.implicit))}));
     all('[data-edit]').forEach(b=>b.onclick=()=>edit(state.records.find(r=>r.id===b.dataset.edit)));
@@ -224,5 +290,19 @@ export function mountShortage({esc,ask}){
   }
   list();
  }
- load();return()=>{alive=false;};
+ // Only refresh while this screen is visible. Background reads may never
+ // trigger a sign-in dialog, block a click or supersede an explicit reload.
+ const refresh=()=>load({fresh:true,background:true});
+ const onSync=()=>load({fresh:true,background:readState==='ready'});
+ const win=globalThis.window;
+ const stopWatching=win&&watchSupplierCatalog(refresh,win,refresh);
+ const timer=win?.setInterval(refresh,60000);
+ win?.addEventListener('erp-synced',onSync);
+ document.addEventListener?.('visibilitychange',refresh);
+ load();
+ return()=>{
+  alive=false;stopWatching?.();win?.clearInterval(timer);
+  win?.removeEventListener('erp-synced',onSync);
+  document.removeEventListener?.('visibilitychange',refresh);
+ };
 }

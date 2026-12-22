@@ -24,8 +24,9 @@ test('substitutions distinguish loading, empty, filtered, populated and failed r
  globalThis.localStorage={getItem:()=>null};
  globalThis.google={script:{run:{
   withSuccessHandler(ok){return {withFailureHandler(fail){return {
+   erpOverviewCatalog(){return ok({sources:[{name:'QA',brand:'QA',category:'單方',gid:1}],sheets:{QA:[['','編號','','藥品名稱'],['','','','','','','未拆封']]}});},
    erpHosted(action){
-    if(action==='readOrderCatalog')return ok({sources:[{name:'QA',brand:'QA',category:'單方',gid:1}],sheets:{QA:[['','編號','','藥品名稱'],['','','','','','','未拆封']]}});
+    if(action==='readArrivals')return ok({revision:'test',groups:[]});
     if(action==='readShortage')return next instanceof Error?fail(next):ok(next);
     return fail(Error('Unexpected action: '+action));
    }

@@ -6,6 +6,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {arrivalIndex,arrivalFields,arrivalDefaults} from '../web/arrival-fields.mjs';
 import {arrivalLegacyDecision_,arrivalLegacyRows_} from '../src/arrival-summary.mjs';
 import {legacyDraft,legacyReason} from '../web/legacy-arrivals.mjs';
+import {shortageInventory,shortageMetric} from '../web/shortage-view.mjs';
 function simulated(){
  const tab='藥庫_到貨結單',sheet='模擬單方',code='T-01',name='測試品';
  const logs={orders:[['交易編號']],inventory:[['交易編號']]};
@@ -52,6 +53,30 @@ test('journal starts absent and handles partial, reopen, completion, reversal an
  assert.deepEqual(status(),['到齊','0%']);
  add('rev','沖銷',2,'r2');assert.deepEqual(status(),['待核對','']);
  add('cancel','取消訂貨',5,'o');assert.deepEqual(status(),['','']);
+});
+test('shortage filters follow the Apps Script journal on partial delivery, completion, reopening and order cancellation',()=>{
+ const {add,read,save,input,code}=simulated();
+ const source={name:'模擬單方',gid:9,brand:'模擬',category:'單方'};
+ const data={sources:[source],sheets:{模擬單方:[['','編號','','藥品名稱'],['','','','','','','未拆封'],['',code,'','測試品','','','0']]}};
+ const flags=()=>{
+  const [row]=shortageInventory(data,read().groups,new Date('2026-12-16T05:00:00Z')).rows;
+  return ['low','arrival','unavailable'].map(k=>shortageMetric({row,open:true},k));
+ };
+ add('o','訂貨',5);
+ assert.deepEqual(flags(),[false,false,true]);
+ add('r','進貨',3);
+ save(input([[code,'r',3]]));
+ assert.deepEqual(flags(),[true,true,true]);
+ save(input([],'open'));
+ assert.deepEqual(flags(),[false,false,true]);
+ add('r2','進貨',2);
+ save(input([[code,'r',3],[code,'r2',2]]));
+ assert.deepEqual(flags(),[false,false,true]);
+ save(input([],'open'));
+ save(input([[code,'r',3]]));
+ assert.deepEqual(flags(),[true,true,true]);
+ add('cancel','取消訂貨',5,'o');
+ assert.deepEqual(flags(),[false,false,true]);
 });
 test('no arrival can close, stale or excess allocations cannot be saved',()=>{
  const {add,save,input,status,code}=simulated();

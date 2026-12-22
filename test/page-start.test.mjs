@@ -106,13 +106,13 @@ function serve(page, overrides={}, params={}) {
 }
 
 test('only fixed read plans run on initial GET, behind both gates',()=>{
- for(const [page,input] of Object.entries({orders:{orderGrid:true},receive:{receipt:true},items:{supplierGrid:true},photoReceive:{supplierGrid:true},shortage:{supplierGrid:true}})){
+ for(const [page,input] of Object.entries({orders:{orderGrid:true},receive:{receipt:true},items:{supplierGrid:true},photoReceive:{supplierGrid:true}})){
   const {initial,calls}=serve(page,{}, {operation:'commit',sheet:'other'});
   assert.equal(initial.page,page);
   assert.deepEqual(initial.reads.find(r=>r.operation==='readOrderCatalog').input,input);
   assert.equal(calls.includes('commit'),false);
   assert.equal(calls.includes('readLossPeriod'),false);
-  assert.equal(calls.includes('readShortage'),page==='shortage');
+  assert.equal(calls.includes('readShortage'),false);
   assert.equal(calls.includes('readStaff'),['orders','receive','items','photoReceive'].includes(page));
  }
  assert.deepEqual(serve('backup').calls,[]);
@@ -121,6 +121,20 @@ test('only fixed read plans run on initial GET, behind both gates',()=>{
  assert.throws(()=>serve('receive',{loss3Actor_(){throw Error('blocked');}}),/blocked/);
  assert.equal(serve('receive',{orderDeliveryAuth_(){throw Error('blocked');}}).initial,undefined);
  assert.deepEqual(serve('orders',{erpDirect(){throw Error('retry');}}).initial.reads,[]);
+});
+
+test('shortage starts with the same inventory snapshot as overview, behind the existing authorization gate',async()=>{
+ const snapshot={sources:[{name:'其他製劑',gid:5}],sheets:{其他製劑:[]}};
+ const {initial,calls}=serve('shortage',{erpOverviewCatalog:()=>snapshot},{operation:'commit'});
+ assert.deepEqual(calls,['readShortage']);
+ const {installPageReads,takePageRead,clearPageReads}=await import('../web/initial-reads.mjs');
+ try{
+  installPageReads({textContent:JSON.stringify(initial),remove(){}});
+  assert.deepEqual(takePageRead('readOverviewCatalog'),snapshot);
+  assert.equal(takePageRead('readOverviewCatalog'),undefined);
+  assert.ok(takePageRead('readShortage',{view:'summary'}));
+ }finally{clearPageReads();}
+ assert.equal(serve('shortage',{orderDeliveryAuth_(){throw Error('blocked');}}).initial,undefined);
 });
 
 test('daily startup uses the server date, yields on contention and retains the interactive read',()=>{

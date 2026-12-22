@@ -88,6 +88,13 @@ function erpPageStartup_(page) {
     } catch (error) {
       console.warn('Interactive daily read required.');
     }
+  } else if (page === 'shortage') {
+    try {
+      reads.push({operation:'readOverviewCatalog',input:null,value:erpOverviewCatalog()});
+    } catch (error) {
+      console.warn('Interactive inventory read required.');
+    }
+    read('readShortage', {view:'summary'});
   } else if (page !== 'backup') {
     const input = page === 'orders' ? {orderGrid:true} : page === 'receive' ? {receipt:true} : {supplierGrid:true};
     if (['orders','receive','photoReceive'].includes(page) && typeof erpGridInitialReads_ === 'function') {
@@ -100,7 +107,6 @@ function erpPageStartup_(page) {
       }
     }
     if (!reads.length) read('readOrderCatalog', input);
-    if (page === 'shortage') read('readShortage', {view:'summary'});
   }
   if (['orders','receive','items','photoReceive','loss','orderPlanning'].includes(page)
       && !reads.some(entry => entry.operation === 'readStaff')) read('readStaff');

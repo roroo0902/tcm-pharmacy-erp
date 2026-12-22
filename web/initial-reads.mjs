@@ -1,5 +1,5 @@
 // A response lives only for the first render of this authenticated HTML document.
-const allowed = new Set(['readStaff','readOrderCatalog','readDailyLossGrid','readLossPlanning','readLog','readShortage']);
+const allowed = new Set(['readStaff','readOrderCatalog','readOverviewCatalog','readDailyLossGrid','readLossPlanning','readLog','readShortage']);
 let initial;
 export function clearPageReads() { initial = undefined; }
 export function installPageReads(element) {

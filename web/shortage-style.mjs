@@ -1,3 +1,4 @@
+import {pickerStyles} from './overview-layout.mjs';
 export const shortageStyle = `<style>
 dialog:has(#shortage-edit), dialog:has(#sub-edit), dialog:has(#allocation-edit) {
   width: min(960px, 94vw); max-width: 960px; max-height: 88vh; overflow: auto;
@@ -41,8 +42,13 @@ dialog:has(#sub-edit) label, dialog:has(#shortage-edit) label, dialog:has(#alloc
 .shortage-panel .panelhead { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px }
 .shortage-panel .panelhead h2 { margin: 0; text-align: left }
 .shortage-panel .panelhead .actions { margin: 0 }
-.shortage-filters { display: grid; grid-template-columns: minmax(0,1.5fr) repeat(3,minmax(0,1fr)); gap: 10px; margin-block: 16px }
+${pickerStyles.replaceAll('#cloud-overview','#content .shortage-filters')}
+.shortage-filters { --sh-gap:10px; display:grid; grid-template-columns:minmax(0,1.5fr) repeat(2,minmax(0,1fr)); gap:var(--sh-gap); margin-block:16px; align-items:start }
+.shortage-filters:has(#sh-filter) { grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr)) }
 #content .shortage-filters > * { min-width: 0; width: 100%; margin: 0 }
+.shortage-filters .overview-picker summary { min-height:47px; font-size:1rem; font-weight:400 }
+.shortage-filters .overview-options { z-index:30; width:calc(200% + var(--sh-gap)); inset-inline:0 auto; text-align:start }
+#sh-category .overview-options { inset-inline:auto 0 }
 .shortage-section { margin: 12px 0; border: 1px solid #d6c8ab; border-radius: 6px; background: var(--quest-paper) }
 .shortage-section > summary { cursor: pointer; padding: 10px 15px; font-weight: 700; color: #213b57; background: #f4eedf; border-radius: 5px }
 .shortage-section[open] > summary { border-bottom: 1px solid #d6c8ab; border-radius: 5px 5px 0 0 }
@@ -75,16 +81,21 @@ dialog:has(#sub-edit) label, dialog:has(#shortage-edit) label, dialog:has(#alloc
 }
 @media (max-width: 1050px) {
   .shortage-cards { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .shortage-filters, .shortage-filters:has(#sh-filter) { --sh-gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  #sh-search, #sh-filter { grid-column:1/-1 }
 }
 @media (max-width: 760px) {
   .shortage-cards { gap: 8px }
-  .shortage-filters { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }
+  .shortage-filters .overview-picker summary { gap:6px; padding-inline:10px }
+  .shortage-filters .overview-options { position:relative; top:auto; margin-top:4px }
+  #sh-category .overview-options { inset-inline:calc(-100% - var(--sh-gap)) auto }
   .shortage-row { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 12px; gap: 8px }
   .sh-item { grid-column: 1/-1 }
   .sh-actions button, .sh-more summary { min-height: 44px }
   .shortage-tabs button { flex: 1 }
 }
 @media (max-width: 450px) {
+  .shortage-filters .overview-options { grid-template-columns:minmax(0,1fr) }
   .shortage-row { font-size: 14px }
   #content .shortage-cards > button { min-height: 84px; gap: 6px; padding: 10px 6px }
   .shortage-cards img { width: 44px }

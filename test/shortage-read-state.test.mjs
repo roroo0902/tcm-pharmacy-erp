@@ -1,12 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mountShortage} from '../web/shortage.mjs';
+import {pickerElement,pickerNode} from '../test-support/shortage-picker.mjs';
 
 test('substitutions distinguish loading, empty, filtered, populated and failed reads', async()=>{
  const original={document:globalThis.document,localStorage:globalThis.localStorage,google:globalThis.google};
  const nodes=new Map();
  const node=id=>{
-  if(!nodes.has(id))nodes.set(id,{style:{},dataset:{}});
+  if(!nodes.has(id))nodes.set(id,pickerNode(id));
   return nodes.get(id);
  };
  const tabs=['records','substitutions'].map(tab=>({dataset:{tab}}));
@@ -20,7 +21,7 @@ test('substitutions distinguish loading, empty, filtered, populated and failed r
  });
  const empty={records:[],substitutions:[],events:[],orders:[],receipts:[]};
  let next=empty;
- globalThis.document={querySelector:()=>content};
+ globalThis.document={querySelector:()=>content,createElement:pickerElement};
  globalThis.localStorage={getItem:()=>null};
  globalThis.google={script:{run:{
   withSuccessHandler(ok){return {withFailureHandler(fail){return {

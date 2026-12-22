@@ -3,13 +3,16 @@ import {isOperationalOrderQa} from '../src/orders.mjs?v=release20261120r1';
 import {substitutionPicker,mountSubstitutionPicker} from './substitution-picker.mjs';
 import {runDirect,authorize} from './direct-sync.mjs?v=release20261120r1';
 import {delivery,shortageInventory,shortageMetric} from './shortage-view.mjs';
+import {mountOverviewPicker} from './overview-picker.mjs';
+import {matchesInventoryScope} from './inventory-export.mjs?v=overviewCards1';
 import {watchSupplierCatalog} from './catalog-events.mjs';
 import {shortageProgress,normalizeShortage,normalizeSubstitution} from '../src/shortage.mjs?v=release20261120r1';
 import {queueShortage} from './shortage-handoff.mjs?v=release20261120r1';
 import {shortageStyle} from './shortage-style.mjs?v=shortageCards3';
 import {shortageLabels as labels,shortageHistoryItem} from './shortage-history.mjs?v=round120261215d';
 export function mountShortage({esc,ask}){
- const c=document.querySelector('#content');let alive=true,busy=false,readState='loading',readError='',state={records:[],substitutions:[],events:[],orders:[],receipts:[]},rows=[],tab='records',filter='',query='',brand='',category='',alternativeSource=null,returnFilters=null;const selectedIds=new Set();
+ const c=document.querySelector('#content');let alive=true,busy=false,readState='loading',readError='',state={records:[],substitutions:[],events:[],orders:[],receipts:[]},rows=[],tab='records',filter='',query='',alternativeSource=null,returnFilters=null;const selectedIds=new Set();
+ let sourceOptions={sources:[],registry:[]},scope={};
  let weekStart='',today='',rateError='',readTime='',refreshing=false,version=0;
  const tabFilters=new Map();
  const key=r=>r.sheet+'|'+r.code,allocations=()=>state.events.filter(e=>e.allocation).map(e=>e.allocation),progress=r=>state.progress?.[r.id]??shortageProgress(r,allocations(),state.orders,state.receipts);
@@ -18,7 +21,7 @@ export function mountShortage({esc,ask}){
  const item=k=>{const r=rows.find(r=>r.name+'|'+r.code===k);if(!r)throw Error('請選擇有效品項');return {sheet:r.name,code:r.code,name:r.drug};};
  function editing(){
   return document.hidden||document.querySelector('dialog[open]')||c.querySelector('.sh-more[open]')?.open||
-   document.activeElement?.matches('.shortage-filters input:focus');
+   c.querySelector('.shortage-filters .overview-picker[open]')?.open||document.activeElement?.matches('#sh-search:focus');
  }
  async function load({fresh=false,background=false}={}){
   if(!alive||busy||background&&(refreshing||editing()))return;
@@ -37,14 +40,16 @@ export function mountShortage({esc,ask}){
    const groups=arrivals?.revision&&Array.isArray(arrivals.groups)?arrivals.groups:null;
    const now=new Date();
    const inventory=shortageInventory(snapshot,groups,now);
+   const nextOptions={sources:snapshot.sources,registry:snapshot.registry??snapshot.sources};
    readTime=now.toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei'});
    if(background&&readState==='ready'&&inventory.today===today&&!rateError&&groups&&
-    JSON.stringify(summary)===JSON.stringify(state)&&JSON.stringify(inventory.rows)===JSON.stringify(rows)){
+    JSON.stringify(nextOptions)===JSON.stringify(sourceOptions)&&JSON.stringify(summary)===JSON.stringify(state)&&JSON.stringify(inventory.rows)===JSON.stringify(rows)){
     const time=c.querySelector('#sh-state time');
     if(time)time.textContent=readTime;
     return;
    }
    ({rows,weekStart,today}=inventory);
+   sourceOptions=nextOptions;
    state=summary;
    rateError=groups===null?'到貨資料讀取失敗，缺藥率與本週訂貨尚未核對。請按「重新讀取」。':'';
    readState='ready';
@@ -129,7 +134,6 @@ export function mountShortage({esc,ask}){
    </button>`;
   };
   const options=(entries,current)=>entries.map(([v,label])=>`<option value="${esc(v)}" ${current===v?'selected':''}>${esc(label)}</option>`).join('');
-  const brands=[...new Set(rows.map(r=>r.brand))],categories=[...new Set(rows.map(r=>r.category).filter(Boolean))];
   c.innerHTML=`${shortageStyle}
    <div class="shortage-tabs"><button data-tab="records" aria-pressed="${recordTab}" class="${recordTab?'':'secondary'}">缺藥與補貨清單</button><button data-tab="substitutions" aria-pressed="${!recordTab}" class="${recordTab?'secondary':''}">替代候選</button></div>
    <p id="sh-state" role="status">${ready?'已同步 · <time>'+esc(readTime)+'</time>':''}</p>${localStorage.getItem('tcm-shortage-pending-v1')?'<button id="sh-retry">重試待確認儲存</button>':''}
@@ -137,16 +141,16 @@ export function mountShortage({esc,ask}){
    <section class="panel shortage-panel"><div class="panelhead"><h2>${recordTab?'缺藥與補貨清單':'替代候選'}</h2>
    <div class="actions"><button id="sh-new">＋${recordTab?'登記缺藥':'建立替代候選'}</button><button id="sh-reload" class="secondary">重新讀取</button></div></div>
    <div class="shortage-filters"><input id="sh-search" placeholder="搜尋藥名、編號或備註" value="${esc(query)}" aria-label="搜尋缺藥">
-   <select id="sh-brand" aria-label="廠商">${options([['','全部廠商'],...brands.map(b=>[b,b])],brand)}</select>
-   <select id="sh-category" aria-label="類別">${options([['','全部類別'],...categories.map(v=>[v,v])],category)}</select>
+   <div id="sh-brand"><span id="sh-brand-label" hidden>廠商</span></div>
+   <div id="sh-category"><span id="sh-category-label" hidden>類別</span></div>
    ${recordTab?`<select id="sh-filter" aria-label="處理進度">${options([['','全部待處理'],...Object.entries(metricNames),['closed','已結案／取消'],['all','全部紀錄']],filter)}</select>`:''}</div>
    ${recordTab&&ready&&rateError?'<p role="alert">'+esc(rateError)+'</p>':''}
    <div id="sh-list"></div>${recordTab?'<div class="sh-batch"><button id="sh-batch" disabled>將已選 0 項加入訂貨草稿</button><span id="sh-hidden" role="status"></span></div>':''}</section>`;
   const find=s=>c.querySelector(s),all=s=>Array.from(c.querySelectorAll(s));
   function goTab(dest){
    if(dest!==tab){
-    if(!returnFilters)tabFilters.set(tab,{query,brand,category,filter});
-    ({query,brand,category,filter}=dest==='records'&&returnFilters||tabFilters.get(dest)||{query:'',brand:'',category:'',filter:''});
+    if(!returnFilters)tabFilters.set(tab,{query,scope,filter});
+    ({query,scope,filter}=dest==='records'&&returnFilters||tabFilters.get(dest)||{query:'',scope:{},filter:''});
    }else filter='';
    returnFilters=null;alternativeSource=null;tab=dest;draw();
   }
@@ -179,18 +183,27 @@ export function mountShortage({esc,ask}){
    if(skipped)ask('<p>已排除 '+skipped+' 項驗收專用品項；只帶入其他營運品項。</p>',()=>handoff('order',operational),'只帶入營運品項');
    else handoff('order',operational);
   };
-  const inputs=[['sh-search',v=>{query=v;alternativeSource=null;}],['sh-brand',v=>brand=v],['sh-category',v=>category=v]];
-  if(recordTab)inputs.push(['sh-filter',v=>filter=v]);
-  for(const [id,set] of inputs)find('#'+id).oninput=e=>{
-   set(e.target.value);
+  const renderBrands=mountOverviewPicker(find('#sh-brand'),'廠商','家',pickerChanged,scope.brands);
+  const renderCategories=mountOverviewPicker(find('#sh-category'),'類別','類',pickerChanged,scope.categories);
+  function readScope(){
+   const {sources,registry}=sourceOptions;
+   const brands=renderBrands([...new Set(sources.map(s=>s.brand))]);
+   const categoriesOf=groups=>[...new Set(groups.filter(s=>matchesInventoryScope(s,{brands})).map(s=>s.category))];
+   const categories=renderCategories(categoriesOf(sources),categoriesOf(registry));
+   scope={brands,categories};
+  }
+  function pickerChanged(){readScope();updateList();}
+  find('#sh-search').oninput=e=>{query=e.target.value;alternativeSource=null;updateList();};
+  if(recordTab)find('#sh-filter').oninput=e=>{filter=e.target.value;updateList();};
+  function updateList(){
    if(recordTab&&ready){
     entries=scoped();
     for(const k of Object.keys(metricNames))if(!failed(k))find('[data-filter="'+k+'"] strong').textContent=count(k);
    }
    list();
-  };
+  }
   function matches(it,note='',row=catalog.get(key(it))){
-   return (!brand||row?.brand===brand)&&(!category||row?.category===category)&&`${it.name} ${it.code} ${note}`.toLowerCase().includes(query.trim().toLowerCase());
+   return matchesInventoryScope(row??{},scope)&&`${it.name} ${it.code} ${note}`.toLowerCase().includes(query.trim().toLowerCase());
   }
   function section(id,title,statusHeading,html){
    return html?`<details class="shortage-section" data-section="${id}" ${closedSections.has(id)?'':'open'}><summary>${title}</summary>
@@ -281,14 +294,19 @@ export function mountShortage({esc,ask}){
     });
     all('[data-alternatives]').forEach(b=>b.onclick=()=>{
      alternativeSource=state.records.find(r=>r.id===b.dataset.alternatives);
-     returnFilters={query,brand,category,filter};query=brand=category=filter='';tab='substitutions';draw();
+     returnFilters={query,scope,filter};query=filter='';scope={};tab='substitutions';draw();
     });
     all('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(filter===b.dataset.filter)));
     updateBatch();
    }
    all('[data-history]').forEach(b=>b.onclick=()=>showDetail({id:b.dataset.history},history));
   }
-  list();
+  pickerChanged();
+ }
+ function closeOtherPickers(event){
+  for(const picker of c.querySelectorAll('.shortage-filters .overview-picker[open]')){
+   if(!picker.contains(event.target))picker.open=false;
+  }
  }
  // Only refresh while this screen is visible. Background reads may never
  // trigger a sign-in dialog, block a click or supersede an explicit reload.
@@ -298,11 +316,15 @@ export function mountShortage({esc,ask}){
  const stopWatching=win&&watchSupplierCatalog(refresh,win,refresh);
  const timer=win?.setInterval(refresh,60000);
  win?.addEventListener('erp-synced',onSync);
+ document.addEventListener?.('click',closeOtherPickers);
+ document.addEventListener?.('focusin',closeOtherPickers);
  document.addEventListener?.('visibilitychange',refresh);
  load();
  return()=>{
   alive=false;stopWatching?.();win?.clearInterval(timer);
   win?.removeEventListener('erp-synced',onSync);
+  document.removeEventListener?.('click',closeOtherPickers);
+  document.removeEventListener?.('focusin',closeOtherPickers);
   document.removeEventListener?.('visibilitychange',refresh);
  };
 }

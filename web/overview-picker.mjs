@@ -1,5 +1,5 @@
 // The empty selection means every available value in this filter.
-export function mountOverviewPicker(container, label, unit, onChange) {
+export function mountOverviewPicker(container, label, unit, onChange, initial = []) {
  const details = document.createElement('details');
  details.className = 'overview-picker';
  details.name = 'overview-filters';
@@ -10,7 +10,7 @@ export function mountOverviewPicker(container, label, unit, onChange) {
  const summary = details.querySelector('summary');
  const caption = summary.querySelector('span');
  const menu = details.querySelector('.overview-options');
- const selected = new Set();
+ const selected = new Set(initial);
  let optionKey = '';
 
  function makeOption(value, enabled) {

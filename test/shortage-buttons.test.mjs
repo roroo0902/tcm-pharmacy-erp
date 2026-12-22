@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mountShortage} from '../web/shortage.mjs';
+import {picker,pickerElement,pickerNode} from '../test-support/shortage-picker.mjs';
 
 const item={sheet:'科達單方',code:'A1085',name:'合成甲'};
 const record={...item,id:'SH-12345678-1234-1234-1234-123456789abc',revision:0,need:2,threshold:0,priority:'normal',status:'confirmed',supply:'unknown',eta:'',note:'',actor:'QA'};
@@ -17,7 +18,7 @@ async function fixture(body,stockRows=[],groups=[]) {
  const names=['document','localStorage','sessionStorage','location','google','window'];
  const original=Object.fromEntries(names.map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
  const nodes=new Map(),session=new Map();
- const node=id=>{if(!nodes.has(id))nodes.set(id,{style:{},dataset:{}});return nodes.get(id);};
+ const node=id=>{if(!nodes.has(id))nodes.set(id,pickerNode(id));return nodes.get(id);};
  const tabs=['records','substitutions'].map(tab=>({dataset:{tab}}));
  const cards=['pending','low','arrival','unavailable'].map(filter=>({dataset:{filter},setAttribute(){}}));
  const buttons=Object.fromEntries(['order','receive','alternatives'].map(k=>[k,{getAttribute:()=>record.id,dataset:{[k]:record.id}}]));
@@ -28,7 +29,7 @@ async function fixture(body,stockRows=[],groups=[]) {
  const snapshot={sources:[{name:item.sheet,brand:'科達',category:'單方',gid:1}],sheets:{[item.sheet]:[['','編號','','藥品名稱'],['','','','','','','未拆封'],...stockRows]}};
  let polling;
  const win=Object.assign(new EventTarget(),{setInterval(fn){polling=fn;return 1;},clearInterval(){polling=null;}});
- const doc=Object.assign(new EventTarget(),{querySelector:s=>s==='#content'?content:null});
+ const doc=Object.assign(new EventTarget(),{querySelector:s=>s==='#content'?content:null,createElement:pickerElement});
  const mocked={
   window:win,document:doc,localStorage:{getItem:()=>null},
   sessionStorage:{getItem:k=>session.get(k)??null,setItem:(k,v)=>session.set(k,v)},
@@ -76,6 +77,111 @@ test('overview shortages appear with real stock even when nonzero, and never que
 const stock=(code,drug,quantity)=>['',code,'',drug,'','',quantity,'','','','部分缺藥','99%'];
 const select=(node,value)=>node('#sh-filter').oninput({target:{value}});
 const rowCount=html=>(html.match(/<tr>/g)||[]).length-(html.match(/<thead>/g)||[]).length;
+
+function multiselectFixture(body){
+ const groups=[];
+ return fixture(async page=>{
+  const {snapshot,node}=page;
+  const add=(brand,category,code,drug,qty,received)=>{
+   const name=brand+category;
+   snapshot.sources.push({name,brand,category,gid:snapshot.sources.length+1});
+   snapshot.sheets[name]=snapshot.sheets[item.sheet].slice(0,2);
+   if(!code)return;
+   snapshot.sheets[name].push(stock(code,drug,qty));
+   groups.push({sheet:name,date:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}),closed:true,lines:[{code,name:drug,quantity:10,received}]});
+  };
+  add('甲廠','單方','A','甲單品','0',1);
+  add('甲廠','複方','B','甲複品','3',4);
+  add('乙廠','單方','C','乙單品','0',7);
+  add('乙廠','OTC','D','乙成品','0',5);
+  add('丙廠','複方','E','丙複品','0',2);
+  add('空廠','單方');
+  snapshot.registry=[...snapshot.sources,{brand:'甲廠',category:'膠囊'},{brand:'乙廠',category:'藥錠'}];
+  await node('#sh-reload').onclick();
+  return body({...page,brands:picker(node,'brand'),categories:picker(node,'category')});
+ },[],groups);
+}
+test('four shortage cards start at all suppliers and categories, use a union within each picker and an intersection between them',()=>multiselectFixture(({node,content,brands,categories,cards,session})=>{
+ assert.doesNotMatch(content.innerHTML,/<select id="sh-(?:brand|category)"/);
+ assert.equal(brands.caption(),'全部廠商');
+ assert.equal(categories.caption(),'全部類別');
+ assert.deepEqual(brands.checked(),['']);
+ assert.deepEqual(categories.checked(),['']);
+ assert.deepEqual(brands.values(),['','科達','甲廠','乙廠','丙廠','空廠']);
+ assert.deepEqual(categories.disabled(),['膠囊','藥錠']);
+ const counts=()=>cards.map(b=>Number(node('[data-filter="'+b.dataset.filter+'"] strong').textContent));
+ brands.toggle('甲廠');
+ brands.toggle('乙廠');
+ categories.toggle('單方');
+ categories.toggle('複方');
+ assert.deepEqual(counts(),[3,2,2,2]);
+ for(const [card,expected] of cards.map((c,i)=>[c,[3,2,2,2][i]])){
+  card.onclick();
+  assert.equal(rowCount(node('#sh-list').innerHTML),expected);
+  assert.doesNotMatch(node('#sh-list').innerHTML,/丙複品|乙成品/);
+  assert.deepEqual(brands.checked(),['甲廠','乙廠']);
+  assert.deepEqual(categories.checked(),['單方','複方']);
+ }
+ node('#sh-search').oninput({target:{value:'乙單品'}});
+ assert.deepEqual(counts(),[1,0,0,1]);
+ node('#sh-search').oninput({target:{value:''}});
+ categories.toggle('');
+ brands.toggle('');
+ assert.deepEqual(counts(),[5,4,4,4]);
+ assert.deepEqual(brands.checked(),['']);
+ assert.deepEqual(categories.checked(),['']);
+ assert.equal(session.size,0);
+}));
+
+test('changing suppliers prunes incompatible categories, preserves available choices on reload and separates the two tabs',()=>multiselectFixture(async({brands,categories,node,tabs,poll,snapshot})=>{
+ categories.toggle('OTC');categories.toggle('複方');
+ brands.toggle('甲廠');
+ assert.deepEqual(categories.checked(),['複方']);
+ assert.deepEqual(categories.disabled(),['膠囊']);
+ assert.equal(categories.values().includes('OTC'),false);
+ brands.toggle('乙廠');categories.toggle('單方');
+ await node('#sh-reload').onclick();
+ assert.deepEqual(brands.checked(),['甲廠','乙廠']);
+ assert.deepEqual(categories.checked(),['單方','複方']);
+ tabs[1].onclick();
+ assert.deepEqual(brands.checked(),['']);
+ brands.toggle('丙廠');
+ tabs[0].onclick();
+ assert.deepEqual(brands.checked(),['甲廠','乙廠']);
+ assert.deepEqual(categories.checked(),['單方','複方']);
+ snapshot.registry=[...snapshot.registry,{brand:'甲廠',category:'成方'}];
+ await poll();
+ assert.ok(categories.disabled().includes('成方'));
+ brands.toggle('甲廠');
+ assert.deepEqual(categories.checked(),['單方']);
+ categories.toggle('單方');
+ assert.deepEqual(categories.checked(),['']);
+ assert.equal(categories.caption(),'全部類別');
+ brands.toggle('乙廠');
+ assert.deepEqual(brands.checked(),['']);
+ tabs[1].onclick();
+ assert.deepEqual(brands.checked(),['丙廠']);
+}));
+test('background sync keeps an open picker intact, then updates the rows and removes retired suppliers from the selection',()=>multiselectFixture(async({brands,categories,node,poll,snapshot})=>{
+ brands.toggle('甲廠');
+ categories.toggle('複方');
+ select(node,'low');
+ assert.match(node('#sh-list').innerHTML,/甲複品/);
+ const menu=node('.shortage-filters .overview-picker[open]');
+ menu.open=true;
+ snapshot.sources=snapshot.sources.filter(s=>s.brand!=='甲廠');
+ await poll();
+ assert.deepEqual(brands.checked(),['甲廠']);
+ assert.match(node('#sh-list').innerHTML,/甲複品/);
+ menu.open=false;
+ await poll();
+ assert.deepEqual(brands.checked(),['']);
+ assert.deepEqual(categories.checked(),['複方']);
+ assert.match(node('#sh-list').innerHTML,/丙複品/);
+ assert.doesNotMatch(node('#sh-list').innerHTML,/甲複品/);
+ assert.equal(node('[data-filter="low"] strong').textContent,1);
+}));
+
 const count=(content,key)=>Number(content.innerHTML.split('data-filter="'+key+'"')[1].match(/<strong>([^<]+)<\/strong>/)[1]);
 
 test('zero stock includes missing and duplicate codes, merges a tracked item once and never invents an order',()=>fixture(({node,session,content,cards})=>{

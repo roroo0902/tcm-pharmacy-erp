@@ -102,6 +102,24 @@ test('blank, zero, partial and excess have distinct previews and bad input never
  for(const raw of ['-1','1.2','1e3','  ','9999999999999999','+5','2瓶'])assert.ok(p(raw).error,raw);
 });
 
+test('hosted transport can omit null properties: untouched blanks never become changes or zeroes',()=>{
+ const {read,request,save,row,writes}=fixture();
+ const hosted=()=>JSON.parse(JSON.stringify(read().groups,(_,v)=>v===null?undefined:v));
+ const before=hosted();
+ const preview=values=>hosted().flatMap((g,i)=>history.arrivalQuantityPreview(entry(g),values[i]).item||[]);
+ assert.deepEqual(preview(['','','']),[]);
+ const change=preview(['1','','']);
+ assert.deepEqual(change,[draft(before[0],1)]);
+ save(request(change));assert.equal(row[4],1);
+ const clear=preview(['','','']);
+ assert.deepEqual(clear,[draft(before[0],'clear')]);
+ const clearRequest=request(clear);
+ save(clearRequest);save(clearRequest);
+ assert.equal(row[4],'');assert.equal(writes.length,2);
+ assert.equal(history.arrivalQuantitiesMatch(hosted(),clear),true);
+ assert.deepEqual(preview(['','0','']),[draft(before[1],0)]);
+});
+
 test('one locked batch writes only E and the two distinct historical lines. Read back, correct, clear and replay safely',()=>{
  const {read,request,save,writes,events,row,vendor,locked}=fixture();
  const inputs=(values)=>request(read().groups.map((g,i)=>draft(g,values[i])));

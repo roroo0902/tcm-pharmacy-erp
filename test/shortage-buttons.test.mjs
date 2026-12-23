@@ -14,14 +14,14 @@ const state={
  orders:[{draft:{id:'ERP-order123',action:'訂貨',lines:[{...item,quantity:1}]}}],
  receipts:[]
 };
-async function fixture(body,stockRows=[],groups=[]) {
+async function fixture(body,stockRows=[],groups=[],ask=()=>{throw Error('unexpected dialog');}) {
  const names=['document','localStorage','sessionStorage','location','google','window'];
  const original=Object.fromEntries(names.map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
  const nodes=new Map(),session=new Map();
  const node=id=>{if(!nodes.has(id))nodes.set(id,pickerNode(id));return nodes.get(id);};
  const tabs=['records','substitutions'].map(tab=>({dataset:{tab}}));
  const cards=['pending','low','arrival','unavailable'].map(filter=>({dataset:{filter},setAttribute(){}}));
- const buttons=Object.fromEntries(['order','receive','alternatives'].map(k=>[k,{getAttribute:()=>record.id,dataset:{[k]:record.id}}]));
+ const buttons=Object.fromEntries(['order','receive','alternatives','edit'].map(k=>[k,{getAttribute:()=>record.id,dataset:{[k]:record.id}}]));
  const content={
   querySelector:id=>id==='#sh-retry'?null:node(id),
   querySelectorAll:k=>k==='[data-tab]'?tabs:k==='[data-filter]'?cards:buttons[k.slice(6,-1)]?[buttons[k.slice(6,-1)]]:[]
@@ -46,7 +46,7 @@ async function fixture(body,stockRows=[],groups=[]) {
  for(const [k,value] of Object.entries(mocked))Object.defineProperty(globalThis,k,{configurable:true,writable:true,value});
  let close;
  try{
-  close=mountShortage({esc:s=>String(s??''),ask:()=>{throw Error('unexpected dialog');}});
+  close=mountShortage({esc:s=>String(s??''),ask});
   await new Promise(setImmediate);
   await body({node,tabs,buttons,session,location:mocked.location,content,cards,snapshot,win,doc,close,poll:()=>polling?.()});
  }finally{
@@ -54,6 +54,17 @@ async function fixture(body,stockRows=[],groups=[]) {
   for(const [k,d] of Object.entries(original))d?Object.defineProperty(globalThis,k,d):delete globalThis[k];
  }
 }
+
+test('reopening a shortage passes the actor on that record to the roster, even when it loads later',()=>fixture(({buttons,doc})=>{
+ const form=Object.assign(new EventTarget(),{
+  elements:{actor:{dataset:{}},status:{value:record.status},note:{value:'',setCustomValidity(){}}},
+  querySelector:()=>({querySelector:()=>null})
+ });
+ const original=doc.querySelector;
+ doc.querySelector=s=>s==='#shortage-edit'?form:s==='[data-close-shortage]'?{}:original(s);
+ buttons.edit.onclick();
+ assert.equal(form.elements.actor.dataset.restoreActor,record.actor);
+},[],[],()=>{}));
 
 test('overview shortages appear with real stock even when nonzero, and never queue a second order',()=>fixture(({node,session})=>{
  const html=node('#sh-list').innerHTML;

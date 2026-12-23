@@ -134,4 +134,33 @@ ${pickerStyles.replaceAll('#cloud-overview','#content .shortage-filters')}
  .sh-mobile-label {display:inline}
 }
 .shortage-edit-heading{display:flex;align-items:center;justify-content:space-between;gap:1rem}.shortage-edit-heading h3{margin:0}.shortage-edit-heading button{min-height:44px}
+#shortage-edit .grid > label { margin-top: 0 }
+#shortage-edit .sh-reasons { grid-column: 1/-1; min-width: 0; margin: 0; padding: 0; border: 0 }
+#shortage-edit .sh-reasons[hidden] { display: none }
+#shortage-edit .sh-reasons legend { padding: 0; margin-bottom: 8px; color: #1d3b53; font-size: 15px; font-weight: 700 }
+#shortage-edit .sh-reasons small { margin-left: 4px; color: #805116; font-size: 12px; font-weight: 500 }
+#shortage-edit .sh-reasons > div { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px }
+#shortage-edit .sh-reasons label {
+ display: flex; align-items: center; min-width: 0; min-height: 44px; margin: 0; padding: 7px 11px;
+ gap: 8px; border: 1px solid #cdb57e; border-radius: 6px; background: #fffbef;
+ color: #24445a; font-size: 14px; line-height: 1.4; cursor: pointer;
+}
+#shortage-edit .sh-reasons input[type="radio"] {
+ appearance: auto; flex: 0 0 16px; width: 16px; height: 16px; min-height: 16px; margin: 0; padding: 0;
+ accent-color: #e9bf63; cursor: pointer; box-shadow: none;
+}
+#shortage-edit .sh-reasons label:hover { border-color: #ac782a; background: #fff3d6 }
+#shortage-edit .sh-reasons label:has(:checked) {
+ border-color: #17334b; background: #1e405a; color: #fff; box-shadow: inset 0 0 0 1px #f0c665;
+}
+#shortage-edit .sh-reasons label:has(:focus-visible) { outline: 2px solid #ac782a; outline-offset: 2px }
+#shortage-edit .sh-note textarea { min-height: 66px; resize: vertical }
+@media(max-width: 650px) {
+ #shortage-edit .sh-reasons > div { grid-template-columns: repeat(2,minmax(0,1fr)) }
+ #shortage-edit .sh-reasons label { gap: 6px; padding: 6px 8px; font-size: 13px }
+}
+@media(max-width: 360px) {
+ dialog:has(#shortage-edit) { padding: 14px }
+ #shortage-edit .sh-reasons label { gap: 4px; padding: 6px 5px }
+}
 </style>`;

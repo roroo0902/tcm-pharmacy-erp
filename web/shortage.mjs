@@ -66,6 +66,10 @@ export function mountShortage({esc,ask}){
  const field=(name,label,value='',type='text',extra='')=>`<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
  const select=(name,label,options,value)=>`<label>${label}<select name="${name}">${options.map(([v,t])=>`<option value="${v}" ${v===value?'selected':''}>${t}</option>`).join('')}</select></label>`;
  const actor=()=>'<label>經手人<select name="actor" data-staff required><option value="">請選擇經手人</option></select></label>';
+ // The roster consumes this once after loading, so later manual choices take precedence.
+ function restoreSavedActor(form,entry){
+  if(entry?.actor)form.elements.actor.dataset.restoreActor=entry.actor;
+ }
  function bindSubstitutionRules(form){
   const {status,note,from,to}=form.elements;
   function validate(){
@@ -103,12 +107,14 @@ export function mountShortage({esc,ask}){
   },'儲存追蹤');
   document.querySelector('[data-close-shortage]').onclick=()=>document.querySelector('#cancel').click();
   const form=document.querySelector('#shortage-edit');
-  // The roster consumes this once after loading, so later manual choices take precedence.
-  if(record?.actor)form.elements.actor.dataset.restoreActor=record.actor;
+  restoreSavedActor(form,record);
   if(!record)mountSubstitutionPicker(form.querySelector('[data-picker="item"]'),rows,initial,esc);
   bindTrackingReasons(form);
  }
- function substitute(r){r=r||{id:'SU-'+crypto.randomUUID(),revision:0,priority:1,status:'pending'};ask(`<form id="sub-edit"><h3>缺藥替代設定</h3><img class="shortage-alchemist" src="./web/assets/shortage-alchemist-pixel.png" alt="鍊金術師調配藥劑插圖"><div class="grid">${substitutionPicker('from','缺藥品項',esc)}${substitutionPicker('to','替代候選',esc)}${actor()}${select('status','確認狀態',[['pending','待專業確認'],['confirmed','已確認'],['disabled','停用']],r.status)}${field('priority','候選順序',r.priority,'number','min="1" max="100" required')}<label class="full">適用條件、限制與備註<textarea name="note" maxlength="1000">${esc(r.note||'')}</textarea></label></div><p>此候選僅供人工核對，由缺藥品項指向替代候選；處方與劑量由專業人員確認。</p></form>`,()=>{const f=new FormData(document.querySelector('#sub-edit'));save('substitution',{...r,from:item(f.get('from')),to:item(f.get('to')),priority:Number(f.get('priority')),status:f.get('status'),note:f.get('note'),actor:f.get('actor')});},'儲存替代設定');const form=document.querySelector('#sub-edit');for(const side of ['from','to'])mountSubstitutionPicker(form.querySelector('[data-picker="'+side+'"]'),rows,r[side],esc);
+ function substitute(r){r=r||{id:'SU-'+crypto.randomUUID(),revision:0,priority:1,status:'pending'};ask(`<form id="sub-edit"><h3>缺藥替代設定</h3><img class="shortage-alchemist" src="./web/assets/shortage-alchemist-pixel.png" alt="鍊金術師調配藥劑插圖"><div class="grid">${substitutionPicker('from','缺藥品項',esc)}${substitutionPicker('to','替代候選',esc)}${actor()}${select('status','確認狀態',[['pending','待專業確認'],['confirmed','已確認'],['disabled','停用']],r.status)}${field('priority','候選順序',r.priority,'number','min="1" max="100" required')}<label class="full">適用條件、限制與備註<textarea name="note" maxlength="1000">${esc(r.note||'')}</textarea></label></div><p>此候選僅供人工核對，由缺藥品項指向替代候選；處方與劑量由專業人員確認。</p></form>`,()=>{const f=new FormData(document.querySelector('#sub-edit'));save('substitution',{...r,from:item(f.get('from')),to:item(f.get('to')),priority:Number(f.get('priority')),status:f.get('status'),note:f.get('note'),actor:f.get('actor')});},'儲存替代設定');
+  const form=document.querySelector('#sub-edit');
+  restoreSavedActor(form,r);
+  for(const side of ['from','to'])mountSubstitutionPicker(form.querySelector('[data-picker="'+side+'"]'),rows,r[side],esc);
   bindSubstitutionRules(form);
  }
  // Legacy deployments return full details even when a summary is requested.

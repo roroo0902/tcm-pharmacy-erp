@@ -9,7 +9,7 @@ const other={...item,code:'B1085',name:'合成乙'},sameName={...item,code:'A000
 const keys={handoff:'tcm-shortage-handoff-v1'};
 const state={
  records:[record],
- substitutions:[[item,other,'FORWARD'],[other,item,'INVERSE'],[sameName,other,'WRONG CODE']].map(([from,to,note],i)=>({id:'SU-'+i,from,to,note,priority:1,status:'pending'})),
+ substitutions:[[item,other,'FORWARD'],[other,item,'INVERSE'],[sameName,other,'WRONG CODE']].map(([from,to,note],i)=>({id:'SU-'+i,from,to,note,actor:['甲員','乙員'][i],priority:1,status:'pending'})),
  events:[{allocation:{shortageId:record.id,kind:'order',transactionId:'ERP-order123',sheet:item.sheet,code:item.code,quantity:1}}],
  orders:[{draft:{id:'ERP-order123',action:'訂貨',lines:[{...item,quantity:1}]}}],
  receipts:[]
@@ -72,6 +72,40 @@ async function openEditDialog(stockRows){
 test('reopening a shortage passes the actor on that record to the roster, even when it loads later',async()=>{
  const {form}=await openEditDialog([]);
  assert.equal(form.elements.actor.dataset.restoreActor,record.actor);
+});
+
+async function openCandidateActors(){
+ const actors=[];
+ await fixture(({tabs,node,doc,content})=>{
+  const edit=state.substitutions.map(r=>({dataset:{sub:r.id}}));
+  const all=content.querySelectorAll;
+  content.querySelectorAll=s=>s==='[data-sub]'?edit:all(s);
+  let form;
+  const original=doc.querySelector;
+  doc.querySelector=s=>s==='#sub-edit'?form:original(s);
+  tabs.find(t=>t.dataset.tab==='substitutions').onclick();
+  for(const button of [...edit,node('#sh-new')]){
+   const actor={dataset:{}};
+   // No catalog entries are needed to check a saved candidate's staff selection.
+   form=Object.assign(new EventTarget(),{
+    elements:{actor,status:{value:'pending'},note:{setCustomValidity(){}},from:{},to:{setCustomValidity(){}}},
+    querySelector:()=>({querySelector:()=>({form,querySelector:()=>({})})})
+   });
+   button.onclick();
+   actors.push(actor.dataset.restoreActor);
+  }
+ },[],[],()=>{});
+ return actors;
+}
+
+test('editing each substitution passes its own saved actor to the asynchronous roster',async()=>{
+ const [first,second]=await openCandidateActors();
+ assert.deepEqual([first,second],['甲員','乙員']);
+});
+
+test('a legacy substitution without an actor and a new candidate start with no preselection',async()=>{
+ const [,,legacy,fresh]=await openCandidateActors();
+ assert.deepEqual([legacy,fresh],[undefined,undefined]);
 });
 
 test('reopening a shortage never substitutes an unrelated drug when a catalog entry changed',async()=>{

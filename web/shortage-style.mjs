@@ -10,6 +10,41 @@ dialog:has(#sub-edit) label, dialog:has(#shortage-edit) label, dialog:has(#alloc
 .sub-picker label { margin-bottom: 12px }
 .sub-picker select { width: 100%; min-width: 0 }
 .sub-picker small { display: block; line-height: 1.6 }
+.sh-tracked, .sh-mobile-drug { min-width:0; font-size:13px; color:#24445a }
+.sh-medicine { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; width:100%; min-width:0; text-align:start; line-height:1.45 }
+.sh-medicine > *, .sh-history-title, .sh-drug, .sh-drug-name, .sh-drug small, .sh-item, #sh-list > .notice {
+ min-width:0; white-space:normal; overflow-wrap:anywhere; word-break:normal
+}
+.sh-medicine .sh-drug-name { color:#163652; font:700 16px/1.45 system-ui,sans-serif }
+.sh-medicine .sh-drug-code { color:#274966; font:500 14px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums }
+.sh-medicine .sh-drug-stock { color:#536878; font:400 13px/1.5 system-ui,sans-serif }
+.sh-tracked .sh-medicine { margin-top:8px; padding:10px 12px; border:1px solid #d8c69a; border-inline-start:4px solid #b58b3e; border-radius:6px; background:#fbf4df }
+.sh-mobile-drug { display:none }
+@media (max-width:760px), (pointer:coarse) and (max-width:1000px) {
+ #shortage-edit .grid, #sub-edit .grid { grid-template-columns:minmax(0,1fr) }
+ #shortage-edit .grid > *, #sub-edit .grid > * { min-width:0; max-width:100% }
+ .sub-picker { padding:12px; width:100% }
+ .sub-picker .sh-native-drug { display:none }
+ .sub-picker .sh-mobile-drug { display:block; margin:12px 0 6px }
+ .sh-mobile-drug .sh-choices[hidden] { display:none }
+ .sh-mobile-drug button:is([data-pick-toggle],[data-pick-value]) {
+  display:block; width:100%; max-width:100%; min-width:0; min-height:44px; height:auto; margin:0; padding:10px;
+  border:1px solid #aabbbf; border-radius:6px; background:#fffefa; color:#203b55; box-shadow:none;
+  text-align:start; font:500 16px/1.5 system-ui,sans-serif; white-space:normal; overflow-wrap:anywhere;
+ }
+ .sh-mobile-drug button[data-pick-toggle] {
+  display:grid; grid-template-columns:minmax(0,1fr) 10px; gap:9px; margin-top:7px; align-items:center
+ }
+ .sh-mobile-drug [data-pick-toggle]::after { content:''; width:7px; height:7px; border-right:2px solid; border-bottom:2px solid; transform:rotate(45deg); justify-self:center }
+ .sh-mobile-drug [data-pick-toggle][aria-expanded=true]::after { transform:rotate(225deg) }
+ .sh-mobile-drug button[aria-expanded=true], .sh-mobile-drug button[aria-pressed=true] { background:#edf4f2; border-color:#527668 }
+ .sh-mobile-drug button[aria-invalid=true] { border-color:#a73721; outline:1px solid #a73721 }
+ .sh-mobile-drug button:focus-visible { outline:2px solid #9b7528; outline-offset:1px }
+ .sh-mobile-drug .sh-choices { margin-top:7px }
+ .sh-mobile-drug input[type=search] { width:100%; min-width:0; margin:0 0 5px; font-size:16px }
+ .sh-mobile-drug [data-pick-list] { max-height:15rem; max-height:min(15rem,38dvh); overflow-y:auto; padding:3px }
+ .sh-mobile-drug [data-pick-value] + [data-pick-value] { margin-top:6px }
+}
 .shortage-alchemist { display: block; width: 160px; height: 160px; object-fit: contain; margin: 0 auto 12px }
 .shortage-illustration { padding-block: 14px; text-align: center }
 
@@ -160,7 +195,7 @@ ${pickerStyles.replaceAll('#cloud-overview','#content .shortage-filters')}
  #shortage-edit .sh-reasons label { gap: 6px; padding: 6px 8px; font-size: 13px }
 }
 @media(max-width: 360px) {
- dialog:has(#shortage-edit) { padding: 14px }
+ dialog:has(#shortage-edit), dialog:has(#sub-edit) { padding: 14px }
  #shortage-edit .sh-reasons label { gap: 4px; padding: 6px 5px }
 }
 </style>`;

@@ -55,17 +55,40 @@ async function fixture(body,stockRows=[],groups=[],ask=()=>{throw Error('unexpec
  }
 }
 
-test('reopening a shortage passes the actor on that record to the roster, even when it loads later',()=>fixture(({buttons,doc})=>{
- const form=Object.assign(new EventTarget(),{
-  elements:{actor:{dataset:{}},status:{value:record.status},note:{value:'',setCustomValidity(){}}},
-  querySelector:()=>({querySelector:()=>null})
- });
- const original=doc.querySelector;
- doc.querySelector=s=>s==='#shortage-edit'?form:s==='[data-close-shortage]'?{}:original(s);
- buttons.edit.onclick();
- assert.equal(form.elements.actor.dataset.restoreActor,record.actor);
-},[],[],()=>{}));
+async function openEditDialog(stockRows){
+ let html,form;
+ await fixture(({buttons,doc})=>{
+  form=Object.assign(new EventTarget(),{
+   elements:{actor:{dataset:{}},status:{value:record.status},note:{value:'',setCustomValidity(){}}},
+   querySelector:()=>({querySelector:()=>null})
+  });
+  const original=doc.querySelector;
+  doc.querySelector=s=>s==='#shortage-edit'?form:s==='[data-close-shortage]'?{}:original(s);
+  buttons.edit.onclick();
+ },stockRows,[],content=>{html=content});
+ return {form,html};
+}
 
+test('reopening a shortage passes the actor on that record to the roster, even when it loads later',async()=>{
+ const {form}=await openEditDialog([]);
+ assert.equal(form.elements.actor.dataset.restoreActor,record.actor);
+});
+
+test('reopening a shortage never substitutes an unrelated drug when a catalog entry changed',async()=>{
+ const {html}=await openEditDialog([['',item.code,'','已更名','','','99'],['','B999','','另一個品項','','','28']]);
+ assert.match(html,/sh-drug-name[^>]*>合成甲</);
+ assert.match(html,/sh-drug-code[^>]*>編號 A1085</);
+ assert.match(html,/科達單方/);
+ assert.match(html,/待核對/);
+ assert.doesNotMatch(html,/已更名|99 瓶|另一個品項|select name="item"/);
+});
+
+test('a matched tracking item keeps its full number and zero stock in separate text',async()=>{
+ const {html}=await openEditDialog([['',item.code,'',item.name,'','','0']]);
+ assert.match(html,/編號 A1085</);
+ assert.match(html,/未拆封 0 瓶/);
+ assert.doesNotMatch(html,/select name="item"/);
+});
 test('overview shortages appear with real stock even when nonzero, and never queue a second order',()=>fixture(({node,session})=>{
  const html=node('#sh-list').innerHTML;
  assert.match(html,/部分缺藥 30%/);

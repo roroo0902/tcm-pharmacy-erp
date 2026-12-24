@@ -1,6 +1,6 @@
 import {transactionLabel} from '../src/order-label.mjs';
 import {isOperationalOrderQa} from '../src/orders.mjs?v=release20261120r1';
-import {substitutionPicker,mountSubstitutionPicker} from './substitution-picker.mjs';
+import {medicineLabel,substitutionPicker,mountSubstitutionPicker} from './substitution-picker.mjs';
 import {runDirect,authorize} from './direct-sync.mjs?v=release20261120r1';
 import {delivery,shortageInventory,shortageMetric} from './shortage-view.mjs';
 import {mountOverviewPicker} from './overview-picker.mjs';
@@ -18,7 +18,10 @@ export function mountShortage({esc,ask}){
  const tabFilters=new Map();
  const key=r=>r.sheet+'|'+r.code,allocations=()=>state.events.filter(e=>e.allocation).map(e=>e.allocation),progress=r=>state.progress?.[r.id]??shortageProgress(r,allocations(),state.orders,state.receipts);
  const status=t=>{const e=c.querySelector('#sh-state');if(e)e.textContent=t;};
- const itemOptions=(value='')=>rows.filter(r=>r.code&&!r.warning?.includes('編號')).map(r=>`<option value="${esc(r.name+'|'+r.code)}" ${value===r.name+'|'+r.code?'selected':''}>${esc(r.brand+' '+r.category+' · '+r.code+' '+r.drug)}（${r.bottles??'待核對'}瓶）</option>`).join('');
+ function trackedMedicine(record){
+  const match=rows.find(row=>row.name===record.sheet&&row.code===record.code&&row.drug===record.name&&!row.warning?.includes('編號'));
+  return `<div class="sh-tracked" role="group" aria-label="藥品">藥品${medicineLabel(record,match?.bottles,esc)}</div>`;
+ }
  const item=k=>{const r=rows.find(r=>r.name+'|'+r.code===k);if(!r)throw Error('請選擇有效品項');return {sheet:r.name,code:r.code,name:r.drug};};
  function editing(){
   return document.hidden||document.querySelector('dialog[open]')||c.querySelector('.sh-more[open]')?.open||
@@ -79,7 +82,7 @@ export function mountShortage({esc,ask}){
   ask(`<form id="shortage-edit">
    <div class="shortage-edit-heading"><h3>${initial?(initial.arrival?'登記缺藥':'核對開封量'):record?'更新缺藥追蹤':'登記缺藥'}</h3><button type="button" class="secondary" data-close-shortage>關閉</button></div>
    <div class="grid">
-   ${record?'<label>藥品<select name="item" disabled>'+itemOptions(key(record))+'</select></label>':substitutionPicker('item','缺藥品項',esc)}${actor()}
+   ${record?trackedMedicine(record):substitutionPicker('item','缺藥品項',esc)}${actor()}
    ${field('need','待補需求（瓶）',r.need,'number','min="0" max="1000000" step="1" required')}
    ${field('threshold','低庫存門檻（瓶）',r.threshold,'number','min="0" max="1000000" step="1" required')}
    ${select('status','開封量與缺藥狀態',Object.entries(labels).filter(([k])=>['pending','confirmed','sufficient','closed','cancelled','deferred'].includes(k)),r.status)}
@@ -130,8 +133,8 @@ export function mountShortage({esc,ask}){
   }).join('');
   const item=detail.records?.find(row=>row.id===r.id);
   const pair=detail.substitutions?.find(row=>row.id===r.id);
-  const title=item?[item.name,item.code]:pair?[pair.from?.name+' → '+pair.to?.name]:[];
-  ask(`<h3>追蹤歷程</h3><p>${[...title,'台北時間'].filter(Boolean).map(esc).join(' · ')}</p>${entries||'<p>尚無紀錄</p>'}`,()=>{},'關閉',null);
+  const title=item?[item.name,item.code]:pair?[[pair.from?.name,pair.from?.code].join(' · ')+' → '+[pair.to?.name,pair.to?.code].join(' · ')]:[];
+  ask(`<h3>追蹤歷程</h3><p class="sh-history-title">${[...title,'台北時間'].filter(Boolean).map(esc).join(' · ')}</p>${entries||'<p>尚無紀錄</p>'}`,()=>{},'關閉',null);
  }
  const closedSections=new Set();
  const metricNames={pending:'待確認缺藥',low:'低庫存待補',arrival:'已訂待到貨',unavailable:'廠商缺貨'};
